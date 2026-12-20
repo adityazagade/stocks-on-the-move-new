@@ -1,6 +1,6 @@
 # ADR-036: Pace Kite calls by endpoint
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
 - **Last Updated**: 2026-12-21
 - **Author**: Aditya Zagade
@@ -106,13 +106,16 @@ wait on it.
 
 1. **Two new settings, one removed.**
    - `KITE_HISTORICAL_RPS`, default 2.75, greater than 0 and at most 3.
-   - `KITE_QUOTE_RPS`, default 1, greater than 0 and at most 1.
+   - `KITE_QUOTE_RPS`, default 1, greater than 0 and at most 2.
    - `KITE_RPS` keeps its default of 2 and its meaning for every call but
      the candle download.
    - `CANDLE_SLEEP_SEC` is removed, from `CandleStore` and from the
      backtest's `warm_cache`. The broker's gap is the only pacing.
-   - A value above Kite's published limit is refused at startup, like any
-     other bad setting (ADR-007).
+   - A value above its ceiling is refused at startup, like any other bad
+     setting (ADR-007). The candle ceiling is Kite's published limit. The
+     quote ceiling is 2, the pace our runs have kept without a 429: the
+     default follows the documentation, and the owner can go back to
+     today's pace from `.env`.
 2. **No jitter on the gap.** There is one caller, so there is nothing to
    spread out. The jitter on the backoff after a 429 stays.
 3. **A 429 is recognised by its status.** Any `KiteException` whose `code`
@@ -165,8 +168,8 @@ much. On a slow link the requests set the pace, as they did on
 
 - A run is about nine minutes shorter, a third of its length, with no
   change to what it decides.
-- Quote calls keep to the limit Kite publishes, where today they run at
-  nearly twice it.
+- By default quote calls keep to the limit Kite publishes, where today
+  they run at nearly twice it.
 - A name is no longer dropped from a week's ranking by one lost connection.
   `order_status` gains the same protection: today a connection lost during
   a poll ends the run with an order at the broker and nothing booked.
@@ -337,11 +340,14 @@ the exchange's daily files.
 
 ## Implementation Status
 
-Proposed on 2026-12-21. Nothing is implemented.
+Accepted by the owner on 2026-12-21, as written: the three questions in
+Notes stand as the Decision answers them. Nothing is implemented yet.
 
 ## Notes
 
-Questions for the owner:
+The questions put to the owner, settled at acceptance as the Decision has
+them: candles at 2.75 a second, `requests` declared, quotes at 1 a second.
+On the third the owner changed the draft: the ceiling is 2, not 1.
 
 1. **The default candle rate.** 2.75 a second leaves about 90 ms of slack
    before four requests can land inside one second. 2.5 would leave 200 ms
@@ -350,11 +356,11 @@ Questions for the owner:
 2. **`requests` as a declared dependency.** The alternative is to catch
    `OSError`, which both exception types inherit from. That needs no new
    dependency and is broader than what we mean.
-3. **The quote rate.** The default of 1 follows the documentation, and the
-   setting cannot go above it. Our own runs made these calls at about 1.8
-   a second without a 429. Keeping today's pace would mean a default and a
-   ceiling of 2, on the strength of two plan runs; with the ceiling at 1,
-   going back later takes another ADR.
+3. **The quote rate.** The default of 1 follows the documentation. Our own
+   runs made these calls at about 1.8 a second without a 429, on the
+   strength of two plan runs. The draft capped the setting at 1, so that
+   going back to today's pace would have taken another ADR; the ceiling is
+   2 so that it takes a line in `.env`.
 
 What we do not know:
 
