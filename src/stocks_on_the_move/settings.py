@@ -224,6 +224,16 @@ class Settings(BaseSettings):
     )
     kite_max_retries: int = Field(6, ge=1, description="Attempts per Kite call while it answers 'too many requests'.")
 
+    # ── Candle cache ─────────────────────────────────────────────────────
+    refresh_candles: bool = Field(
+        False,
+        description=(
+            "1 = check every candle file against Kite again, though it was already checked today (ADR-037). "
+            "A run reads only candles dated before its own date, and asks Kite about each name once a day; "
+            "while this is set, every run downloads everything again."
+        ),
+    )
+
     # ── Logging (ADR-015) ────────────────────────────────────────────────
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
         "INFO",
@@ -377,6 +387,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("fill_timeout_seconds", "fill_poll_seconds", "max_entry_slippage_pct"),
     ),
     ("Kite rate limiting (ADR-036)", ("kite_rps", "kite_historical_rps", "kite_quote_rps", "kite_max_retries")),
+    ("Candle cache (ADR-037)", ("refresh_candles",)),
     ("Logging", ("log_level",)),
     (
         "Files",

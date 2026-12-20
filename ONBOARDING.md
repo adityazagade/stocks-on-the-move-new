@@ -181,6 +181,12 @@ connection makes it longer (ADR-036). The download logs how far it has got
 once a minute, which is also what keeps the console from calling a quiet
 run abandoned.
 
+That is the first run of a day. Each name is checked against Kite once per
+IST date, so a second run the same day, a live run after the morning's plan
+for one, makes no candle requests, takes a minute or two, and decides on
+exactly the candles the first one read (ADR-037). `REFRESH_CANDLES=1` makes
+a run download again all the same.
+
 ## 3. The pipeline, step by step
 
 `main()` is numbered in comments. This is the same list with the functions
@@ -343,12 +349,35 @@ context, the broker or the settings back.
 `KiteBroker` memoises `instruments()` per exchange. Do not reintroduce
 `quote()` for token resolution; it was the main source of rate-limit errors.
 
+**A run decides on candles dated before its own date** (ADR-037). A run on
+Wednesday ranks, exits, sizes and reads the regime on candles through
+Tuesday, whatever hour it starts: `CandleStore.get` ends its window the day
+before the run's IST date, never asks Kite for the run day's candle, and
+drops one that an older cache file still holds. In market hours that candle
+is part of a day, and the same evening Kite has not finished it. The
+backtest reads the same way. Order prices, limits and the portfolio's value
+stay live. The run's date is the date it started on, so a download that
+crosses midnight does not change what the later names are decided on. Do not
+move the window's end back to the run date.
+
 **Candles are cached per instrument token in `CACHE_DIR/<token>.csv`.**
 `CandleStore.get` (`candles.py`) fetches incrementally and, on every update, re-downloads a
 30-day overlap and compares the first overlapping close with the cache. A
 mismatch means a split or bonus rewrote history, so the cache file is
 deleted and the full history re-fetched. If you change the CSV schema, delete
 the cache directory.
+
+**A name is checked against Kite once per IST date** (ADR-037). After a file
+has been fetched and validated the store appends its token to
+`CACHE_DIR/checked-YYYY-MM-DD.txt`; a token on today's checklist is served
+from its file with no request, and other dates' checklists are deleted when
+today's is first written. A file counts as current because it was checked
+today, never because of the date of its last row: a cache restored from a
+backup, or fetched the evening before a split, would pass the second test
+and fail the first. A file that is missing is fetched whatever the checklist
+says. What Kite corrects after the day's check is not seen until the date
+changes, unless the run is given `REFRESH_CANDLES=1`, which throws today's
+checklist away and builds it again.
 
 **Cash is reconstructed, not stored.** On every run,
 `ctx.portfolio.cash = STARTING_CASH + sum(cash_ledger.amount) + sum(trades_ledger.cash_delta)`.
@@ -397,8 +426,8 @@ go out leaves the risk on (ADR-034). The reason an intent was not sent is on
 `SKIP:no_price`, `SKIP:no_cash`.
 
 **All scheduling is IST.** The weekday check and the rebalance cadence use
-`ist_now()`, the candle window ends on the IST date (ADR-018), and candle
-dates are timezone-aware IST.
+`ist_now()`, the candle window ends the day before the run's IST date
+(ADR-018, ADR-037), and candle dates are timezone-aware IST.
 
 **Run artifacts are diagnostics, not state.** Every run past the weekday
 guard writes `runs/<date>/<time>-<mode>/` (ADR-006): the universe verdicts,
@@ -438,7 +467,8 @@ work.
 | `runs/cash_ledger.csv` | you, or `ENV_CASHFLOW` | step 2 | `date,amount,note` |
 | `runs/trades_ledger.csv` | every confirmed fill | step 2 | Append-only; filled quantity and the broker's average price (ADR-019) |
 | `runs/strategy_state.json` | step 9, when a rebalance was performed | step 9 | `last_resize_date`; git-ignored like the ledgers, written by the run only, never by hand (ADR-027) |
-| `.cache_candles/<token>.csv` | `CandleStore` | `CandleStore` | `date,open,high,low,close,volume`; git-ignored, safe to delete |
+| `.cache_candles/<token>.csv` | `CandleStore` | `CandleStore` | `date,open,high,low,close,volume`, never a row for the day it was written (ADR-037); git-ignored, safe to delete |
+| `.cache_candles/checked-<date>.txt` | `CandleStore`, after each file it has checked against Kite | `CandleStore`, on the same IST date | One token a line: the files already checked that date, served without a request (ADR-037); git-ignored, safe to delete, which makes the next run download again |
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
 | `.cache_candles/price-bands.csv` | `NsePriceBands`, on every successful fetch, plan runs included | `NsePriceBands`, when NSE is unreachable | The last-good price-band list, dated with the file's own date on its first line (ADR-034); git-ignored, safe to delete |
 | `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
@@ -527,8 +557,9 @@ nothing and shows as `SKIP:no_fill` with the broker's message in
 take minutes longer than a paper run, which waits for nothing.
 
 **Backtesting** (ADR-023). `python -m stocks_on_the_move.backtest warm` logs in
-once and fetches five years of daily candles for the universe and the index
-into the same cache the live run reads, plus the instrument list; after that
+once and fetches five years of daily candles for the universe and the index,
+through the day before it runs (ADR-037), into the same cache the live run
+reads, plus the instrument list; after that
 everything is offline. `run --from 2021-01-06 --to 2026-09-09 --label baseline`
 replays every trading Wednesday: the pipeline sees candles strictly before the
 run date, every intent fills at that date's close through `PlanExecutor`, and
@@ -554,7 +585,7 @@ parameters, the snapshot's fields, the score, the regime, every exclusion and
 exit reason, and sizing (ADR-021).
 `tests/test_broker.py` covers the Kite adapter's mapping and backoff and the
 paper wrapper; `tests/test_fills.py` the wait for a fill, the booking rules and
-the five places a position follows a fill (ADR-019); `tests/test_candles.py` the cache paths; `tests/test_artifacts.py`
+the five places a position follows a fill (ADR-019); `tests/test_candles.py` the cache paths, the day-before rule and the once-a-day check (ADR-037); `tests/test_artifacts.py`
 the run directory; `tests/test_backtest.py` the replay over the golden
 fixtures (ADR-023); `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`

@@ -7,7 +7,7 @@ import logging
 
 import pytest
 
-from fakes import EVEN_WEEK_WEDNESDAY, FakeBroker, make_candles, trending_closes
+from fakes import EVEN_WEEK_WEDNESDAY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move.broker import Instrument, PaperBroker, Quote
 from stocks_on_the_move.context import Fill, RunContext, build_token_cache, filled_qty
 from stocks_on_the_move.execution import safe_buy, safe_sell
@@ -59,9 +59,9 @@ def sent(fill: Fill | None) -> Fill:
 def bull_market(drifts: dict[str, float]) -> FakeBroker:
     broker = FakeBroker()
     broker._instruments.append(NIFTY)
-    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=TODAY)
+    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=LAST_SESSION)
     for token, (sym, drift) in enumerate(drifts.items(), start=1):
-        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=TODAY)
+        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=LAST_SESSION)
     return broker
 
 
@@ -308,8 +308,8 @@ def test_prune_keeps_a_holding_whose_exit_the_broker_rejected(make_context, capl
 
 def test_resize_moves_the_quantity_by_what_filled(make_context):
     broker = FakeBroker()
-    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=TODAY)
-    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
+    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
     ctx = make_context(broker, artifacts=True, fill_poll_seconds=1.0, fill_timeout_seconds=1)
     funded(ctx, cash=100_000.0)
     build_token_cache(ctx)
@@ -331,7 +331,7 @@ def test_resize_moves_the_quantity_by_what_filled(make_context):
 
 def test_resize_leaves_the_quantity_when_nothing_fills(make_context):
     broker = FakeBroker()
-    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     broker.script_fills("FAT", ("REJECTED", 0, 0.0, "Holding not available"))
     ctx = make_context(broker, artifacts=True)
     funded(ctx, cash=100_000.0)

@@ -114,16 +114,15 @@ def main() -> None:
     configure_logging(settings.log_level)
 
     # 1) Run only on the configured weekday in IST (0=Mon; default 2=Wed), before any login
-    if not is_trading_day(settings, ist_now()):
+    started = ist_now()
+    if not is_trading_day(settings, started):
         logger.info("Not scheduled trading weekday (IST) – abort")
         return
 
     # Past the guard: this run gets a directory, and its log goes there too (ADR-006)
     artifacts: Artifacts
     try:
-        artifacts = RunArtifacts.create(
-            settings.runs_dir, started=ist_now(), mode=run_mode(settings), settings=settings
-        )
+        artifacts = RunArtifacts.create(settings.runs_dir, started=started, mode=run_mode(settings), settings=settings)
     except OSError as exc:
         logger.warning(
             "Could not create a run directory under %s (%s); running without artifacts", settings.runs_dir, exc
@@ -151,7 +150,9 @@ def main() -> None:
         ctx = RunContext(
             settings=settings,
             broker=broker,
-            candles=CandleStore(broker, settings.cache_dir, today=lambda: ist_now().date()),
+            # The run's date is the IST date it started on (ADR-018), and stays that for a run that
+            # crosses midnight: every name is decided on candles before the same day (ADR-037)
+            candles=CandleStore(broker, settings.cache_dir, today=started.date, refresh=settings.refresh_candles),
             now=ist_now,
             paper=paper,
             artifacts=artifacts,

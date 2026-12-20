@@ -8,7 +8,7 @@ import logging
 import math
 from datetime import datetime
 
-from fakes import EVEN_WEEK_WEDNESDAY, FakeBroker, make_candles, trending_closes
+from fakes import EVEN_WEEK_WEDNESDAY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move import momentum as m
 from stocks_on_the_move.broker import Instrument, Side
 from stocks_on_the_move.context import Fill, Portfolio, TradeIntent
@@ -33,9 +33,9 @@ def read_table(path) -> list[dict]:
 def bull_market(drifts: dict[str, float]) -> FakeBroker:
     broker = FakeBroker()
     broker._instruments.append(NIFTY)
-    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=TODAY)
+    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=LAST_SESSION)
     for token, (sym, drift) in enumerate(drifts.items(), start=1):
-        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=TODAY)
+        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=LAST_SESSION)
     return broker
 
 

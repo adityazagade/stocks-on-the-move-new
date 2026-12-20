@@ -266,7 +266,80 @@ A file written today is current.
 
 Accepted by the owner on 2026-12-21, with one change to the draft: a
 fresh download is forced by a setting, `REFRESH_CANDLES`, which is now
-point 5 of the Decision. Nothing is implemented yet.
+point 5 of the Decision.
+
+Built on 2026-12-21, and not yet Implemented: the owner's two runs in
+step 5 of the plan are still to come.
+
+- `candles.py`: `CandleStore.get` ends its window the day before
+  `today()`; `before()` drops rows dated on or after a day, applied to
+  what Kite returns and to what a cache file holds; the checklist
+  (`checklist_path`, `_read_checklist`, `_mark_checked`); `refresh`.
+- `backtest.py`: `warm_cache` asks through the day before and writes no
+  row for the day it runs.
+- `settings.py`: `refresh_candles`; `.env.example` regenerated.
+- `momentum.py`: the store is given the run's date and the setting.
+- Tests: `tests/test_candles.py` rewritten around the rule and the
+  checklist; two tests in `tests/test_pipeline.py` (the run day's candle is
+  not read while the order price stays live; a second context over the
+  same cache makes no request and reads the same candles); one in
+  `tests/test_backtest.py`; three in `tests/test_egress.py`. The other
+  tests' candle series now end on `fakes.LAST_SESSION`, the day before
+  their run date, so that each is still read in full.
+- `ONBOARDING.md`, `README.md`.
+
+Where the code goes further than the Decision says:
+
+- **The run's date is the date the run started on.** `main()` took the
+  store's date from the clock at every call. A download that crossed
+  midnight would then have decided its later names on one more day than
+  its earlier ones, which the old window hid because both ends included
+  the same last candle. The store is now given the start date once.
+- **The checklist is not believed about a file that is missing.** A file
+  deleted by hand to have it fetched again is fetched, whatever the
+  checklist says. The cost is that a name Kite has no candles for is
+  asked about on every run; the cache holds a file for every name of the
+  2,658 in the universe today.
+- **A checklist that cannot be read or written costs requests, not the
+  run.** The store warns once and goes on. A last line without its
+  newline, left by a run that died while writing it, names no token and
+  is removed before the next token is written.
+
+Where the day-before close stands in for a price, read from the code
+after the change. None of these is new: a run before the open already
+worked this way, and in market hours the close was up to a download old.
+It is now a session old in every run.
+
+- **The weight cap.** `size()` caps a position at `max_weight` of equity
+  divided by the snapshot's last close. The order fills at the live
+  price, so a name that opens 3% up is bought to 10.3% of equity, not 10%.
+- **The cash a pick is cut to.** When cash is short the buy loop cuts the
+  quantity to what the close says is affordable, and `_sendable` then
+  checks cash again at the live price. A cut pick whose live price is
+  above the close is refused as `no_cash`, not cut further. That was true
+  of any rise since the download; it is now any rise since yesterday.
+- **`est_cost` in `candidates.csv` and `price` in `sizing.csv`** are at the
+  close. `trades.csv` is at the fill.
+
+No check compares the close with the live price to refuse an order:
+`MAX_ENTRY_SLIPPAGE_PCT` sets the ask against the quote's own last price.
+
+The golden files were regenerated with `--update-golden`. In both
+configurations every `last` in `universe.csv` is now the fixture's close
+for the day before the run (2026-09-15 and 2026-09-22; 31 names each, none
+equal to the run day's close). The orders are the same names in the same
+order with the same sides. What moved:
+
+| | Even week | Odd week |
+| --- | --- | --- |
+| Orders | 9, as before | 7, as before |
+| Quantities that changed | 5 of 9, by 1 to 9 shares | 2 of 7, by 4 and 6 shares |
+| Ranking | Same order in the top twelve | CLIFF and ANCHOR swap first and second; ECHO and THINLY swap; CHARLIE enters the twelve for PAPA |
+| Universe verdicts | None changed | None changed |
+| Portfolio after | Same six names | Same six names |
+
+Checks: `uv run pytest` 478 passed, `uv run ty check` clean, the hooks
+clean.
 
 ## Notes
 

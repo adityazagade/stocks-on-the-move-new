@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import EVEN_WEEK_WEDNESDAY, FULL_HISTORY, FakeBroker, make_candles, trending_closes
+from fakes import EVEN_WEEK_WEDNESDAY, FULL_HISTORY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move import pipeline as m
 from stocks_on_the_move.broker import Instrument, Order, Quote
 from stocks_on_the_move.context import Fill, build_token_cache, token_of
@@ -69,7 +69,7 @@ def test_ltp_map_strips_the_exchange_prefix(ctx):
 
 
 def test_token_of_uses_the_cache_then_the_instruments_then_fails(ctx):
-    ctx.broker.add_equity("TCS", 11, [100, 101], end=TODAY)
+    ctx.broker.add_equity("TCS", 11, [100, 101], end=LAST_SESSION)
     ctx.broker._instruments.append(NIFTY)
     build_token_cache(ctx)
     assert ctx.tokens["NSE:TCS"] == 11
@@ -165,8 +165,8 @@ def test_trade_lines_keep_the_paper_label(ctx, caplog):
 
 def test_prune_sells_unranked_holdings_and_skips_on_an_empty_ranking(make_context, caplog):
     broker = FakeBroker()
-    broker.add_equity("KEEP", 1, trending_closes(120, daily=0.002), end=TODAY)
-    broker.add_equity("DROP", 2, trending_closes(120, daily=0.002), end=TODAY)
+    broker.add_equity("KEEP", 1, trending_closes(120, daily=0.002), end=LAST_SESSION)
+    broker.add_equity("DROP", 2, trending_closes(120, daily=0.002), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=1.0)
     init_cash_balance(ctx)
     build_token_cache(ctx)
@@ -190,7 +190,7 @@ def test_prune_sells_unranked_holdings_and_skips_on_an_empty_ranking(make_contex
 def test_resize_skips_when_the_last_one_was_under_twelve_days_ago_unless_forced(make_context):
     for forced in (False, True):
         broker = FakeBroker()
-        broker.add_equity("AAA", 1, trending_closes(120), end=TODAY)
+        broker.add_equity("AAA", 1, trending_closes(120), end=LAST_SESSION)
         ctx = make_context(broker, force_resize=forced)
         save_state(ctx.settings.state_file, {"last_resize_date": (TODAY - timedelta(days=7)).isoformat()})
         init_cash_balance(ctx)
@@ -207,7 +207,7 @@ def test_resize_skips_when_the_last_one_was_under_twelve_days_ago_unless_forced(
 def test_resize_is_due_with_no_record_or_twelve_days_after_the_last_and_writes_the_date(make_context):
     for last, due in ((None, True), (TODAY - timedelta(days=12), True), (TODAY - timedelta(days=11), False)):
         broker = FakeBroker()
-        broker.add_equity("AAA", 1, trending_closes(120), end=TODAY)
+        broker.add_equity("AAA", 1, trending_closes(120), end=LAST_SESSION)
         ctx = make_context(broker, artifacts=True)
         if last is not None:
             save_state(ctx.settings.state_file, {"last_resize_date": last.isoformat(), "note": "kept"})
@@ -239,8 +239,8 @@ def test_an_unreadable_state_file_is_a_warning_and_counts_as_no_record(make_cont
 
 def test_resize_sells_down_and_buys_up_toward_atr_targets(make_context):
     broker = FakeBroker()
-    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=TODAY)
-    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
+    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
     ctx = make_context(broker)
     init_cash_balance(ctx)
     build_token_cache(ctx)
@@ -276,9 +276,9 @@ def test_raise_cash_sells_the_worst_ranked_holding_first(ctx):
 def bull_market(drifts: dict[str, float]) -> FakeBroker:
     broker = FakeBroker()
     broker._instruments.append(NIFTY)
-    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=TODAY)
+    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=LAST_SESSION)
     for token, (sym, drift) in enumerate(drifts.items(), start=1):
-        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=TODAY)
+        broker.add_equity(sym, token, trending_closes(260, daily=drift), end=LAST_SESSION)
     return broker
 
 
@@ -309,7 +309,7 @@ def test_run_buys_the_top_ranked_names_in_a_bull_market(make_context, caplog):
 
 def test_run_sits_out_a_bear_market(make_context, caplog):
     broker = bull_market(DRIFTS)
-    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=-0.002), end=TODAY)
+    broker.candles[NIFTY.token] = make_candles(trending_closes(260, start=20_000.0, daily=-0.002), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=0.5)
     ctx.universe = StaticUniverse(DRIFTS)
 
@@ -367,7 +367,7 @@ def test_a_candle_fetch_that_throws_is_an_error_row_not_a_crash(make_context):
             raise RuntimeError("boom")
 
     broker = BrokenBroker()
-    broker.add_equity("X", 1, [1.0], end=TODAY)
+    broker.add_equity("X", 1, [1.0], end=LAST_SESSION)
     ctx = make_context(broker, artifacts=True)
     assert rank_step(ctx, broker.instruments("NSE")) == []
     (row,) = read_table(ctx.artifacts.path / "universe.csv")
@@ -378,7 +378,7 @@ def test_a_candle_fetch_that_throws_is_an_error_row_not_a_crash(make_context):
 def test_a_long_gathering_says_how_far_it_has_got_once_a_minute(make_context, caplog):
     broker = FakeBroker()
     for n in range(6):
-        broker.add_equity(f"S{n}", n + 1, trending_closes(FULL_HISTORY), end=TODAY)
+        broker.add_equity(f"S{n}", n + 1, trending_closes(FULL_HISTORY), end=LAST_SESSION)
     clock = {"now": EVEN_WEEK_WEDNESDAY}
     ctx = make_context(broker, now=lambda: clock["now"])
     store = ctx.candles
@@ -400,7 +400,7 @@ def test_a_long_gathering_says_how_far_it_has_got_once_a_minute(make_context, ca
 
 def test_a_quick_gathering_says_nothing_about_its_progress(make_context, caplog):
     broker = FakeBroker()
-    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=TODAY)
+    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=LAST_SESSION)
     ctx = make_context(broker)  # the clock stands still, as it does in every other test
     with caplog.at_level(logging.INFO, logger="stocks_on_the_move.pipeline"):
         gather_snapshots(ctx, broker.instruments("NSE"))
@@ -409,8 +409,8 @@ def test_a_quick_gathering_says_nothing_about_its_progress(make_context, caplog)
 
 def test_gather_covers_the_universe_and_the_holdings_once(make_context):
     broker = FakeBroker()
-    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=TODAY)
-    broker.add_equity("HELD", 2, trending_closes(FULL_HISTORY), end=TODAY)
+    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=LAST_SESSION)
+    broker.add_equity("HELD", 2, trending_closes(FULL_HISTORY), end=LAST_SESSION)
     ctx = make_context(broker)
     build_token_cache(ctx)
     ctx.portfolio.positions = {"HELD": 5, "GHOST": 1}  # GHOST has no instrument
@@ -426,6 +426,43 @@ def test_gather_covers_the_universe_and_the_holdings_once(make_context):
     assert len([c for c in broker.calls if c[0] == "historical_data"]) == 2
 
 
+def test_a_run_reads_the_close_before_its_date_not_the_run_days_candle(make_context):
+    """In market hours the broker has a candle for the run date, part of the way through its day (ADR-037)."""
+    closes = trending_closes(FULL_HISTORY)
+    crash = closes[-1] / 2  # the run day so far: the name has halved since yesterday's close
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, [*closes, crash], end=TODAY, ltp=crash)
+    ctx = make_context(broker)
+    build_token_cache(ctx)
+
+    gather_snapshots(ctx, broker.instruments("NSE"))
+
+    snap = ctx.snapshots["AAA"]
+    assert snap.last == pytest.approx(closes[-1])  # decided on yesterday's close
+    assert max(c[1][2] for c in broker.calls if c[0] == "historical_data") == LAST_SESSION
+    assert ltp_map(ctx.broker, ["AAA"]) == {"AAA": crash}  # while an order is still priced live
+
+
+def test_a_second_run_the_same_day_reads_the_cache_and_sees_the_same_candles(make_context, tmp_path):
+    """The plan run and the live run after it: one download, identical data (ADR-037)."""
+    closes = trending_closes(FULL_HISTORY)
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, closes, end=LAST_SESSION)
+    cache = tmp_path / "shared-cache"
+    plan = make_context(broker, cache_dir=cache)
+    build_token_cache(plan)
+    gather_snapshots(plan, broker.instruments("NSE"))
+    broker.candles[1] = make_candles([c * 3 for c in closes], end=LAST_SESSION)  # whatever the broker says later
+    broker.calls.clear()
+
+    live = make_context(broker, cache_dir=cache)
+    build_token_cache(live)
+    gather_snapshots(live, broker.instruments("NSE"))
+
+    assert [c for c in broker.calls if c[0] == "historical_data"] == []
+    assert live.snapshots["AAA"].last == plan.snapshots["AAA"].last == pytest.approx(closes[-1])
+
+
 def test_record_trade_mirrors_the_ledger_into_trades_csv(make_context):
     ctx = make_context(artifacts=True)
     init_cash_balance(ctx)
@@ -439,8 +476,8 @@ def test_record_trade_mirrors_the_ledger_into_trades_csv(make_context):
 
 def test_prune_writes_a_verdict_per_holding(make_context):
     broker = FakeBroker()
-    broker.add_equity("KEEP", 1, trending_closes(FULL_HISTORY, daily=0.002), end=TODAY)
-    broker.add_equity("DROP", 2, trending_closes(FULL_HISTORY, daily=0.002), end=TODAY)
+    broker.add_equity("KEEP", 1, trending_closes(FULL_HISTORY, daily=0.002), end=LAST_SESSION)
+    broker.add_equity("DROP", 2, trending_closes(FULL_HISTORY, daily=0.002), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
     init_cash_balance(ctx)
     build_token_cache(ctx)
@@ -473,8 +510,8 @@ def test_skipped_resize_leaves_a_header_and_a_flag(make_context):
 
 def test_resize_records_every_holding_with_its_action(make_context):
     broker = FakeBroker()
-    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=TODAY)
-    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
+    broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
     ctx = make_context(broker, artifacts=True)
     init_cash_balance(ctx)
     build_token_cache(ctx)
@@ -580,7 +617,7 @@ def test_run_kill_switch_uses_the_kill_mode_directory(make_context):
 
 def test_prune_keeps_a_holding_it_cannot_price(make_context, caplog):
     broker = FakeBroker()
-    broker.add_equity("KEEP", 1, trending_closes(120, daily=0.002), end=TODAY)
+    broker.add_equity("KEEP", 1, trending_closes(120, daily=0.002), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
     init_cash_balance(ctx)
     build_token_cache(ctx)
@@ -605,7 +642,7 @@ def test_prune_keeps_a_holding_it_cannot_price(make_context, caplog):
 
 def test_resize_leaves_the_quantity_when_the_sell_down_has_no_price(make_context):
     broker = FakeBroker()
-    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     del broker.ltps["NSE:FAT"]  # candles for sizing, but no last price to sell at
     ctx = make_context(broker, artifacts=True)
     init_cash_balance(ctx)
@@ -654,9 +691,9 @@ def test_kill_switch_reports_what_it_could_not_sell(make_context, caplog):
 def _two_candidates(make_context, **overrides):
     """AAA is calm and expensive to size in full; BBB is volatile, so its ATR target is a quarter of AAA's cost."""
     broker = FakeBroker()
-    broker.add_equity("AAA", 1, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("AAA", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     broker._instruments.append(Instrument(2, "BBB", "NSE", "NSE", "EQ"))
-    broker.candles[2] = make_candles(trending_closes(120, start=100.0), end=TODAY, spread=0.05)
+    broker.candles[2] = make_candles(trending_closes(120, start=100.0), end=LAST_SESSION, spread=0.05)
     broker.ltps.update({"NSE:BBB": broker.ltps["NSE:AAA"], "NSE:ZZZ": 1000.0})
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True, **overrides)
     init_cash_balance(ctx)
@@ -713,8 +750,8 @@ def test_a_disqualified_candidate_is_skipped_and_the_walk_goes_on(make_context):
 def test_the_ranking_carries_the_qualification_and_lists_the_unscoreable_last(make_context):
     """ranking.csv holds every name: the scored in order, then the ones there was no score for (ADR-033)."""
     broker = bull_market(DRIFTS)
-    broker.add_equity("SHORTY", 90, trending_closes(10, daily=0.004), end=TODAY)  # too little history to score
-    broker.add_equity("FALLER", 91, trending_closes(260, daily=-0.003), end=TODAY)  # scoreable, below its MA100
+    broker.add_equity("SHORTY", 90, trending_closes(10, daily=0.004), end=LAST_SESSION)  # too little history to score
+    broker.add_equity("FALLER", 91, trending_closes(260, daily=-0.003), end=LAST_SESSION)  # scoreable, below its MA100
     universe = {**DRIFTS, "SHORTY": 0.0, "FALLER": 0.0}
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)  # every name inside the cut-off, so the flag decides
     ctx.universe = StaticUniverse(universe)  # the universe scope is the default (ADR-033)
@@ -743,7 +780,7 @@ def test_the_ranking_carries_the_qualification_and_lists_the_unscoreable_last(ma
 def test_the_qualified_scope_still_ranks_only_what_can_be_bought(make_context):
     """The opt-out: rank_scope="qualified" keeps the disqualified out of the list, as the strategy once did."""
     broker = bull_market(DRIFTS)
-    broker.add_equity("FALLER", 91, trending_closes(260, daily=-0.003), end=TODAY)
+    broker.add_equity("FALLER", 91, trending_closes(260, daily=-0.003), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=0.5, artifacts=True)
     ctx.params = dataclasses.replace(StrategyParams.from_settings(ctx.settings), rank_scope="qualified")
     ctx.universe = StaticUniverse({**DRIFTS, "FALLER": 0.0})
@@ -828,7 +865,9 @@ def test_an_injected_band_lookup_is_used_as_it_is_and_recorded(make_context):
 
 def test_a_banded_name_keeps_its_rank_and_is_never_bought(make_context):
     broker = bull_market(DRIFTS)
-    broker.add_equity("AUCTION-BE", 93, trending_closes(260, daily=0.006), end=TODAY)  # the strongest name of all
+    broker.add_equity(
+        "AUCTION-BE", 93, trending_closes(260, daily=0.006), end=LAST_SESSION
+    )  # the strongest name of all
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
     ctx.universe = StaticUniverse({**DRIFTS, "AUCTION": 0.0})
     ctx.bands = PriceBands({("AUCTION", "BE"): 2.0}, TODAY, "fresh")
@@ -847,7 +886,7 @@ def test_a_banded_name_keeps_its_rank_and_is_never_bought(make_context):
 
 def test_a_holding_below_the_band_floor_is_held_reported_and_not_topped_up(make_context, caplog):
     broker = bull_market(DRIFTS)
-    broker.add_equity("STUCK-BE", 94, trending_closes(260, daily=0.005), end=TODAY)
+    broker.add_equity("STUCK-BE", 94, trending_closes(260, daily=0.005), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True, force_resize=True)
     ctx.universe = StaticUniverse({**DRIFTS, "STUCK": 0.0})
     ctx.bands = PriceBands({("STUCK", "BE"): 2.0}, TODAY, "fresh")
@@ -868,7 +907,7 @@ def test_a_holding_below_the_band_floor_is_held_reported_and_not_topped_up(make_
 
 def test_a_resize_decrease_of_a_disqualified_holding_still_goes(make_context):
     broker = bull_market(DRIFTS)
-    broker.add_equity("STUCK-BE", 94, trending_closes(260, daily=0.005), end=TODAY)
+    broker.add_equity("STUCK-BE", 94, trending_closes(260, daily=0.005), end=LAST_SESSION)
     last = broker.ltps["NSE:STUCK-BE"]
     broker.quotes["NSE:STUCK-BE"] = Quote(last_price=last, best_bid=last * 0.99, best_ask=last * 1.01)
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True, force_resize=True)
@@ -885,7 +924,7 @@ def test_a_resize_decrease_of_a_disqualified_holding_still_goes(make_context):
 
 def test_on_the_fallback_rung_trade_to_trade_names_are_refused_and_the_run_goes_on(make_context):
     broker = bull_market(DRIFTS)
-    broker.add_equity("WATCHED-BE", 95, trending_closes(260, daily=0.006), end=TODAY)
+    broker.add_equity("WATCHED-BE", 95, trending_closes(260, daily=0.006), end=LAST_SESSION)
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
     ctx.universe = StaticUniverse({**DRIFTS, "WATCHED": 0.0})
     ctx.bands = PriceBands({}, None, "fallback")
@@ -927,10 +966,12 @@ def test_a_limit_buy_is_refused_when_the_ask_is_far_from_the_last_and_a_sell_nev
 
 def test_the_refusal_reason_reaches_candidates_csv_and_a_missing_quote_is_no_price(make_context):
     broker = FakeBroker()
-    broker.add_equity("WIDE-BE", 96, trending_closes(120, start=100.0), end=TODAY)
+    broker.add_equity("WIDE-BE", 96, trending_closes(120, start=100.0), end=LAST_SESSION)
     last = broker.ltps["NSE:WIDE-BE"]
     broker.quotes["NSE:WIDE-BE"] = Quote(last_price=last, best_bid=last * 0.99, best_ask=last * 1.05)
-    broker.add_equity("GHOST-BE", 97, trending_closes(120, start=100.0), end=TODAY)  # a -BE name with no quote at all
+    broker.add_equity(
+        "GHOST-BE", 97, trending_closes(120, start=100.0), end=LAST_SESSION
+    )  # a -BE name with no quote at all
     ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
     init_cash_balance(ctx)
     build_token_cache(ctx)

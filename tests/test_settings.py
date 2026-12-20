@@ -58,6 +58,7 @@ def test_defaults_match_the_former_module_constants():
     assert (s.trading_weekday, s.env_cashflow, s.cashflow_note) == (2, 0.0, "env-cashflow")
     assert (s.fees_pct, s.slippage_pct) == (0.0015, 0.0005)
     assert (s.kite_rps, s.kite_historical_rps, s.kite_quote_rps, s.kite_max_retries) == (2.0, 2.75, 1.0, 6)
+    assert s.refresh_candles is False  # a name is checked against Kite once a day unless asked (ADR-037)
     assert (s.portfolio_file, s.out_file) == ("runs/current_portfolio.csv", "runs/next_portfolio.csv")
     assert (s.cash_ledger_file, s.trades_ledger_file) == ("runs/cash_ledger.csv", "runs/trades_ledger.csv")
     assert (s.state_file, s.runs_dir) == ("runs/strategy_state.json", Path("runs"))

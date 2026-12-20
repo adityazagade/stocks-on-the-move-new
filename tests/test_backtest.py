@@ -10,6 +10,7 @@ import shutil
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from fakes import FakeBroker, make_candles, trending_closes
@@ -212,6 +213,26 @@ def test_warm_cache_chunks_long_requests_and_merges_into_the_cache(make_settings
 
     bt.warm_cache(broker, settings, {"AAA"}, history_days=10, today=date(2026, 9, 12))
     assert len(read_table(tmp_path / "cache" / "1.csv")) == 30  # a second warm merges, never duplicates
+
+
+def test_warm_cache_never_asks_for_or_keeps_a_candle_for_the_day_it_runs(make_settings, tmp_path):
+    """A warm-up in market hours would otherwise write that day's unfinished candle into the replay's data (ADR-037)."""
+    settings = make_settings(cache_dir=tmp_path / "cache")
+    today = date(2026, 9, 16)  # a Wednesday, with a candle of its own at the broker
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, trending_closes(30), end=today)
+    (tmp_path / "cache").mkdir()
+    # what an earlier warm-up or run left: the same history, and a part-day candle for today
+    left = make_candles([*trending_closes(30)[:-1], 999.0], end=today)
+    pd.DataFrame(left).to_csv(tmp_path / "cache" / "1.csv", index=False)
+
+    bt.warm_cache(broker, settings, {"AAA"}, history_days=100, today=today)
+
+    fetched = [c for c in broker.calls if c[0] == "historical_data"]
+    assert max(c[1][2] for c in fetched) == date(2026, 9, 15)
+    cached = read_table(tmp_path / "cache" / "1.csv")
+    assert len(cached) == 29 and cached[-1]["date"].startswith("2026-09-15")
+    assert all(float(row["close"]) != 999.0 for row in cached)
 
 
 # ── the command ──────────────────────────────────────────────────────────

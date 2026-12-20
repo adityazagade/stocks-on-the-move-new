@@ -151,7 +151,7 @@ src/stocks_on_the_move/
   context.py      RunContext, Portfolio, Fill, the token cache
   backtest.py     replay the pipeline over years of cached candles; warm / run / compare (ADR-023)
   broker.py       Broker protocol, KiteBroker with pacing and backoff, PaperBroker (ADR-008, ADR-036)
-  candles.py      per-instrument candle cache with self-correcting fetches (ADR-008)
+  candles.py      per-instrument candle cache, read through the day before the run (ADR-008, ADR-037)
   artifacts.py    the per-run directory under runs/: tables, run.json, run.log (ADR-006)
   settings.py     every environment knob, validated once at startup (ADR-007)
   kite_auth.py    Kite login: session cache, redirect listener, paste (ADR-005)

@@ -42,7 +42,7 @@ import pandas as pd
 
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
 from stocks_on_the_move.broker import Broker, Candle, Instrument, Order, OrderStatus, Quote
-from stocks_on_the_move.candles import window
+from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.execution import live_value
 from stocks_on_the_move.ledger import TRADE_COLUMNS, save_state, write_portfolio
@@ -114,20 +114,23 @@ def warm_cache(
     """Fetch ``history_days`` of daily candles per instrument in chunks Kite accepts, merging into the cache files.
 
     Writes the instrument list beside them. Returns counts for the log. The
-    broker paces the requests (ADR-036).
+    broker paces the requests (ADR-036). The last candle asked for is the day
+    before ``today``, and a row a file already holds for ``today`` or later is
+    dropped: a candle for the day itself is not finished (ADR-037).
     """
     instruments = broker.instruments("NSE")
     save_instruments(instruments_path(settings), instruments)
     wanted = universe_instruments(instruments, universe, settings)
     start = today - timedelta(days=history_days)
+    last_day = today - timedelta(days=1)
     cache_dir = Path(settings.cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     requests = 0
     for inst in wanted:
         frames: list[pd.DataFrame] = []
         chunk_start = start
-        while chunk_start <= today:
-            chunk_end = min(chunk_start + timedelta(days=CHUNK_DAYS - 1), today)
+        while chunk_start <= last_day:
+            chunk_end = min(chunk_start + timedelta(days=CHUNK_DAYS - 1), last_day)
             rows: list[Candle] = broker.historical_data(inst.token, chunk_start, chunk_end, "day")
             requests += 1
             if rows:
@@ -142,7 +145,7 @@ def warm_cache(
             cached = pd.read_csv(path, parse_dates=["date"])
             fresh = pd.concat([cached, fresh], ignore_index=True)
         merged = fresh.drop_duplicates(subset="date", keep="last").sort_values(by="date").reset_index(drop=True)
-        merged.to_csv(path, index=False)
+        before(merged, today).to_csv(path, index=False)
     return {"instruments": len(instruments), "tokens": len(wanted), "requests": requests}
 
 

@@ -179,3 +179,6 @@ def _wednesday(even_week: bool) -> datetime:
 
 EVEN_WEEK_WEDNESDAY = _wednesday(even_week=True)  # resize runs
 ODD_WEEK_WEDNESDAY = _wednesday(even_week=False)  # resize skipped
+# The last day whose candle a run on EVEN_WEEK_WEDNESDAY may see: a run decides on candles dated before
+# its own date (ADR-037). A series a test means to be read in full ends here, not on the run date.
+LAST_SESSION = EVEN_WEEK_WEDNESDAY.date() - timedelta(days=1)

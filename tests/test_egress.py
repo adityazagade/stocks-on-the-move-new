@@ -19,6 +19,7 @@ import pytest
 from stocks_on_the_move import egress, momentum
 from stocks_on_the_move import logging_setup as ls
 from stocks_on_the_move.broker import KiteBroker
+from stocks_on_the_move.candles import CandleStore
 from stocks_on_the_move.context import IST, RunContext
 from stocks_on_the_move.egress import ABORT_MISMATCH, ABORT_UNKNOWN, EgressCheck, check_egress, gate, report
 from stocks_on_the_move.settings import Settings
@@ -407,3 +408,32 @@ def test_a_login_that_fails_leaves_no_counts_and_the_failure_is_the_logins(entry
     meta = entry.run_json()
     assert meta["status"] == "failed:RuntimeError"
     assert "kite_calls" not in meta
+
+
+# ── the candle store the entry point builds (ADR-037) ────────────────────
+
+
+def test_the_candle_store_keeps_the_runs_start_date_when_the_clock_passes_midnight(entry):
+    """A download that crosses midnight must not decide half its names on one day more than the rest."""
+    clock = [datetime(2026, 9, 16, 23, 50, tzinfo=IST)]
+    entry.env.setattr(momentum, "ist_now", lambda: clock[0])
+    seen: list = []
+
+    def cross_midnight(ctx: RunContext) -> None:
+        clock[0] = datetime(2026, 9, 17, 0, 10, tzinfo=IST)
+        assert isinstance(ctx.candles, CandleStore)
+        seen.append(ctx.candles._today())
+
+    entry.during_run = cross_midnight
+    momentum.main()
+    assert seen == [WEDNESDAY.date()]
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), ("1", True)])
+def test_refresh_candles_reaches_the_candle_store(entry, raw, expected):
+    if raw is not None:
+        entry.env.setenv("REFRESH_CANDLES", raw)
+    seen: list = []
+    entry.during_run = lambda ctx: seen.append(ctx.candles._refresh)
+    momentum.main()
+    assert seen == [expected]
