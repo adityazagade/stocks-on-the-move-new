@@ -1,6 +1,6 @@
 # ADR-037: Decide on candles through the day before the run
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
 - **Last Updated**: 2026-12-21
 - **Author**: Aditya Zagade
@@ -92,6 +92,10 @@ Three more facts frame the decision:
    first writes today's.
 4. **The backtest's warm-up follows the same rule.** `warm_cache` stops at
    the day before it runs.
+5. **`REFRESH_CANDLES=1` forces a fresh download.** A run given it throws
+   today's checklist away, checks every file against Kite again and builds
+   the checklist anew. Off by default. The owner chose a setting over
+   deleting the file by hand, at acceptance.
 
 What a run decides from the candles, and so from the day before:
 
@@ -135,8 +139,9 @@ showed. A run that died during the download picks up where it stopped.
   candle, so every expected table moves to what the day before implies.
 - A candle fetched early in the morning is kept for the rest of that date.
   If Kite corrects it at 11:00, the run at 11:30 does not see the
-  correction. Deleting today's checklist forces a fresh download.
-- One more file in the cache directory, and its meaning to learn.
+  correction. `REFRESH_CANDLES=1` forces a fresh download.
+- One more file in the cache directory and one more setting, and their
+  meaning to learn.
 
 ### Neutral
 
@@ -259,7 +264,9 @@ A file written today is current.
 
 ## Implementation Status
 
-Proposed on 2026-12-21. Nothing is implemented.
+Accepted by the owner on 2026-12-21, with one change to the draft: a
+fresh download is forced by a setting, `REFRESH_CANDLES`, which is now
+point 5 of the Decision. Nothing is implemented yet.
 
 ## Notes
 
@@ -275,12 +282,22 @@ What we do not know:
   applied later in the morning, a run before that sizes on the old scale,
   as it would today.
 
-Questions for the owner:
+The questions put to the owner, and how acceptance left them:
 
 1. **A run after the close.** Under the rule a run at 20:00 on Wednesday
    decides through Tuesday, though Wednesday's session is over. The
    alternative, counting a finished session, needs to know both that the
    market has closed and that Kite's candle is final, and the second is
-   the thing we cannot tell. This ADR keeps to the date.
-2. **Forcing a fresh download.** Deleting the checklist file is the only
-   way in this draft. A setting could do the same if that is wanted.
+   the thing we cannot tell. This ADR keeps to the date. The owner
+   accepted the ADR without changing this; it was not answered in words.
+2. **Forcing a fresh download.** The draft had only deleting the checklist
+   file. The owner asked for a setting: point 5 of the Decision.
+
+Left for a decision of its own:
+
+- **A run that reaches its orders while the market is closed.** With a
+  plan before the open and the live run after it, the hour a run starts
+  matters more than it did. Nothing in the code knows the market's hours:
+  the live run of 2026-10-07 started at 08:50 and reached its order step
+  thirteen seconds after the open. A guard was discussed and the owner
+  kept it out of this ADR.
