@@ -177,7 +177,9 @@ A run takes a while, and nearly all of it is the candle download: one
 request per name, paced at `KITE_HISTORICAL_RPS` (default 2.75 a second,
 under the 3 Kite allows). At that pace the whole NSE universe, about 2,650
 names, should take some 16 minutes and the NIFTY 500 about three; a slow
-connection makes it longer (ADR-036).
+connection makes it longer (ADR-036). The download logs how far it has got
+once a minute, which is also what keeps the console from calling a quiet
+run abandoned.
 
 ## 3. The pipeline, step by step
 

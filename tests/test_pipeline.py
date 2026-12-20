@@ -375,6 +375,38 @@ def test_a_candle_fetch_that_throws_is_an_error_row_not_a_crash(make_context):
     assert ctx.snapshots["X"].error == "RuntimeError: boom"
 
 
+def test_a_long_gathering_says_how_far_it_has_got_once_a_minute(make_context, caplog):
+    broker = FakeBroker()
+    for n in range(6):
+        broker.add_equity(f"S{n}", n + 1, trending_closes(FULL_HISTORY), end=TODAY)
+    clock = {"now": EVEN_WEEK_WEDNESDAY}
+    ctx = make_context(broker, now=lambda: clock["now"])
+    store = ctx.candles
+
+    class SlowCandles:
+        def get(self, token: int, days: int):
+            clock["now"] += timedelta(seconds=25)  # each download takes 25 seconds
+            return store.get(token, days)
+
+    ctx.candles = SlowCandles()
+
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.pipeline"):
+        gather_snapshots(ctx, broker.instruments("NSE"))
+
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Candles:")]
+    assert said == ["Candles: 3 of 6 names read"]  # 75 s in; the next minute is not up when the last name is read
+    assert len(ctx.snapshots) == 6
+
+
+def test_a_quick_gathering_says_nothing_about_its_progress(make_context, caplog):
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=TODAY)
+    ctx = make_context(broker)  # the clock stands still, as it does in every other test
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.pipeline"):
+        gather_snapshots(ctx, broker.instruments("NSE"))
+    assert "Candles:" not in caplog.text
+
+
 def test_gather_covers_the_universe_and_the_holdings_once(make_context):
     broker = FakeBroker()
     broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=TODAY)

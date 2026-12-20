@@ -16,6 +16,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from stocks_on_the_move.broker import Instrument
@@ -78,20 +79,28 @@ def price_bands(ctx: RunContext) -> PriceBands:
 
 
 # ── gathering: the one place the candle store is read (ADR-021) ──────────
+PROGRESS_EVERY = timedelta(seconds=60)  # how often a long gathering says how far it has got
+
+
 def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None:
     """One candle read and one ``Snapshot`` per instrument and per holding, into ``ctx.snapshots``.
 
     Symbols already gathered are left alone, so a step may call this with no
     instruments to be sure its holdings are covered. A fetch or a build that
     throws becomes a failed snapshot with the error on it, and a WARNING.
+    A long gathering says how far it has got once a minute: the download
+    writes nothing else, and a log that stays silent reads as a dead run.
     """
     params = strategy_params(ctx)
     wanted: dict[str, int | None] = {i.tradingsymbol: i.token for i in instruments}
     for sym in ctx.portfolio.positions:
         wanted.setdefault(sym, None)
-    for sym, tok in wanted.items():
-        if sym in ctx.snapshots:
-            continue
+    todo = [(sym, tok) for sym, tok in wanted.items() if sym not in ctx.snapshots]
+    last_said = ctx.now()
+    for done, (sym, tok) in enumerate(todo):
+        if ctx.now() - last_said >= PROGRESS_EVERY:
+            logger.info("Candles: %d of %d names read", done, len(todo))
+            last_said = ctx.now()
         try:
             token = token_of(ctx, sym, "NSE") if tok is None else tok
             frame = ctx.candles.get(token, params.history_days)
