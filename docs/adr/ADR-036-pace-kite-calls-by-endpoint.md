@@ -1,6 +1,6 @@
 # ADR-036: Pace Kite calls by endpoint
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-21
 - **Last Updated**: 2026-12-21
 - **Author**: Aditya Zagade
@@ -343,8 +343,26 @@ the exchange's daily files.
 Accepted by the owner on 2026-12-21, with one change to the draft: the
 quote ceiling is 2, not 1 (see Notes).
 
-The code and its tests are written (2026-12-21). The status stays Accepted
-until the owner's plan run in step 5 of the plan has been checked.
+The code and its tests are written (2026-12-21), and the owner's plan run
+of the same night, `runs/2026-12-21/005339-plan`, meets every check in
+step 5 of the plan:
+
+| Check | Result |
+| --- | --- |
+| Candle phase | 16 min 18 s, where the run of 2026-12-20 took 25 min 12 s |
+| Whole run | 17 min 17 s, where it took about 26 minutes |
+| Candle requests | 2,659; none rate-limited, none retried |
+| Quote requests | 59; none rate-limited |
+| `error:` rows in `universe.csv` | 0 |
+| `ranked_count` | 2,356, the same as the run before it |
+
+A candle request took 41 ms on average, far inside the 0.364 s gap, so on
+that connection the pacing alone set the speed. The run left over the
+direct connection, not the tunnel. Its `run.json` names the commit before
+the implementation because it started a minute ahead of that commit, on
+the same code.
+
+What was built:
 
 - **The settings** (`settings.py`): `KITE_HISTORICAL_RPS` (2.75, at most
   3) and `KITE_QUOTE_RPS` (1, at most 2), each with its interval as a
