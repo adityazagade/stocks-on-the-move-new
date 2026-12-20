@@ -139,7 +139,7 @@ GitHub Actions runs the same pre-commit hooks and the test suite on Python
 
 ```
 src/stocks_on_the_move/
-  momentum.py     entry point: settings, weekday guard, login, RunContext, pipeline.run
+  momentum.py     entry point: settings, weekday guard, egress check, login, RunContext, pipeline.run
   pipeline.py     the twelve weekly steps and run(ctx) (ADR-020)
   rules.py        regime, filter chain and ranking, exit rules, ATR sizing
   indicators.py   the pure computations on prices and the per-instrument Snapshot (ADR-021)
@@ -155,6 +155,7 @@ src/stocks_on_the_move/
   artifacts.py    the per-run directory under runs/: tables, run.json, run.log (ADR-006)
   settings.py     every environment knob, validated once at startup (ADR-007)
   kite_auth.py    Kite login: session cache, redirect listener, paste (ADR-005)
+  egress.py       the address the Kite requests leave from, checked before a run that sends orders (ADR-035)
   ui/             the operator console over runs/: FastAPI and Jinja2, htmx and uPlot vendored (ADR-031)
   __main__.py     python -m entry point
 tests/            pytest suite

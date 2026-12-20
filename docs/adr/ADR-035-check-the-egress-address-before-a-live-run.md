@@ -350,7 +350,36 @@ Ask `checkip.amazonaws.com`, `api.ipify.org` or similar.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-20, as written: the three questions in
-Notes stand as the Decision answers them. Nothing is implemented yet.
+Notes stand as the Decision answers them.
+
+The code and its tests are written (2026-12-20) and the status stays
+Accepted until the by-hand validation in step 4 of the plan is done, which
+needs the tunnel switched and a trading day.
+
+- **The setting** (`settings.py`): `KITE_REGISTERED_IPS` is a string,
+  validated and kept in canonical spelling, with the parsed addresses on
+  `Settings.registered_addresses`. A string because pydantic-settings reads
+  a list-typed variable as JSON, and a plain comma list is what belongs in
+  `.env`. The error for a malformed entry names the variable and never the
+  value.
+- **The check** (`egress.py`): `fetch_trace`, `seen_address`,
+  `check_egress`, `EgressCheck`, `gate` and `report`. Every failure of the
+  probe, of any exception type, is the verdict `unknown`. With nothing
+  registered no request is made.
+- **One departure from the Decision's wording.** `gate` takes
+  `sends_orders` and `kill`, not the run mode. `KILL_SWITCH=1` with
+  `ALLOW_KITE_EXECUTION=0` is a kill run that sends nothing, and the mode
+  name alone would have stopped it; the table's rows are otherwise as
+  written, and the tests cover each cell.
+- **The wiring** (`momentum.main`): step 1.5, after the run directory and
+  before `authenticate`; `egress` in `run.json`; exit status 1 on an abort.
+- **Tests**: `tests/test_egress.py` with a fake probe and no network,
+  including `main()` itself with the login and the pipeline stubbed, which
+  the entry point did not have before; five more in `tests/test_settings.py`.
+  The suite is 400 tests, `ty` clean, golden files unmoved.
+- **Commits**: two where the plan has three. The module's tests drive
+  `main()`, so the module, the setting and the wiring go in together, and
+  the documents follow.
 
 ## Notes
 

@@ -41,6 +41,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `backtest.py` | the replay of the pipeline over years of cached candles, with the live rules (ADR-023) |
 | `broker.py`, `candles.py` | the broker boundary and the candle cache (ADR-008) |
 | `artifacts.py`, `settings.py`, `kite_auth.py`, `logging_setup.py` | the run directory (ADR-006), every knob (ADR-007), the Kite login (ADR-005), logging (ADR-015) |
+| `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
 | `ui/` | the operator console: pages over `runs/`, the account files, the backtests and the settings, served on loopback; imports none of the above but the column lists and the readers (ADR-031) |
 
 Where this port deviates from the book, and it matters when you read the code:
@@ -148,6 +149,30 @@ needs no login. `KITE_FORGET_SESSION=1` discards the cache; the knobs are in
 `.env.example`. Paper mode still needs this login because it pulls live
 prices and history.
 
+A live run has one more precondition, and it is outside the repository.
+Zerodha accepts an API order only from an address registered on the Kite
+developer account, and nothing else is address-checked: a plan or a paper
+run works from anywhere. The owner's Mac has no fixed address, so live
+orders leave through a WireGuard tunnel to a server whose static address is
+the registered one. Activate the tunnel before a live run and deactivate it
+after. Put the registered address in `.env` and the run checks it for you
+(ADR-035):
+
+```sh
+KITE_REGISTERED_IPS=203.0.113.10    # yours, as registered; a second after a comma
+```
+
+Before the login, the run asks Kite's own host which address it sees. A run
+that would send orders does not start from any other address, or when the
+address cannot be established; it ends `aborted:egress_ip` or
+`aborted:egress_unknown` with the remedy in the log, having sent and
+written nothing. The kill switch stops on a wrong address too, since every
+sell would be refused, but never because the check could not run. Paper
+and plan runs only report, so a plan with the tunnel off tells you a live
+run from there would not start. Empty, the default, turns the check off.
+It checks once, at the start: a tunnel lost later in the run is still the
+broker's to refuse.
+
 A full run against the NIFTY 500 with a cold cache takes a while: the
 throttle holds Kite calls to `KITE_RPS` (default 2 per second) and sleeps
 `CANDLE_SLEEP_SEC` after each history download.
@@ -160,6 +185,7 @@ behind each step.
 | # | Step | Functions | Notes |
 | --- | --- | --- | --- |
 | 1 | Weekday guard, log in | `main`, `authenticate` | In `main()`, before the login, so a non-trading day costs nothing. `authenticate` returns a `KiteBroker`; paper mode wraps it in `PaperBroker` |
+| 1.5 | Egress address | `egress.check_egress`, `gate`, `report` | Between the guard and the login, when `KITE_REGISTERED_IPS` is set. A run that would send orders aborts from an unregistered address; the others report (ADR-035) |
 | 2 | Load state | `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Cash is reconstructed from ledgers, never stored |
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
 | 3.5 | Kill switch | `liquidate_all` | Sells everything, writes `OUT_FILE`, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing |
@@ -367,7 +393,9 @@ dates are timezone-aware IST.
 guard writes `runs/<date>/<time>-<mode>/` (ADR-006): the universe verdicts,
 the ranking, the exit reasons, the target sizes, the buy candidates, the
 portfolio before and after, this run's trades, the log, and `run.json` with
-the settings (credentials removed), the regime and the closing numbers.
+the settings (credentials removed), the regime and the closing numbers,
+and under `egress` the address the run left from when the check is on
+(ADR-035).
 `runs/latest` points at the newest. The strategy never reads a run
 directory, the tree is git-ignored, and a failed write is a WARNING, never
 an abort. Since ADR-029 the same tree holds, at its root, the five state
