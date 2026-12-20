@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -1113,11 +1113,13 @@ wheels = [
 name = "stocks-on-the-move"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "ui"]
 dependencies = [
     { name = "kiteconnect" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "pydantic-settings" },
+    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -1142,6 +1144,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0,<3" },
     { name = "pandas", specifier = ">=2.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.15,<3" },
+    { name = "requests", specifier = ">=2.32,<3" },
 ]
 
 [package.metadata.requires-dev]

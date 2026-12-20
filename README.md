@@ -150,7 +150,7 @@ src/stocks_on_the_move/
   reporting.py    the artifact tables' columns and row builders
   context.py      RunContext, Portfolio, Fill, the token cache
   backtest.py     replay the pipeline over years of cached candles; warm / run / compare (ADR-023)
-  broker.py       Broker protocol, KiteBroker with backoff, PaperBroker (ADR-008)
+  broker.py       Broker protocol, KiteBroker with pacing and backoff, PaperBroker (ADR-008, ADR-036)
   candles.py      per-instrument candle cache with self-correcting fetches (ADR-008)
   artifacts.py    the per-run directory under runs/: tables, run.json, run.log (ADR-006)
   settings.py     every environment knob, validated once at startup (ADR-007)

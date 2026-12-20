@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import urllib.error
+from collections.abc import Callable
 from datetime import datetime
 from ipaddress import ip_address
 
@@ -17,7 +18,8 @@ import pytest
 
 from stocks_on_the_move import egress, momentum
 from stocks_on_the_move import logging_setup as ls
-from stocks_on_the_move.context import IST
+from stocks_on_the_move.broker import KiteBroker
+from stocks_on_the_move.context import IST, RunContext
 from stocks_on_the_move.egress import ABORT_MISMATCH, ABORT_UNKNOWN, EgressCheck, check_egress, gate, report
 from stocks_on_the_move.settings import Settings
 
@@ -233,12 +235,24 @@ def test_a_run_that_sends_nothing_only_warns(check, caplog):
 WEDNESDAY = datetime(2026, 9, 16, 10, 0, tzinfo=IST)  # the default TRADING_WEEKDAY
 
 
+class ProfileOnlyKite:
+    def profile(self) -> dict:
+        return {"user_id": "AB1234"}
+
+
+def idle_broker() -> KiteBroker:
+    """What the stubbed login hands ``main()``: a real ``KiteBroker`` over a Kite that knows one harmless call."""
+    return KiteBroker(ProfileOnlyKite(), min_interval=0.0, historical_interval=0.0, quote_interval=0.0, max_retries=1)
+
+
 @pytest.fixture
 def entry(monkeypatch, tmp_path):
     """``main()`` on a trading day with a clean environment, scratch runs, and nothing beyond the gate real.
 
     ``entry.reached`` lists what ran past the gate; ``entry.probe`` is the page
-    the probe returns, or an exception for it to raise.
+    the probe returns, or an exception for it to raise. ``entry.login_error``
+    makes the login raise, and ``entry.during_run`` is what the stubbed
+    pipeline does with its context.
     """
     package = ls.package_logger()
     before = (package.level, list(package.handlers))
@@ -256,6 +270,8 @@ def entry(monkeypatch, tmp_path):
         env = monkeypatch
         reached: list[str] = []
         probe: str | Exception = trace("203.0.113.10")
+        login_error: Exception | None = None
+        during_run: Callable[[RunContext], None] = staticmethod(lambda ctx: None)
 
         def run_json(self) -> dict:
             (path,) = (tmp_path / "runs").glob("*/*/run.json")
@@ -270,8 +286,19 @@ def entry(monkeypatch, tmp_path):
         return state.probe
 
     monkeypatch.setattr(egress, "fetch_trace", fake_probe)
-    monkeypatch.setattr(momentum, "authenticate", lambda settings: state.reached.append("login") or object())
-    monkeypatch.setattr(momentum, "run", lambda ctx: state.reached.append("run"))
+
+    def fake_login(settings: Settings) -> KiteBroker:
+        state.reached.append("login")
+        if state.login_error is not None:
+            raise state.login_error
+        return idle_broker()
+
+    def fake_run(ctx: RunContext) -> None:
+        state.reached.append("run")
+        state.during_run(ctx)
+
+    monkeypatch.setattr(momentum, "authenticate", fake_login)
+    monkeypatch.setattr(momentum, "run", fake_run)
     yield state
 
     for handler in list(package.handlers):
@@ -342,3 +369,41 @@ def test_with_nothing_registered_the_run_is_as_before_and_makes_no_request(entry
     momentum.main()
     assert entry.reached == ["login", "run"]
     assert "egress" not in entry.run_json()
+
+
+# ── what the broker did, in run.json (ADR-036) ───────────────────────────
+
+
+def test_the_brokers_counts_are_recorded_when_the_run_ends(entry, caplog):
+    entry.during_run = lambda ctx: ctx.broker.profile()
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.momentum"):
+        momentum.main()
+    calls = entry.run_json()["kite_calls"]
+    assert set(calls) == {"candles", "quotes", "other"}
+    assert calls["other"]["requests"] == 1 and calls["candles"]["requests"] == 0
+    assert "Kite calls – other: 1 request(s), 0 rate-limited" in caplog.text
+    assert "candles" not in caplog.text  # a kind that made no request is left out of the line
+
+
+def test_the_brokers_counts_are_recorded_when_the_run_fails(entry):
+    def fail(ctx: RunContext) -> None:
+        ctx.broker.profile()
+        raise RuntimeError("the pipeline broke")
+
+    entry.during_run = fail
+    with pytest.raises(SystemExit) as stop:
+        momentum.main()
+    assert stop.value.code == 1
+    meta = entry.run_json()
+    assert meta["status"] == "failed:RuntimeError"  # recording the counts does not disturb the outcome
+    assert meta["kite_calls"]["other"]["requests"] == 1
+
+
+def test_a_login_that_fails_leaves_no_counts_and_the_failure_is_the_logins(entry):
+    entry.login_error = RuntimeError("no session")
+    with pytest.raises(SystemExit) as stop:
+        momentum.main()
+    assert stop.value.code == 1
+    meta = entry.run_json()
+    assert meta["status"] == "failed:RuntimeError"
+    assert "kite_calls" not in meta

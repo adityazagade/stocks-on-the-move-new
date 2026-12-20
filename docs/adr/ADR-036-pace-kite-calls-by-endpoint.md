@@ -340,8 +340,43 @@ the exchange's daily files.
 
 ## Implementation Status
 
-Accepted by the owner on 2026-12-21, as written: the three questions in
-Notes stand as the Decision answers them. Nothing is implemented yet.
+Accepted by the owner on 2026-12-21, with one change to the draft: the
+quote ceiling is 2, not 1 (see Notes).
+
+The code and its tests are written (2026-12-21). The status stays Accepted
+until the owner's plan run in step 5 of the plan has been checked.
+
+- **The settings** (`settings.py`): `KITE_HISTORICAL_RPS` (2.75, at most
+  3) and `KITE_QUOTE_RPS` (1, at most 2), each with its interval as a
+  property; `CANDLE_SLEEP_SEC` removed. A leftover `CANDLE_SLEEP_SEC` in
+  the environment is ignored, and a test holds that.
+- **The broker** (`broker.py`): `KiteBroker.call` takes the kind of call,
+  `candles`, `quotes` or `other`, and whether it is a read. `_wait_turn`
+  holds the three rules; a retry takes its turn under the same rule as the
+  first attempt. `_is_rate_limit` reads the status from the exception's
+  `code`. `CONNECTION_ATTEMPTS` is 3. `call_counts()` returns the counts.
+- **The callers**: `CandleStore` and `warm_cache` lost their pause and the
+  parameters that carried it; `momentum.authenticate` hands the three
+  intervals to the broker; `main()` records `kite_calls` in a `finally`.
+- **One thing that differs from the Decision's wording.** The INFO line
+  with the counts is logged after the run's log file is closed, because
+  the pipeline closes it when it finishes. The line reaches the console
+  and not `run.log`; `run.json` has the counts either way.
+- **`requests`** is declared at `>=2.32,<3`. Writing the lock with a newer
+  `uv` also moved its format revision from 3 to 5.
+- **Tests**: every row of the plan's step 2 in `tests/test_broker.py`,
+  each read and each write against each of three `requests` errors; that
+  each rate setting reaches its own rule; the settings' bounds; and
+  `main()` recording the counts when a run completes, when it fails, and
+  not at all when the login fails. The suite is 452 tests, `ty` clean,
+  golden files unmoved.
+- **Commits**: one for the implementation where the plan has four steps.
+  Removing the setting breaks its callers and their tests, so no step is
+  green without the others.
+- **Checked against the clock, not against Kite.** With a fake Kite and the
+  real clock, 20 candle requests took 7.1 s with never more than 3 in any
+  one second, and quote calls came 1.0 s apart. No run has measured the
+  download itself yet.
 
 ## Notes
 

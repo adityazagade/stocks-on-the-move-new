@@ -188,14 +188,14 @@ def test_metrics_on_one_flat_week_do_not_divide_by_zero():
 
 
 def test_warm_cache_chunks_long_requests_and_merges_into_the_cache(make_settings, tmp_path):
-    settings = make_settings(cache_dir=tmp_path / "cache", candle_sleep_sec=0.0)
+    settings = make_settings(cache_dir=tmp_path / "cache")
     broker = FakeBroker()
     broker.add_equity("AAA", 1, trending_closes(30), end=date(2026, 9, 12))
     broker._instruments.append(Instrument(256265, "NIFTY 50", "NSE", "INDICES", "EQ"))
     broker.candles[256265] = make_candles(trending_closes(30, start=20_000.0), end=date(2026, 9, 12))
     broker.add_equity("OUTSIDE", 2, trending_closes(30), end=date(2026, 9, 12))  # not in the universe
 
-    counts = bt.warm_cache(broker, settings, {"AAA"}, history_days=4000, today=date(2026, 9, 12), sleep=lambda _: None)
+    counts = bt.warm_cache(broker, settings, {"AAA"}, history_days=4000, today=date(2026, 9, 12))
 
     fetched = [c for c in broker.calls if c[0] == "historical_data"]
     assert counts == {"instruments": 3, "tokens": 2, "requests": 6}  # 4000 days is three chunks per token
@@ -210,7 +210,7 @@ def test_warm_cache_chunks_long_requests_and_merges_into_the_cache(make_settings
         "OUTSIDE",
     ]
 
-    bt.warm_cache(broker, settings, {"AAA"}, history_days=10, today=date(2026, 9, 12), sleep=lambda _: None)
+    bt.warm_cache(broker, settings, {"AAA"}, history_days=10, today=date(2026, 9, 12))
     assert len(read_table(tmp_path / "cache" / "1.csv")) == 30  # a second warm merges, never duplicates
 
 

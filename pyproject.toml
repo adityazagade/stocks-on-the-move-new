@@ -15,6 +15,7 @@ dependencies = [
     # until the strategy math has been re-validated against it.
     "pandas>=2.2,<4",
     "pydantic-settings>=2.15,<3",
+    "requests>=2.32,<3",
 ]
 
 [project.scripts]

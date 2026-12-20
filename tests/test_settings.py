@@ -57,7 +57,7 @@ def test_defaults_match_the_former_module_constants():
     assert (s.cut_off_pct, s.exit_multiple, s.min_volume, s.max_atr_pct) == (0.20, 5.0, 10_000, 0.10)
     assert (s.trading_weekday, s.env_cashflow, s.cashflow_note) == (2, 0.0, "env-cashflow")
     assert (s.fees_pct, s.slippage_pct) == (0.0015, 0.0005)
-    assert (s.kite_rps, s.kite_max_retries, s.candle_sleep_sec) == (2.0, 6, 0.15)
+    assert (s.kite_rps, s.kite_historical_rps, s.kite_quote_rps, s.kite_max_retries) == (2.0, 2.75, 1.0, 6)
     assert (s.portfolio_file, s.out_file) == ("runs/current_portfolio.csv", "runs/next_portfolio.csv")
     assert (s.cash_ledger_file, s.trades_ledger_file) == ("runs/cash_ledger.csv", "runs/trades_ledger.csv")
     assert (s.state_file, s.runs_dir) == ("runs/strategy_state.json", Path("runs"))
@@ -106,6 +106,13 @@ def test_kite_min_interval_floors_the_rate():
     assert build(kite_rps=0).kite_min_interval == pytest.approx(10.0)
 
 
+def test_candles_and_quotes_have_their_own_intervals():
+    s = build()
+    assert s.kite_historical_interval == pytest.approx(1 / 2.75)  # 0.364 s, under Kite's 3 a second (ADR-036)
+    assert s.kite_quote_interval == pytest.approx(1.0)
+    assert build(kite_historical_rps=3, kite_quote_rps=2).kite_quote_interval == pytest.approx(0.5)
+
+
 def test_paths_expand_the_home_directory(tmp_path):
     s = build(kite_session_file="~/x/kite.json", cache_dir="~/y")
     assert s.kite_session_file == Path.home() / "x" / "kite.json"
@@ -149,6 +156,10 @@ def test_junk_boolean_refuses_to_start(raw):
         ("cut_off_pct", 1.01),
         ("risk_factor", -0.001),
         ("kite_rps", -1),
+        ("kite_historical_rps", 0),
+        ("kite_historical_rps", 3.01),  # over the limit Kite publishes for candles
+        ("kite_quote_rps", 0),
+        ("kite_quote_rps", 2.01),  # over the pace the runs before ADR-036 kept
         ("fees_pct", -0.1),
         ("slippage_pct", -0.1),
         ("max_positions", 0),
@@ -167,7 +178,15 @@ def test_out_of_range_values_are_rejected(field, value):
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("trading_weekday", 0), ("trading_weekday", 6), ("max_weight", 1), ("cut_off_pct", 1), ("kite_rps", 0)],
+    [
+        ("trading_weekday", 0),
+        ("trading_weekday", 6),
+        ("max_weight", 1),
+        ("cut_off_pct", 1),
+        ("kite_rps", 0),
+        ("kite_historical_rps", 3),
+        ("kite_quote_rps", 2),
+    ],
 )
 def test_range_edges_are_accepted(field, value):
     assert getattr(build(**{field: value}), field) == value
@@ -274,6 +293,25 @@ def test_from_env_names_every_bad_variable_and_no_values(clean_env):
 def test_from_values_ignores_the_environment(clean_env):
     clean_env.setenv("KILL_SWITCH", "1")
     assert build().kill_switch is False
+
+
+def test_a_leftover_candle_sleep_sec_is_ignored_and_does_not_stop_a_run(clean_env):
+    """ADR-036 removed the setting; an owner's ``.env`` may still carry the line."""
+    clean_env.setenv("CANDLE_SLEEP_SEC", "0.15")
+    s = Settings.from_env()
+    assert not hasattr(s, "candle_sleep_sec")
+    assert "CANDLE_SLEEP_SEC" not in st.render_example()
+
+
+def test_the_candle_and_quote_rates_come_from_the_environment_and_name_themselves_when_wrong(clean_env):
+    clean_env.setenv("KITE_HISTORICAL_RPS", "2.5")
+    clean_env.setenv("KITE_QUOTE_RPS", "2")
+    s = Settings.from_env()
+    assert (s.kite_historical_rps, s.kite_quote_rps) == (2.5, 2.0)
+
+    clean_env.setenv("KITE_HISTORICAL_RPS", "10")  # the limit for other endpoints, not for candles
+    with pytest.raises(SettingsError, match="KITE_HISTORICAL_RPS"):
+        Settings.from_env()
 
 
 # ── the command line ─────────────────────────────────────────────────────

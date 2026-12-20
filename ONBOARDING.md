@@ -173,9 +173,11 @@ run from there would not start. Empty, the default, turns the check off.
 It checks once, at the start: a tunnel lost later in the run is still the
 broker's to refuse.
 
-A full run against the NIFTY 500 with a cold cache takes a while: the
-throttle holds Kite calls to `KITE_RPS` (default 2 per second) and sleeps
-`CANDLE_SLEEP_SEC` after each history download.
+A run takes a while, and nearly all of it is the candle download: one
+request per name, paced at `KITE_HISTORICAL_RPS` (default 2.75 a second,
+under the 3 Kite allows). At that pace the whole NSE universe, about 2,650
+names, should take some 16 minutes and the NIFTY 500 about three; a slow
+connection makes it longer (ADR-036).
 
 ## 3. The pipeline, step by step
 
@@ -296,10 +298,17 @@ the book's rule, full positions only; `0` buys any fragment.
 ## 4. Design decisions you should not undo
 
 **Every broker call goes through the `Broker` protocol** in `broker.py`
-(ADR-008). `KiteBroker` spaces requests to `KITE_RPS` with jitter, retries
-`429 / too many requests` with exponential backoff and raises `BrokerError`
-when the retries run out. Never touch `KiteConnect` outside that adapter;
-no module but `broker.py` and `kite_auth.py` imports `kiteconnect`.
+(ADR-008). `KiteBroker` paces each kind of call by its own rule (ADR-036):
+candle downloads at `KITE_HISTORICAL_RPS` and outside every other gap;
+quote and last-price calls at `KITE_QUOTE_RPS`; and every call but a candle
+download at `KITE_RPS` after the one before it, which is the gap between an
+order and the poll that follows. It retries HTTP 429 with exponential
+backoff and raises `BrokerError` when the retries run out. A read that
+loses its connection is tried three times; **an order or a cancel never
+is**, because the first attempt may have reached the exchange. Do not add
+a pause of your own around a broker call. Never touch `KiteConnect` outside
+that adapter; no module but `broker.py` and `kite_auth.py` imports
+`kiteconnect`.
 
 **The universe list has a last-good copy.** `NseArchives` writes every
 successful fetch to `CACHE_DIR/universe-<name>.txt` and reads it back, with a
@@ -394,8 +403,9 @@ guard writes `runs/<date>/<time>-<mode>/` (ADR-006): the universe verdicts,
 the ranking, the exit reasons, the target sizes, the buy candidates, the
 portfolio before and after, this run's trades, the log, and `run.json` with
 the settings (credentials removed), the regime and the closing numbers,
-and under `egress` the address the run left from when the check is on
-(ADR-035).
+under `egress` the address the run left from when the check is on
+(ADR-035), and under `kite_calls` what the broker asked of Kite: requests,
+429s, connection retries and seconds, per kind of call (ADR-036).
 `runs/latest` points at the newest. The strategy never reads a run
 directory, the tree is git-ignored, and a failed write is a WARNING, never
 an abort. Since ADR-029 the same tree holds, at its root, the five state

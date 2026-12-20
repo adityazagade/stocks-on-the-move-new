@@ -29,8 +29,7 @@ import json
 import logging
 import math
 import statistics
-import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -111,11 +110,11 @@ def warm_cache(
     *,
     history_days: int,
     today: date,
-    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, int]:
     """Fetch ``history_days`` of daily candles per instrument in chunks Kite accepts, merging into the cache files.
 
-    Writes the instrument list beside them. Returns counts for the log.
+    Writes the instrument list beside them. Returns counts for the log. The
+    broker paces the requests (ADR-036).
     """
     instruments = broker.instruments("NSE")
     save_instruments(instruments_path(settings), instruments)
@@ -144,7 +143,6 @@ def warm_cache(
             fresh = pd.concat([cached, fresh], ignore_index=True)
         merged = fresh.drop_duplicates(subset="date", keep="last").sort_values(by="date").reset_index(drop=True)
         merged.to_csv(path, index=False)
-        sleep(settings.candle_sleep_sec)
     return {"instruments": len(instruments), "tokens": len(wanted), "requests": requests}
 
 

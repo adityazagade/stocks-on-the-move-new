@@ -109,7 +109,7 @@ def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, upda
     ctx = RunContext(
         settings=settings,
         broker=broker,
-        candles=CandleStore(broker, settings.cache_dir, sleep_sec=0.0, sleep=lambda _: None, today=as_of.date),
+        candles=CandleStore(broker, settings.cache_dir, today=as_of.date),
         now=lambda: as_of,
         paper=True,
         universe=StaticUniverse((GOLDEN / "nifty500.txt").read_text().split()),

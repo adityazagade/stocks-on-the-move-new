@@ -7,7 +7,9 @@ login uses. Results are our own small types, never raw Kite dicts.
 ``KiteBroker`` adapts ``KiteConnect`` to the protocol and owns the request
 spacing, the jittered backoff on "too many requests" and the retry limit that
 ``kite_call`` used to have; after the last retry it raises ``BrokerError``
-instead of returning ``None``. ``PaperBroker`` wraps any broker, delegates
+instead of returning ``None``. Since ADR-036 it paces each kind of call by
+its own rule, tries a read that lost its connection again, and counts what
+it did. ``PaperBroker`` wraps any broker, delegates
 every read, turns ``place_order`` into a log line and reports every paper
 order filled in full on the first poll. Tests use ``tests/fakes.FakeBroker``.
 """
@@ -18,11 +20,13 @@ import logging
 import random
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from typing import Any, Literal, Protocol, TypedDict
 
-from kiteconnect.exceptions import NetworkException
+from kiteconnect.exceptions import KiteException, NetworkException
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import Timeout as RequestsTimeout
 
 logger = logging.getLogger(__name__)
 
@@ -135,9 +139,33 @@ class Broker(Protocol):
 # ═════════════════════════════════════════════════════════════════════════
 # Kite adapter
 # ═════════════════════════════════════════════════════════════════════════
-def _is_rate_limit(exc: Exception) -> bool:
+# How a call is paced and counted (ADR-036): candle downloads, quote and last-price calls, and the rest.
+Kind = Literal["candles", "quotes", "other"]
+KINDS: tuple[Kind, ...] = ("candles", "quotes", "other")
+
+CONNECTION_ATTEMPTS = 3  # a read that loses its connection is tried this many times in all
+_LOST_CONNECTION = (RequestsConnectionError, RequestsTimeout)
+
+
+def _is_rate_limit(exc: KiteException) -> bool:
+    """HTTP 429 on the exception, whatever its type; or what Kite has been assumed to send (ADR-036)."""
+    if getattr(exc, "code", None) == 429:
+        return True
+    if not isinstance(exc, NetworkException):
+        return False
     msg = str(exc).lower()
     return "too many requests" in msg or "429" in msg
+
+
+@dataclass
+class CallCounts:
+    """What the broker did for one kind of call. Counts and seconds only, never anything from a response."""
+
+    requests: int = 0
+    rate_limited: int = 0
+    connection_retries: int = 0
+    seconds_in_requests: float = 0.0
+    seconds_waiting: float = 0.0
 
 
 def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
@@ -154,13 +182,26 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
 
 
 class KiteBroker:
-    """``KiteConnect`` behind the ``Broker`` protocol, with spacing, backoff and a retry limit.
+    """``KiteConnect`` behind the ``Broker`` protocol, with pacing, backoff and a retry limit.
 
-    ``min_interval`` seconds separate consecutive requests (plus up to 25 % jitter).
-    A "too many requests" answer is retried up to ``max_retries`` times with a
-    jittered exponential backoff starting at 0.25 s and capped at 8 s; the last
-    failure raises ``BrokerError``. Any other error propagates untouched.
-    ``instruments()`` is fetched once per exchange per run.
+    Each kind of call starts no sooner than its own rule allows (ADR-036):
+
+    - a candle download, ``historical_interval`` seconds after the previous
+      candle download, and nothing else: it neither waits for the general gap
+      nor makes the call after it wait;
+    - a quote or last-price call, ``quote_interval`` seconds after the previous
+      one, and ``min_interval`` seconds after the previous call that was not a
+      candle download;
+    - everything else, ``min_interval`` seconds after the previous call that
+      was not a candle download.
+
+    HTTP 429 is retried up to ``max_retries`` times with a jittered exponential
+    backoff starting at 0.25 s and capped at 8 s; the last failure raises
+    ``BrokerError``. A read that loses its connection is tried
+    ``CONNECTION_ATTEMPTS`` times in all with the same backoff, then the error
+    propagates; a call that changes something at the broker is never tried
+    again that way, because the first attempt may have arrived. Any other error
+    propagates untouched. ``instruments()`` is fetched once per exchange per run.
     """
 
     def __init__(
@@ -168,6 +209,8 @@ class KiteBroker:
         kite: Any,
         *,
         min_interval: float,
+        historical_interval: float,
+        quote_interval: float,
         max_retries: int,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
@@ -175,43 +218,90 @@ class KiteBroker:
     ) -> None:
         self._kite = kite
         self._min_interval = min_interval
+        self._own_interval: dict[Kind, float] = {"candles": historical_interval, "quotes": quote_interval}
         self._max_retries = max_retries
         self._sleep = sleep
         self._monotonic = monotonic
         self._uniform = uniform
-        self._last_call: float | None = None
+        self._last_general: float | None = None  # the last call that was not a candle download
+        self._last_of: dict[Kind, float] = {}
+        self._counts: dict[Kind, CallCounts] = {kind: CallCounts() for kind in KINDS}
         self._instruments: dict[str, list[Instrument]] = {}
 
     @property
     def kite(self) -> Any:
         return self._kite
 
-    # -- the wrapper every request goes through ------------------------------
-    def _throttle(self) -> None:
-        now = self._monotonic()
-        if self._last_call is not None:
-            wait = self._min_interval - (now - self._last_call)
-            if wait > 0:
-                self._sleep(wait + self._uniform(0, self._min_interval * 0.25))
-        self._last_call = self._monotonic()
+    def call_counts(self) -> dict[str, dict[str, float]]:
+        """Requests, 429s, connection retries and seconds, per kind of call, for ``run.json`` (ADR-036)."""
+        return {
+            kind: {name: round(value, 2) if isinstance(value, float) else value for name, value in asdict(c).items()}
+            for kind, c in self._counts.items()
+        }
 
-    def call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Run one Kite request with spacing and rate-limit retries; raise BrokerError when they run out."""
+    # -- the wrapper every request goes through ------------------------------
+    def _pause(self, kind: Kind, seconds: float) -> None:
+        self._sleep(seconds)
+        self._counts[kind].seconds_waiting += seconds
+
+    def _wait_turn(self, kind: Kind) -> float:
+        """Sleep until this kind of call may start; return the moment it does."""
+        now = self._monotonic()
+        due = now
+        own = self._own_interval.get(kind)
+        if own is not None and kind in self._last_of:
+            due = max(due, self._last_of[kind] + own)
+        if kind != "candles" and self._last_general is not None:
+            due = max(due, self._last_general + self._min_interval)
+        if due > now:
+            self._pause(kind, due - now)
+        started = self._monotonic()
+        self._last_of[kind] = started
+        if kind != "candles":
+            self._last_general = started
+        return started
+
+    def call(self, kind: Kind, fn: Callable[..., Any], *args: Any, read: bool, **kwargs: Any) -> Any:
+        """Run one Kite request in its turn, retrying 429s and, for a ``read``, a lost connection.
+
+        Raises ``BrokerError`` when the 429 retries run out. ``read`` says the
+        call changes nothing at the broker, so sending it twice is harmless.
+        """
+        counts = self._counts[kind]
         delay = 0.25
+        rate_limited = 0
+        lost = 0
         last: Exception | None = None
-        for attempt in range(1, self._max_retries + 1):
-            self._throttle()
+        while rate_limited < self._max_retries:
+            started = self._wait_turn(kind)
+            counts.requests += 1
             try:
                 return fn(*args, **kwargs)
-            except NetworkException as exc:
+            except KiteException as exc:
                 if not _is_rate_limit(exc):
                     raise
                 last = exc
+                rate_limited += 1
+                counts.rate_limited += 1
                 logger.warning(
-                    "Kite rate limited on attempt %d/%d; backing off %.2fs", attempt, self._max_retries, delay
+                    "Kite rate limited on attempt %d/%d; backing off %.2fs", rate_limited, self._max_retries, delay
                 )
-                self._sleep(delay + self._uniform(0, delay * 0.3))
-                delay = min(delay * 2, 8.0)
+            except _LOST_CONNECTION as exc:
+                lost += 1
+                if not read or lost >= CONNECTION_ATTEMPTS:
+                    raise
+                counts.connection_retries += 1
+                logger.warning(
+                    "Kite request lost its connection (%s) on attempt %d/%d; trying again in %.2fs",
+                    type(exc).__name__,
+                    lost,
+                    CONNECTION_ATTEMPTS,
+                    delay,
+                )
+            finally:
+                counts.seconds_in_requests += self._monotonic() - started
+            self._pause(kind, delay + self._uniform(0, delay * 0.3))
+            delay = min(delay * 2, 8.0)
         raise BrokerError(
             f"Kite kept answering 'too many requests' through {self._max_retries} attempts: {last}"
         ) from last
@@ -219,7 +309,7 @@ class KiteBroker:
     # -- Broker protocol ----------------------------------------------------
     def instruments(self, exchange: str) -> list[Instrument]:
         if exchange not in self._instruments:
-            raw = self.call(self._kite.instruments, exchange)
+            raw = self.call("other", self._kite.instruments, exchange, read=True)
             self._instruments[exchange] = [
                 Instrument(
                     token=int(row["instrument_token"]),
@@ -238,7 +328,7 @@ class KiteBroker:
         if not keys:
             return {}
         out: dict[str, float] = {}
-        for key, val in self.call(self._kite.ltp, keys).items():
+        for key, val in self.call("quotes", self._kite.ltp, keys, read=True).items():
             try:
                 out[key] = float(val.get("last_price", 0.0))
             except (AttributeError, TypeError, ValueError):
@@ -250,7 +340,7 @@ class KiteBroker:
         if not keys:
             return {}
         out: dict[str, Quote] = {}
-        for key, val in self.call(self._kite.quote, keys).items():
+        for key, val in self.call("quotes", self._kite.quote, keys, read=True).items():
             depth = val.get("depth") or {}
             bids, asks = depth.get("buy") or [], depth.get("sell") or []
             out[key] = Quote(
@@ -261,7 +351,8 @@ class KiteBroker:
         return out
 
     def historical_data(self, token: int, from_date: date, to_date: date, interval: str = "day") -> list[Candle]:
-        raw = self.call(self._kite.historical_data, token, from_date, to_date, interval, continuous=False, oi=False)
+        fetch = self._kite.historical_data
+        raw = self.call("candles", fetch, token, from_date, to_date, interval, read=True, continuous=False, oi=False)
         return [
             Candle(
                 date=row["date"],
@@ -288,19 +379,20 @@ class KiteBroker:
         if order.order_type == "LIMIT":
             kwargs["price"] = order.limit_price
             kwargs["validity"] = k.VALIDITY_DAY
-        return str(self.call(k.place_order, **kwargs))
+        # never a second attempt on a lost connection: the first may have reached the exchange (ADR-036)
+        return str(self.call("other", k.place_order, read=False, **kwargs))
 
     def order_status(self, order_id: str) -> OrderStatus:
-        history = self.call(self._kite.order_history, order_id)
+        history = self.call("other", self._kite.order_history, order_id, read=True)
         if not history:  # not yet visible to the order book; the caller polls again
             return OrderStatus(order_id, "UNKNOWN", 0, 0, 0.0)
         return _order_status_from(order_id, history[-1])
 
     def cancel_order(self, order_id: str) -> None:
-        self.call(self._kite.cancel_order, self._kite.VARIETY_REGULAR, order_id)
+        self.call("other", self._kite.cancel_order, self._kite.VARIETY_REGULAR, order_id, read=False)
 
     def profile(self) -> dict[str, Any]:
-        return dict(self.call(self._kite.profile))
+        return dict(self.call("other", self._kite.profile, read=True))
 
 
 # ═════════════════════════════════════════════════════════════════════════

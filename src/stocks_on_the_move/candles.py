@@ -1,14 +1,13 @@
 """Per-instrument daily-candle cache with incremental, self-correcting fetches (ADR-008).
 
-This is ``momentum.candles_df`` as a class that owns its broker, its cache
-directory and its pause between downloads, so the strategy no longer reaches
-for module state to get candles.
+This is ``momentum.candles_df`` as a class that owns its broker and its cache
+directory, so the strategy no longer reaches for module state to get candles.
+The store does not pace its downloads: the broker does (ADR-036).
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -68,14 +67,10 @@ class CandleStore:
         broker: Broker,
         cache_dir: Path,
         *,
-        sleep_sec: float,
-        sleep: Callable[[float], None] = time.sleep,
         today: Callable[[], date] = _ist_today,
     ) -> None:
         self._broker = broker
         self._cache_dir = cache_dir
-        self._sleep_sec = sleep_sec
-        self._sleep = sleep
         self._today = today
 
     @property
@@ -99,7 +94,6 @@ class CandleStore:
             df = self._fetch(token, start_d, end_d)
             if not df.empty:
                 df.to_csv(cache_file, index=False)
-            self._sleep(self._sleep_sec)
             return df
 
         # --- Path 2: Cache exists, load and process ---
@@ -157,6 +151,5 @@ class CandleStore:
             .reset_index(drop=True)
         )
         df_updated.to_csv(cache_file, index=False)
-        self._sleep(self._sleep_sec)
 
         return slice_by_date(df_updated, start_d, end_d)

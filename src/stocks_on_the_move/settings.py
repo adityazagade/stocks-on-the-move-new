@@ -196,9 +196,33 @@ class Settings(BaseSettings):
     )
 
     # ── Kite rate limiting ───────────────────────────────────────────────
-    kite_rps: float = Field(2.0, ge=0, description="Ceiling on Kite REST calls per second (floored at 0.1).")
+    kite_rps: float = Field(
+        2.0,
+        ge=0,
+        description=(
+            "Ceiling on Kite calls per second, candle downloads apart: orders, order status, quotes and the rest "
+            "(floored at 0.1)."
+        ),
+    )
+    kite_historical_rps: float = Field(
+        2.75,
+        gt=0,
+        le=3,
+        description=(
+            "Candle downloads per second, paced on their own (ADR-036). Kite allows 3; lower it if run.json "
+            "shows rate-limited candle requests."
+        ),
+    )
+    kite_quote_rps: float = Field(
+        1.0,
+        gt=0,
+        le=2,
+        description=(
+            "Quote and last-price calls per second, on top of KITE_RPS (ADR-036). Kite documents 1; 2 is the "
+            "pace runs kept before ADR-036."
+        ),
+    )
     kite_max_retries: int = Field(6, ge=1, description="Attempts per Kite call while it answers 'too many requests'.")
-    candle_sleep_sec: float = Field(0.15, ge=0, description="Pause after each historical-data download.")
 
     # ── Logging (ADR-015) ────────────────────────────────────────────────
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
@@ -256,6 +280,16 @@ class Settings(BaseSettings):
     def kite_min_interval(self) -> float:
         """Seconds between Kite calls implied by KITE_RPS."""
         return 1.0 / max(self.kite_rps, 0.1)
+
+    @property
+    def kite_historical_interval(self) -> float:
+        """Seconds between candle downloads implied by KITE_HISTORICAL_RPS (ADR-036)."""
+        return 1.0 / self.kite_historical_rps
+
+    @property
+    def kite_quote_interval(self) -> float:
+        """Seconds between quote or last-price calls implied by KITE_QUOTE_RPS (ADR-036)."""
+        return 1.0 / self.kite_quote_rps
 
     @property
     def registered_addresses(self) -> tuple[IPv4Address | IPv6Address, ...]:
@@ -342,7 +376,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Order placement and confirmation (ADR-019, ADR-034)",
         ("fill_timeout_seconds", "fill_poll_seconds", "max_entry_slippage_pct"),
     ),
-    ("Kite rate limiting", ("kite_rps", "kite_max_retries", "candle_sleep_sec")),
+    ("Kite rate limiting (ADR-036)", ("kite_rps", "kite_historical_rps", "kite_quote_rps", "kite_max_retries")),
     ("Logging", ("log_level",)),
     (
         "Files",

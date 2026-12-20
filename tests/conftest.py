@@ -95,9 +95,7 @@ def make_context(make_settings) -> Callable[..., RunContext]:
         s = make_settings(state_files=state_files, **overrides)
         broker = FakeBroker() if broker is None else broker
         clock = now or (lambda: EVEN_WEEK_WEDNESDAY)
-        candles = CandleStore(
-            broker, s.cache_dir, sleep_sec=s.candle_sleep_sec, sleep=lambda _: None, today=lambda: clock().date()
-        )
+        candles = CandleStore(broker, s.cache_dir, today=lambda: clock().date())
         ctx = RunContext(
             settings=s,
             broker=broker,

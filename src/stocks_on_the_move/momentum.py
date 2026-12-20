@@ -62,7 +62,30 @@ def authenticate(settings: Settings) -> KiteBroker:
         settings.kite_api_secret.get_secret_value(),
         settings=auth,
     )
-    return KiteBroker(kite, min_interval=settings.kite_min_interval, max_retries=settings.kite_max_retries)
+    return KiteBroker(
+        kite,
+        min_interval=settings.kite_min_interval,
+        historical_interval=settings.kite_historical_interval,
+        quote_interval=settings.kite_quote_interval,
+        max_retries=settings.kite_max_retries,
+    )
+
+
+def record_kite_calls(artifacts: Artifacts, kite: KiteBroker) -> None:
+    """What the broker asked of Kite, into ``run.json`` and one log line: counts and seconds only (ADR-036)."""
+    counts = kite.call_counts()
+    artifacts.record(kite_calls=counts)
+    made = {kind: c for kind, c in counts.items() if c["requests"]}
+    if made:
+        logger.info(
+            "Kite calls – %s",
+            "; ".join(
+                f"{kind}: {c['requests']} request(s), {c['rate_limited']} rate-limited, "
+                f"{c['connection_retries']} retried after a lost connection, "
+                f"{c['seconds_in_requests']:.1f}s in requests, {c['seconds_waiting']:.1f}s waiting"
+                for kind, c in made.items()
+            ),
+        )
 
 
 def run_mode(settings: Settings) -> str:
@@ -120,6 +143,7 @@ def main() -> None:
         artifacts.finish(abort)
         raise SystemExit(1)
 
+    kite: KiteBroker | None = None
     try:
         kite = authenticate(settings)
         paper = not settings.allow_kite_execution or settings.plan_only  # a plan never reaches the real broker
@@ -127,9 +151,7 @@ def main() -> None:
         ctx = RunContext(
             settings=settings,
             broker=broker,
-            candles=CandleStore(
-                broker, settings.cache_dir, sleep_sec=settings.candle_sleep_sec, today=lambda: ist_now().date()
-            ),
+            candles=CandleStore(broker, settings.cache_dir, today=lambda: ist_now().date()),
             now=ist_now,
             paper=paper,
             artifacts=artifacts,
@@ -142,6 +164,11 @@ def main() -> None:
         logger.exception("Run failed: %s", exc)
         artifacts.finish(f"failed:{type(exc).__name__}")
         raise SystemExit(1) from None
+    finally:
+        # However the run ended. The run's log file is closed by now, so the line reaches the console only;
+        # run.json takes the counts either way (ADR-036)
+        if kite is not None:
+            record_kite_calls(artifacts, kite)
 
 
 if __name__ == "__main__":

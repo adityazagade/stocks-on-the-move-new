@@ -1,14 +1,16 @@
-"""Tests for the broker boundary: Kite adapter mapping, backoff, paper wrapper (ADR-008, ADR-019)."""
+"""Tests for the broker boundary: Kite adapter mapping, pacing, backoff, paper wrapper (ADR-008, ADR-019, ADR-036)."""
 
 from __future__ import annotations
 
 from datetime import date
 
 import pytest
-from kiteconnect.exceptions import NetworkException, TokenException
+import requests.exceptions
+from kiteconnect.exceptions import DataException, GeneralException, NetworkException, TokenException
 
 from fakes import FakeBroker
 from stocks_on_the_move.broker import (
+    CONNECTION_ATTEMPTS,
     TERMINAL_STATUSES,
     BrokerError,
     Instrument,
@@ -94,23 +96,45 @@ class FakeKite:
         return {"user_id": "AB1234"}
 
 
-def broker(kite, *, retries=3, interval=0.5):
-    sleeps: list[float] = []
-    clock = {"t": 100.0}
+class Clock:
+    """A clock that only a sleep or a test moves, so every wait the broker asks for can be read exactly."""
 
-    def monotonic():
-        clock["t"] += 0.01
-        return clock["t"]
+    def __init__(self) -> None:
+        self.t = 100.0
+        self.sleeps: list[float] = []
 
+    def monotonic(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+def paced(kite, *, retries=3, general=0.5, candles=0.25, quotes=1.0, uniform=lambda a, b: 0.0):
+    """A ``KiteBroker`` on a ``Clock``, with one gap per pacing rule (ADR-036)."""
+    clock = Clock()
     b = KiteBroker(
         kite,
-        min_interval=interval,
+        min_interval=general,
+        historical_interval=candles,
+        quote_interval=quotes,
         max_retries=retries,
-        sleep=sleeps.append,
-        monotonic=monotonic,
-        uniform=lambda a, b: 0.0,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+        uniform=uniform,
     )
-    return b, sleeps
+    return b, clock
+
+
+def broker(kite, *, retries=3, interval=0.5):
+    """The same gap under all three rules: for the tests that are not about pacing."""
+    b, clock = paced(kite, retries=retries, general=interval, candles=interval, quotes=interval)
+    return b, clock.sleeps
+
+
+def waits(clock: Clock) -> list[float]:
+    return [round(s, 6) for s in clock.sleeps]
 
 
 # ── Order ────────────────────────────────────────────────────────────────
@@ -134,10 +158,68 @@ def test_order_validates_its_own_invariants():
 
 def test_requests_are_spaced_by_min_interval():
     b, sleeps = broker(FakeKite(), interval=0.5)
-    b.ltp(["NSE:TCS"])
+    b.profile()
     assert sleeps == []  # the first request never waits
+    b.profile()
+    assert sleeps == [0.5]
+
+
+# ── KiteBroker: one pacing rule per kind of call (ADR-036) ───────────────
+DAY = date(2026, 9, 15)
+
+
+def test_candle_downloads_keep_their_own_gap_and_not_the_general_one():
+    b, clock = paced(FakeKite(), general=0.5, candles=0.25)
+    for _ in range(3):
+        b.historical_data(1, DAY, DAY)
+    assert waits(clock) == [0.25, 0.25]
+
+
+def test_a_candle_download_stands_outside_the_general_gap():
+    kite = FakeKite()
+    b, clock = paced(kite, general=0.5, candles=0.25)
+    b.place_order(Order("TCS", "BUY", 1, "MARKET"))  # t = 100.0
+    clock.t += 0.3
+    b.historical_data(1, DAY, DAY)  # does not wait for the order's gap
+    assert clock.sleeps == []
+    b.order_status("1")  # waits on the order at 100.0, not on the candle request at 100.3
+    assert waits(clock) == [0.2]
+
+
+def test_the_time_a_request_took_counts_towards_the_gap():
+    b, clock = paced(FakeKite(), candles=0.25)
+    b.historical_data(1, DAY, DAY)
+    clock.t += 0.2  # the request and the work on its answer
+    b.historical_data(1, DAY, DAY)
+    clock.t += 0.4  # a slow one: the next is already due
+    b.historical_data(1, DAY, DAY)
+    assert waits(clock) == [0.05]
+
+
+def test_quote_calls_are_a_quote_gap_apart_and_an_order_follows_at_the_general_gap():
+    kite = FakeKite()
+    b, clock = paced(kite, general=0.5, quotes=1.0)
     b.ltp(["NSE:TCS"])
-    assert len(sleeps) == 1 and 0.4 < sleeps[0] <= 0.5  # clock moved 0.02s between the two calls
+    b.quote(["NSE:IDEA-BE"])  # the last price and the quote share one rule
+    b.place_order(Order("TCS", "BUY", 1, "MARKET"))
+    b.ltp(["NSE:TCS"])  # a second after the quote; the general gap after the order is already inside that
+    assert waits(clock) == [1.0, 0.5, 0.5]
+
+
+def test_the_gap_between_an_order_and_its_poll_is_the_general_one_with_no_jitter():
+    b, clock = paced(FakeKite(), general=0.5, uniform=lambda low, high: high)  # the largest jitter there could be
+    b.place_order(Order("TCS", "BUY", 1, "MARKET"))
+    b.order_status("240912000001")
+    b.cancel_order("240912000001")
+    assert waits(clock) == [0.5, 0.5]
+
+
+def test_a_retry_after_a_429_takes_its_turn_under_the_same_rule():
+    kite = FakeKite(rate_limit_first=1)
+    b, clock = paced(kite, general=2.0, quotes=1.0)
+    b.profile()  # t = 100.0
+    b.ltp(["NSE:TCS"])  # waits 2.0 for the general gap, is refused, backs off 0.25, waits out the rest of both gaps
+    assert waits(clock) == [2.0, 0.25, 1.75]
 
 
 def test_rate_limit_backs_off_then_succeeds():
@@ -164,12 +246,173 @@ def test_other_errors_propagate_immediately():
         def quote(self, keys):
             raise NetworkException("Gateway timeout", code=504)
 
+        def profile(self):
+            raise DataException("Unknown Content-Type (text/html) with response: (...)")  # the status is lost
+
     b, sleeps = broker(AngryKite(), retries=5, interval=0.0)
     with pytest.raises(TokenException):
         b.ltp(["NSE:TCS"])
     with pytest.raises(NetworkException, match="Gateway"):
         b.quote(["NSE:TCS"])
+    with pytest.raises(DataException):
+        b.profile()
     assert sleeps == []
+
+
+def test_a_429_is_known_by_its_status_whatever_the_exception_type():
+    class Kite(FakeKite):
+        refusals = 2
+
+        def profile(self):
+            if self.refusals:
+                self.refusals -= 1
+                raise GeneralException("slow down", code=429)  # not the type or the words we assumed
+            return super().profile()
+
+    b, sleeps = broker(Kite(), retries=4, interval=0.0)
+    assert b.profile() == {"user_id": "AB1234"}
+    assert sleeps == [0.25, 0.5]
+    assert b.call_counts()["other"]["rate_limited"] == 2
+
+
+def test_each_rate_setting_reaches_its_own_rule(monkeypatch):
+    """``momentum.authenticate`` is the one place the three rates are handed over; swapping two would go unseen."""
+    from stocks_on_the_move import momentum
+    from stocks_on_the_move.settings import Settings
+
+    kite = FakeKite()
+    monkeypatch.setattr(momentum.kite_auth, "authenticate", lambda key, secret, settings: kite)
+    settings = Settings.from_values(
+        kite_api_key="k", kite_api_secret="s", kite_rps=4, kite_historical_rps=2.5, kite_quote_rps=2, kite_max_retries=5
+    )
+
+    b = momentum.authenticate(settings)
+
+    assert b.kite is kite
+    assert b._min_interval == pytest.approx(0.25)
+    assert b._own_interval == {"candles": pytest.approx(0.4), "quotes": pytest.approx(0.5)}
+    assert b._max_retries == 5
+
+
+# ── KiteBroker: a lost connection (ADR-036) ──────────────────────────────
+LOST = [
+    requests.exceptions.ConnectionError("('Connection aborted.', RemoteDisconnected('closed'))"),
+    requests.exceptions.ReadTimeout("read timed out"),
+    requests.exceptions.ConnectTimeout("connect timed out"),
+]
+READS = {
+    "instruments": lambda b: b.instruments("NSE"),
+    "ltp": lambda b: b.ltp(["NSE:TCS"]),
+    "quote": lambda b: b.quote(["NSE:IDEA-BE"]),
+    "historical_data": lambda b: b.historical_data(1, DAY, DAY),
+    "order_history": lambda b: b.order_status("1"),
+    "profile": lambda b: b.profile(),
+}
+WRITES = {
+    "place_order": lambda b: b.place_order(Order("TCS", "BUY", 1, "MARKET")),
+    "cancel_order": lambda b: b.cancel_order("240912000001"),
+}
+
+
+def losing(kite, method: str, exc: Exception, times: int) -> dict:
+    """Make ``kite.<method>`` raise ``exc`` for its first ``times`` calls; the dict counts every call."""
+    real = getattr(kite, method)
+    seen = {"calls": 0}
+
+    def flaky(*args, **kwargs):
+        seen["calls"] += 1
+        if seen["calls"] <= times:
+            raise exc
+        return real(*args, **kwargs)
+
+    setattr(kite, method, flaky)
+    return seen
+
+
+@pytest.mark.parametrize("method", READS)
+@pytest.mark.parametrize("exc", LOST, ids=lambda e: type(e).__name__)
+def test_a_read_that_loses_its_connection_is_tried_again(method, exc):
+    kite = FakeKite()
+    seen = losing(kite, method, exc, times=CONNECTION_ATTEMPTS - 1)
+    b, sleeps = broker(kite, interval=0.0)
+    READS[method](b)  # the answer comes on the last attempt
+    assert seen["calls"] == CONNECTION_ATTEMPTS == 3
+    assert sleeps == [0.25, 0.5]  # the same backoff a 429 gets
+    assert sum(c["connection_retries"] for c in b.call_counts().values()) == 2
+
+
+@pytest.mark.parametrize("method", READS)
+def test_a_read_gives_up_after_three_lost_connections_with_the_original_error(method):
+    kite = FakeKite()
+    exc = requests.exceptions.ConnectionError("down")
+    seen = losing(kite, method, exc, times=99)
+    b, _ = broker(kite, retries=6, interval=0.0)
+    with pytest.raises(requests.exceptions.ConnectionError) as err:
+        READS[method](b)
+    assert err.value is exc
+    assert seen["calls"] == 3
+
+
+@pytest.mark.parametrize("method", WRITES)
+@pytest.mark.parametrize("exc", LOST, ids=lambda e: type(e).__name__)
+def test_an_order_or_a_cancel_is_never_sent_twice_after_a_lost_connection(method, exc):
+    kite = FakeKite()
+    seen = losing(kite, method, exc, times=1)  # a second attempt would succeed, and would be a second order
+    b, sleeps = broker(kite, retries=6, interval=0.0)
+    with pytest.raises(type(exc)):
+        WRITES[method](b)
+    assert seen["calls"] == 1
+    assert sleeps == []
+    assert b.call_counts()["other"]["connection_retries"] == 0
+
+
+def test_the_builtin_connection_error_is_not_what_requests_raises_and_is_left_alone():
+    kite = FakeKite()
+    seen = losing(kite, "profile", ConnectionError("not from requests"), times=1)
+    b, _ = broker(kite, interval=0.0)
+    with pytest.raises(ConnectionError):
+        b.profile()
+    assert seen["calls"] == 1
+
+
+# ── KiteBroker: the counts (ADR-036) ─────────────────────────────────────
+
+
+def test_call_counts_say_what_was_asked_of_kite_and_nothing_of_what_came_back():
+    class SlowKite(FakeKite):
+        clock: Clock | None = None
+
+        def historical_data(self, *args, **kwargs):
+            assert self.clock is not None
+            self.clock.t += 0.1  # the request takes a tenth of a second
+            return super().historical_data(*args, **kwargs)
+
+    kite = SlowKite(rate_limit_first=1)
+    b, clock = paced(kite, general=0.5, candles=0.25, quotes=1.0)
+    kite.clock = clock
+    for _ in range(3):
+        b.historical_data(1, DAY, DAY)
+    b.ltp(["NSE:TCS"])  # refused once, then answered
+    b.place_order(Order("TCS", "BUY", 1, "MARKET"))
+
+    counts = b.call_counts()
+    assert counts["candles"] == {
+        "requests": 3,
+        "rate_limited": 0,
+        "connection_retries": 0,
+        "seconds_in_requests": 0.3,
+        "seconds_waiting": 0.3,  # two gaps of 0.25 s, 0.1 s of each spent in the request before it
+    }
+    assert counts["quotes"] == {
+        "requests": 2,
+        "rate_limited": 1,
+        "connection_retries": 0,
+        "seconds_in_requests": 0.0,
+        "seconds_waiting": 1.0,  # the 0.25 s backoff, then the rest of the quote gap
+    }
+    assert counts["other"]["requests"] == 1 and counts["other"]["seconds_waiting"] == 0.5
+    assert set(counts) == {"candles", "quotes", "other"}
+    assert all(isinstance(v, int | float) for c in counts.values() for v in c.values())
 
 
 # ── KiteBroker: mapping to our types ─────────────────────────────────────

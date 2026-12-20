@@ -82,7 +82,15 @@ def test_rate_limit_backoff_is_a_warning_with_the_attempt(caplog):
                 raise NetworkException("Too many requests", code=429)
             return {"NSE:TCS": {"last_price": 1.0}}
 
-    broker = KiteBroker(Kite(), min_interval=0.0, max_retries=3, sleep=lambda _: None, uniform=lambda a, b: 0.0)
+    broker = KiteBroker(
+        Kite(),
+        min_interval=0.0,
+        historical_interval=0.0,
+        quote_interval=0.0,
+        max_retries=3,
+        sleep=lambda _: None,
+        uniform=lambda a, b: 0.0,
+    )
     with caplog.at_level(logging.WARNING, logger="stocks_on_the_move.broker"):
         broker.ltp(["NSE:TCS"])
     assert "Kite rate limited on attempt 1/3" in caplog.text
