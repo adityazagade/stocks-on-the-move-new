@@ -3,9 +3,9 @@
 Weekly momentum portfolio for NSE equities, after Andreas Clenow's "Stocks on the Move".
 
 This is the entry point: ``main()`` loads the settings, applies the weekday
-guard, opens the run directory, logs in, assembles a ``RunContext`` and hands
-it to ``pipeline.run``. The strategy itself lives in one module per job
-(ADR-020):
+guard, opens the run directory, checks the address the orders would leave
+from, logs in, assembles a ``RunContext`` and hands it to ``pipeline.run``.
+The strategy itself lives in one module per job (ADR-020):
 
 - ``context.py``     the run context, the portfolio, a fill, the token cache
 - ``indicators.py``  strategy constants and the pure computations on prices
@@ -18,7 +18,8 @@ it to ``pipeline.run``. The strategy itself lives in one module per job
 
 Around them: ``broker.py`` (the Kite adapter and the paper broker, ADR-008),
 ``candles.py`` (the candle cache), ``settings.py`` (ADR-007), ``kite_auth.py``
-(ADR-005), ``artifacts.py`` (ADR-006), ``logging_setup.py`` (ADR-015).
+(ADR-005), ``artifacts.py`` (ADR-006), ``logging_setup.py`` (ADR-015),
+``egress.py`` (the address the orders leave from, ADR-035).
 
 Portfolio CSV format: SYMBOL,QUANTITY (no header). Files, all overridable
 through the environment:
@@ -33,7 +34,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from stocks_on_the_move import kite_auth
+from stocks_on_the_move import egress, kite_auth
 from stocks_on_the_move.artifacts import Artifacts, NoArtifacts, RunArtifacts
 from stocks_on_the_move.broker import Broker, KiteBroker, PaperBroker
 from stocks_on_the_move.candles import CandleStore
@@ -106,6 +107,18 @@ def main() -> None:
         )
         artifacts = NoArtifacts()
     artifacts.attach_log()
+
+    # 1.5) The address the Kite requests leave from, before any login: a run that would send orders
+    #      does not start from an unregistered one (ADR-035)
+    sends_orders = settings.allow_kite_execution and not settings.plan_only
+    check = egress.check_egress(settings.registered_addresses)
+    abort = egress.gate(check, sends_orders=sends_orders, kill=settings.kill_switch)
+    if check.verdict != "off":
+        artifacts.record(egress=check.as_record())
+    egress.report(check, abort, sends_orders=sends_orders, kill=settings.kill_switch)
+    if abort is not None:
+        artifacts.finish(abort)
+        raise SystemExit(1)
 
     try:
         kite = authenticate(settings)

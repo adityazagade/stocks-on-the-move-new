@@ -15,9 +15,11 @@ secrets masked, which is the quickest way to see why a run refuses to start.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import sys
 import textwrap
 from collections.abc import Sequence
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from typing import Any, Literal
 
@@ -84,6 +86,14 @@ class Settings(BaseSettings):
         description=(
             "1 = decide everything, send nothing, write no state: the plan goes to the run directory and the "
             "console (ADR-022). Wins over ALLOW_KITE_EXECUTION and skips the weekday guard."
+        ),
+    )
+    kite_registered_ips: str = Field(
+        "",
+        description=(
+            "The addresses registered with Zerodha for API orders: at most two, IPv4 or IPv6, separated by a comma "
+            "(ADR-035). A run that would send orders does not start when its Kite requests leave from any other "
+            "address; paper and plan runs only report it. Empty turns the check off."
         ),
     )
 
@@ -230,10 +240,27 @@ class Settings(BaseSettings):
     def _expand_user(cls, value: Path) -> Path:
         return value.expanduser()
 
+    @field_validator("kite_registered_ips")
+    @classmethod
+    def _canonical_addresses(cls, value: str) -> str:
+        """Each entry an address, at most two, kept in its canonical spelling. The message never repeats the value."""
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        if len(parts) > 2:
+            raise ValueError("at most two addresses: Zerodha registers a primary and a secondary")
+        try:
+            return ",".join(str(ipaddress.ip_address(part)) for part in parts)
+        except ValueError:
+            raise ValueError("each entry must be an IPv4 or IPv6 address, separated by a comma") from None
+
     @property
     def kite_min_interval(self) -> float:
         """Seconds between Kite calls implied by KITE_RPS."""
         return 1.0 / max(self.kite_rps, 0.1)
+
+    @property
+    def registered_addresses(self) -> tuple[IPv4Address | IPv6Address, ...]:
+        """KITE_REGISTERED_IPS as addresses; empty when the check is off (ADR-035)."""
+        return tuple(ipaddress.ip_address(part) for part in self.kite_registered_ips.split(",") if part)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -285,7 +312,10 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Kite session (ADR-005)",
         ("kite_session_file", "kite_redirect_port", "kite_open_browser", "kite_forget_session"),
     ),
-    ("Safety switches", ("allow_kite_execution", "kill_switch", "force_resize", "plan_only")),
+    (
+        "Safety switches",
+        ("allow_kite_execution", "kill_switch", "force_resize", "plan_only", "kite_registered_ips"),
+    ),
     ("Universe and regime", ("index_symbol", "index_exchange", "use_full_nifty_universe")),
     (
         "Sizing and risk",

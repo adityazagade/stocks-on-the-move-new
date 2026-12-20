@@ -173,6 +173,49 @@ def test_range_edges_are_accepted(field, value):
     assert getattr(build(**{field: value}), field) == value
 
 
+# ── the registered addresses (ADR-035) ───────────────────────────────────
+
+
+def test_no_registered_address_by_default_which_is_the_check_off():
+    s = build()
+    assert s.kite_registered_ips == ""
+    assert s.registered_addresses == ()
+
+
+def test_registered_addresses_are_parsed_and_kept_in_canonical_spelling():
+    s = build(kite_registered_ips=" 203.0.113.10 , 2001:0DB8:0000:0000:0000:0000:0000:0010 ")
+    assert s.kite_registered_ips == "203.0.113.10,2001:db8::10"
+    assert [str(a) for a in s.registered_addresses] == ["203.0.113.10", "2001:db8::10"]
+    assert (
+        build(kite_registered_ips="203.0.113.10,").registered_addresses
+        == build(kite_registered_ips="203.0.113.10").registered_addresses
+    )
+
+
+@pytest.mark.parametrize("raw", ["203.0.113", "tunnel", "203.0.113.10;198.51.100.7", "203.0.113.10/32"])
+def test_a_malformed_registered_address_refuses_to_start(raw):
+    with pytest.raises(ValidationError, match="kite_registered_ips"):
+        build(kite_registered_ips=raw)
+
+
+def test_a_third_registered_address_is_refused_because_zerodha_has_two_slots():
+    with pytest.raises(ValidationError, match="at most two addresses"):
+        build(kite_registered_ips="203.0.113.10,198.51.100.7,192.0.2.1")
+
+
+def test_registered_addresses_come_from_the_environment_as_a_plain_comma_list(clean_env, capsys):
+    clean_env.setenv("KITE_REGISTERED_IPS", "203.0.113.10, 198.51.100.7")
+    assert [str(a) for a in Settings.from_env().registered_addresses] == ["203.0.113.10", "198.51.100.7"]
+    assert st.main(["--check"]) == 0
+    assert "KITE_REGISTERED_IPS=203.0.113.10,198.51.100.7" in capsys.readouterr().out
+
+    clean_env.setenv("KITE_REGISTERED_IPS", "203.0.113.999")
+    with pytest.raises(SettingsError) as refused:
+        Settings.from_env()
+    assert "KITE_REGISTERED_IPS:" in str(refused.value)
+    assert "203.0.113.999" not in str(refused.value)  # the message names the variable, never the value
+
+
 # ── secrets ──────────────────────────────────────────────────────────────
 
 
