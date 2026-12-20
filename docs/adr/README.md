@@ -39,6 +39,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-032](ADR-032-an-mprocs-cockpit-over-the-console-and-the-command.md) | An mprocs cockpit over the console and the command | Implemented | 2026-09-14 |
 | [ADR-033](ADR-033-rank-the-whole-universe-and-qualify-for-entry.md) | Rank the whole universe and qualify names for entry | Implemented | 2026-09-14 |
 | [ADR-034](ADR-034-tradability-at-entry.md) | Tradability at entry: the price band, the BZ series, and the limit price | Implemented | 2026-09-14 |
+| [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Proposed | 2026-12-20 |
 
 ## Writing a new ADR
 
