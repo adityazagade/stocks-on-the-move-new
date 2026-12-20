@@ -1,6 +1,6 @@
 # ADR-035: Check the egress address before a live run
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-20
 - **Last Updated**: 2026-12-20
 - **Author**: Aditya Zagade
@@ -349,11 +349,13 @@ Ask `checkip.amazonaws.com`, `api.ipify.org` or similar.
 
 ## Implementation Status
 
-Proposed. Nothing is implemented.
+Accepted by the owner on 2026-12-20, as written: the three questions in
+Notes stand as the Decision answers them. Nothing is implemented yet.
 
 ## Notes
 
-Open questions for the owner:
+The questions put to the owner, settled at acceptance as the Decision has
+them:
 
 1. **`unknown` on a live run: abort or warn?** The Decision aborts, on the
    reasoning that the probe and the orders share a host. The other view is
