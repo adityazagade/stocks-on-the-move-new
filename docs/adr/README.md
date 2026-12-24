@@ -48,6 +48,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that cannot stop the exits | Proposed | 2026-12-24 |
 | [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md) | Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved | Proposed | 2026-12-24 |
 | [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Proposed | 2026-12-24 |
+| [ADR-044](ADR-044-a-most-traded-universe-mode.md) | A most-traded universe mode | Proposed | 2026-12-24 |
 
 ## Writing a new ADR
 
