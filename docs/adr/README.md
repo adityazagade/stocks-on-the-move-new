@@ -46,6 +46,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-039](ADR-039-a-backtest-universe-from-nse-daily-files.md) | A backtest universe with the delisted companies, from NSE's daily files | Proposed | 2026-12-24 |
 | [ADR-040](ADR-040-book-the-broker-charge-schedule.md) | Book the broker's charge schedule, not a flat fee | Proposed | 2026-12-24 |
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that cannot stop the exits | Proposed | 2026-12-24 |
+| [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md) | Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved | Proposed | 2026-12-24 |
 
 ## Writing a new ADR
 
