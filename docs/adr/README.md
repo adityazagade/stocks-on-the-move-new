@@ -43,6 +43,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-036](ADR-036-pace-kite-calls-by-endpoint.md) | Pace Kite calls by endpoint | Implemented | 2026-12-21 |
 | [ADR-037](ADR-037-decide-on-candles-through-the-day-before-the-run.md) | Decide on candles through the day before the run | Accepted | 2026-12-21 |
 | [ADR-038](ADR-038-backtest-fills-at-the-open-locked-days-and-daily-marks.md) | A backtest that fills at the open, refuses locked days and reports daily marks | Proposed | 2026-12-24 |
+| [ADR-039](ADR-039-a-backtest-universe-from-nse-daily-files.md) | A backtest universe with the delisted companies, from NSE's daily files | Proposed | 2026-12-24 |
 
 ## Writing a new ADR
 
