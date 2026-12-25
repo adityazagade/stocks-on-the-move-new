@@ -42,7 +42,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Accepted | 2026-12-20 |
 | [ADR-036](ADR-036-pace-kite-calls-by-endpoint.md) | Pace Kite calls by endpoint | Implemented | 2026-12-21 |
 | [ADR-037](ADR-037-decide-on-candles-through-the-day-before-the-run.md) | Decide on candles through the day before the run | Accepted | 2026-12-21 |
-| [ADR-038](ADR-038-backtest-fills-at-the-open-locked-days-and-daily-marks.md) | A backtest that fills at the open, refuses locked days and reports daily marks | Accepted | 2026-12-24 |
+| [ADR-038](ADR-038-backtest-fills-at-the-open-locked-days-and-daily-marks.md) | A backtest that fills at the open, refuses locked days and reports daily marks | Implemented | 2026-12-24 |
 | [ADR-039](ADR-039-a-backtest-universe-from-nse-daily-files.md) | A backtest universe with the delisted companies, from NSE's daily files | Proposed | 2026-12-24 |
 | [ADR-040](ADR-040-book-the-broker-charge-schedule.md) | Book the broker's charge schedule, not a flat fee | Proposed | 2026-12-24 |
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that survives holidays and refuses stale or incomplete data | Implemented | 2026-12-24 |

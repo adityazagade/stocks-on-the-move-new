@@ -1,6 +1,6 @@
 # ADR-038: A backtest that fills at the open, refuses locked days and reports daily marks
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
@@ -645,8 +645,8 @@ What was built, step by step:
    replay's directory, and its paragraphs on the tests the pin.
    `README.md` names this ADR beside the module. The module's docstring
    was rewritten with steps 2 and 4.
-6. **Validation**, begun on 2026-12-25 and not finished. The first two
-   comparisons are done, on the owner's cache with `RUNS_DIR` in a
+6. **Validation**, done on 2026-12-25. The first two comparisons were
+   made on the owner's cache with `RUNS_DIR` in a
    scratch directory: the code of `8b3fdda`, the last before a fill
    changed, against the code of step 5 under
    `--fill close --locked fill --slippage flat`.
@@ -680,9 +680,90 @@ What was built, step by step:
      weekly ones. The largest holding reached 8.1%, 11.5% and 7.8% of
      equity, the second over a `MAX_WEIGHT` of 10%.
 
-   Still to do: the two comparisons against the outside engine, which
-   has to be brought to the same rules first. This ADR stays Accepted
-   until they are done.
+**The two comparisons against the outside engine**, run on 2026-12-25
+on the code of `b8c693d`. One variant: `--fill open --locked refuse
+--slippage flat --cash 100000`, every NSE equity, 25 positions,
+`RISK_FACTOR` 0.001, Wednesdays from 2022-07-06 to 2026-12-16, 233 run
+dates. The engine was brought to the same rules first, outside this
+repository, behind flags that are off by default: the replay's
+locked-day test, ADR-047's guard with the two tests the rebalance makes
+before it, cash rebuilt from the ledger, and its last-close mark. With
+the flags off it still reproduces the four saved NIFTY 500 replays.
+
+**What the cache holds.** The index starts on 2021-09-14. Of the 2,659
+equity files, two more than Context counted, 484 start before
+2024-12-23, 1,562 on that day and 613 after it. So the whole cache
+ranks 424 to 483 names until 2025-06-25, and 2,007 to 2,355 on the 77
+run dates from 2025-07-02: a third of the range is the whole exchange.
+193 files still lack a session. The copy without them holds 2,466.
+
+| | Package | Engine | Agree |
+| --- | --- | --- | --- |
+| No-gap copy: trades | 2,247 | 2,247 | the same, in order |
+| No-gap copy: orders refused | 29 | 29 | the same, in order |
+| No-gap copy: final equity | Rs 175,625.49 | Rs 175,625.49 | yes |
+| Whole cache: trades | 2,248 | 2,248 | the same, in order |
+| Whole cache: orders refused | 51 | 51 | the same, in order |
+| Whole cache: final equity | Rs 159,517.84 | Rs 159,517.84 | yes |
+
+**On the copy without the 193 names the two agree.** The same trades
+with the same quantities and prices, the same 29 refusals, and cash,
+equity, positions and the count of ranked names equal on each of the
+233 run dates, the money to the sixth decimal. All 29 refusals are
+locked days, 20 buys and 9 sales in 18 names, and all fall after
+2025-07-02. A control replay with `--fill close --locked fill` on the
+same copy agrees too: 2,296 trades, Rs 192,629.43.
+
+**Each rule was switched off in the engine once**, to see that the
+agreement depends on it. Without the locked-day test the engine parts
+at trade 1,670, on 2025-07-23, where it buys 58 KHAICHEM at 110.55 on a
+day locked up. Without ADR-047's guard it parts at trade 1,746, on
+2025-08-28, where its rebalance adds 12 UNITEDPOLY after the exit was
+refused. Without the last-close mark nothing changes on the copy: no
+holding there lacked a candle on a run date.
+
+**On the whole cache the two agree once the engine computes its
+indicators as the package does**, over the candles a name has. The 51
+refusals are 36 locked days in 20 names and 15 sales of FORCEMOT with
+no candle. Without the last-close mark the engine parts at trade 769,
+on 2023-11-01, where it buys 90 NMDC and the package 92.
+
+**The engine as the research used it differs in 8 trades of 2,248**,
+and ends Rs 114.00 higher, at Rs 159,631.84. It fills a missing close
+forward for up to ten sessions, and a filled session has no range, so
+ATR(20) comes out lower and a target one share off. Started on each run
+date from the package's own account, it orders differently on three:
+
+- **2026-01-14, the first differing trade (number 2,012).** The package
+  sells 1 PARIN at 582.20 in the rebalance and the engine does not.
+  PARIN has no candle on six of the sixty sessions before. ATR is 31.10
+  over its own candles and 26.33 forward-filled.
+- **2026-01-28.** The same: the package sells 1 PARIN at 659.00.
+- **2026-02-11.** The package sells 1 ARHAM at 131.00 and the engine
+  buys 1. ARHAM has no candle on 2026-02-04. ATR is 6.95 and 6.42.
+
+The other five follow from these. On 2025-11-26 the package ranks 2,065
+names and the engine 2,064: EUROTEXIND-BE last traded on 2025-11-10,
+beyond the ten sessions, and still has 127 candles in the window. No
+trade came of it. No difference is left without a cause.
+
+**One convention this ADR had not named.** A run starts from cash
+rebuilt from the trades ledger, where each amount is rounded to the
+paisa. Many amounts end on half a paisa. An engine that keeps the
+unrounded cash makes the same trades and ends Rs 0.12 apart.
+
+**What these comparisons do not show.** No buy was refused for cash in
+either replay, so the cash test at the open was not exercised. The
+no-candle refusal and the last-close mark rest on one name, FORCEMOT.
+The whole exchange is ranked on 77 of the 233 run dates. Only flat
+slippage was compared, only Wednesdays, and only the weekly marks: the
+engine has no daily ones. Reasons were compared by the rule's name. No
+fault was found in the harness.
+
+**Implemented on 2026-12-25.** The four comparisons of step 6 are made:
+545 tests pass, and `ruff` and `uv run ty check` are clean. The engine's
+changes, its copy from before them and the output quoted above are in
+the research kit beside this checkout, under `out/adr-038-step6/`.
 
 ## Notes
 
