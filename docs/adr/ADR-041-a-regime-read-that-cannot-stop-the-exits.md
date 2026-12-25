@@ -1,6 +1,6 @@
 # ADR-041: A regime read that survives holidays and refuses stale or incomplete data
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
@@ -337,10 +337,10 @@ Use the mean of 195 closes when 195 came.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-25, as revised that day after the
-review.
+review. Built that day, and Implemented that day on the owner's plan
+run, which is recorded at the end of this section.
 
-Built on 2026-12-25, and not yet Implemented: the owner's plan run in
-step 3 of the plan is still to come.
+What was built:
 
 - `params.py`: `regime_history_days`, the average's period and 60 more.
 - `candles.py`: `must_answer` on `CandleSource.get` and on
@@ -396,6 +396,28 @@ as built:
   on no checklist, and the next read asks again. With an answer, a run
   on 23 December reads 265 candles through the 22nd and gives the close
   and the average the old request gave from 203.
+
+The owner's plan run of 2026-12-25, `runs/2026-12-25/124418-plan`, ran
+the code as built (`310e602`) with `PLAN_ONLY=1` and completed. Against
+step 3 of the plan:
+
+| Check | Result |
+| --- | --- |
+| `rows` of 255 or more | 265 |
+| `last_candle` on the last session before the run | 2026-12-24; the 25th was a market holiday |
+| `index_close` and `ma200` as before the change | 25280.40 and 24019.26, the same; checked offline |
+| A second plan asks nothing of the index and records the same | No request, the same record; checked offline |
+
+The last two were not checked the way the plan asked, and the owner took
+the offline check in their place:
+
+- **There is no plan of that date on the code before the change.** Step
+  5 of that code (`08f4770`) was run on a copy of the cache as the plan
+  left it, with a stub broker that answers nothing. It read 203 candles
+  and gave the close and the average the plan recorded, to the last
+  digit.
+- **The owner ran one plan that day.** Step 5 as built, run on the same
+  copy, made no request of the broker and gave the same five values.
 
 ## Notes
 
