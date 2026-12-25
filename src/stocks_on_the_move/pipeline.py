@@ -320,7 +320,9 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
     The date is written back when a rebalance was performed, trades or not;
     a plan reads it and leaves it alone. An increase into a name the entry
     filters refuse is skipped — new money at new risk is what those filters
-    decide — and a decrease always goes (ADR-034).
+    decide — and a decrease always goes (ADR-034). Nor is a holding this run
+    tried to exit increased, whatever became of the exit's order: refused,
+    unfilled or filled in part, the run wanted it closed (ADR-047).
     """
     pf = ctx.portfolio
     s = ctx.settings
@@ -383,6 +385,7 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
         return
 
     disqualified = {r.symbol: r.reason for r in ranks if not r.qualified}
+    exit_wanted = {i.symbol for i, _ in pf.intents if i.reason.startswith("exit:")}  # step 7's intents, filled or not
     prices = ltp_map(ctx.broker, [i.symbol for i in buys]) if buys else {}
     for intent in buys:
         if intent.symbol in disqualified:  # new money into a name the entry filters refuse (ADR-034)
@@ -392,6 +395,9 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
         need = gross_cost_for_buy(ctx.settings, price, intent.quantity)
         if need > pf.cash + 1e-6:
             rows[intent.symbol]["action"] = "SKIP:no_cash"
+            continue
+        if intent.symbol in exit_wanted:  # the last test: the run does not add to what it tried to close (ADR-047)
+            rows[intent.symbol]["action"] = "SKIP:exit_wanted"
             continue
         fill = trade(ctx, intent)
         rows[intent.symbol]["action"] = outcome_for(ctx, intent, fill)

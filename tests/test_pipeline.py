@@ -1086,6 +1086,66 @@ def test_a_resize_decrease_of_a_disqualified_holding_still_goes(make_context):
     assert sizing["STUCK-BE"]["action"] == "SELL"
 
 
+@pytest.mark.parametrize(
+    ("filled", "held_after"),
+    [(None, 0), (0, 10), (4, 6)],
+    ids=["the exit fills in full", "the exit's order is rejected", "the exit fills four of ten"],
+)
+def test_a_holding_the_run_tried_to_exit_is_not_topped_up_by_the_resize(make_context, filled, held_after):
+    broker = bull_market(DRIFTS)
+    if filled == 0:
+        broker.script_fills("EEE", ("REJECTED", 0, 0.0, "circuit limit"))  # sent, and nothing came back
+    elif filled:
+        broker.script_fills("EEE", ("OPEN", filled, broker.ltps["NSE:EEE"]))  # that many, then cancelled at the timeout
+    ctx = make_context(broker, cut_off_pct=0.5, max_positions=2, artifacts=True, force_resize=True)
+    ctx.universe = StaticUniverse(DRIFTS)
+    write_portfolio(ctx.settings.portfolio_file, {"AAA": 1, "EEE": 10})  # both far below their ATR targets
+
+    run(ctx)
+
+    assert [o.side for o in broker.orders if o.symbol == "EEE"] == ["SELL"]  # the exit, and no buy after it (ADR-047)
+    assert ctx.portfolio.positions.get("EEE", 0) == held_after
+    assert ctx.portfolio.positions["AAA"] > 1  # a holding the run did not try to exit is topped up as before
+    sizing = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert sizing["AAA"]["action"] == "BUY"
+    if held_after:
+        assert (sizing["EEE"]["action"], int(sizing["EEE"]["delta"]) > 0) == ("SKIP:exit_wanted", True)
+    else:
+        assert "EEE" not in sizing  # sold whole: nothing is left to size
+
+
+def test_a_holding_whose_exit_had_no_price_reads_exit_wanted_in_the_sizing(make_context):
+    broker = bull_market(DRIFTS)
+    del broker.ltps["NSE:EEE"]  # candles to rank and size it, no last price to sell it at
+    ctx = make_context(broker, cut_off_pct=0.5, max_positions=1, artifacts=True, force_resize=True)
+    ctx.universe = StaticUniverse(DRIFTS)
+    write_portfolio(ctx.settings.portfolio_file, {"EEE": 10})
+
+    run(ctx)
+
+    assert broker.orders == [] and ctx.portfolio.positions == {"EEE": 10}
+    exits = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "exits.csv")}
+    assert exits["EEE"]["decision"] == "SKIP:no_price"
+    sizing = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert sizing["EEE"]["action"] == "SKIP:exit_wanted"  # the one row a plan can show: it read SKIP:no_price
+
+
+def test_a_resize_decrease_of_a_holding_the_run_tried_to_exit_still_goes(make_context):
+    broker = bull_market(DRIFTS)
+    broker.script_fills("EEE", ("OPEN", 4, broker.ltps["NSE:EEE"]))  # every order on it fills four and is cancelled
+    ctx = make_context(broker, cut_off_pct=0.5, max_positions=1, artifacts=True, force_resize=True)
+    ctx.universe = StaticUniverse(DRIFTS)
+    write_portfolio(ctx.settings.portfolio_file, {"EEE": 1000})  # far above its ATR target
+
+    run(ctx)
+
+    assert [(o.symbol, o.side) for o in broker.orders] == [("EEE", "SELL"), ("EEE", "SELL")]  # the exit, then the trim
+    assert broker.orders[0].quantity == 1000 and 0 < broker.orders[1].quantity < 996
+    assert ctx.portfolio.positions["EEE"] == 992  # each order filled four: the trim moves it the way the exit meant to
+    sizing = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert sizing["EEE"]["action"] == "SELL:partial"
+
+
 def test_on_the_fallback_rung_trade_to_trade_names_are_refused_and_the_run_goes_on(make_context):
     broker = bull_market(DRIFTS)
     broker.add_equity("WATCHED-BE", 95, trending_closes(260, daily=0.006), end=LAST_SESSION)

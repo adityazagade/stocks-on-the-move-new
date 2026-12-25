@@ -214,8 +214,29 @@ No increase and no decrease.
 
 ## Implementation Status
 
-Accepted by the owner on 2026-12-25, as written. Nothing is implemented
-yet.
+Accepted by the owner on 2026-12-25, as written. Built that day. Not yet
+Implemented: the owner's plan run of step 3 is still to come.
+
+What was built:
+
+- **The guard**, in `resize_positions`. The symbols of this run's exit
+  intents are read from `Portfolio.intents`, and an increase in one of
+  them is passed over as `SKIP:exit_wanted`. It is the last test before
+  the order, after the entry filters and the rebalance's own cash test.
+  It stands before the executor, so a buy the executor would have
+  refused, for no price, an empty book, the spread or the cash at the
+  ask, reads `SKIP:exit_wanted` as well.
+- **Tests** in `tests/test_pipeline.py`, each a whole run against
+  `FakeBroker` with the rebalance forced. The exit fills in full, is
+  rejected, or fills four of ten: no buy of that holding goes out, and
+  another holding is topped up as before. An exit with no price leaves
+  the row reading `SKIP:exit_wanted`. A decrease of such a holding
+  still goes. Three of the five cases failed on the pipeline before the
+  guard, each for the buy or the row the guard changes.
+- **Docs**: step 9 in `ONBOARDING.md`.
+
+Checked on 2026-12-25: 507 tests pass with the golden files unmoved, and
+`ruff` and `uv run ty check` are clean.
 
 ## Notes
 
