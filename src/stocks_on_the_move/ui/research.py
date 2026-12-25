@@ -1,4 +1,4 @@
-"""Reading ``runs/backtests/`` (ADR-023) for the research page. Read-only."""
+"""Reading ``runs/backtests/`` (ADR-023, ADR-038) for the research page. Read-only."""
 
 from __future__ import annotations
 
@@ -11,10 +11,21 @@ from typing import Any
 from stocks_on_the_move.ui.runs import Table, aligned_chart, read_csv
 
 BACKTEST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+# How a summary says it was made (ADR-038), and what one written before that ADR, which says none of it, is read as.
+MADE_FIELDS: dict[str, Any] = {
+    "fill": "close",
+    "locked": "fill",
+    "slippage": "flat",
+    "slippage_scale": 1.0,
+    "charges": "flat",
+    "weekday": None,
+    "measured_from": "first_mark",
+}
 SUMMARY_FIELDS = [  # the display order of summary.json (ADR-023); the note is pinned above the table
     "from",
     "to",
     "weeks",
+    *MADE_FIELDS,
     "start_equity",
     "end_equity",
     "cagr",
@@ -29,6 +40,19 @@ SUMMARY_FIELDS = [  # the display order of summary.json (ADR-023); the note is p
     "trades",
     "trades_per_year",
     "turnover_per_year",
+]
+LATER_FIELDS = [  # ADR-038's, shown in this order when a summary on the page has them
+    "cost_per_year",
+    "max_drawdown_daily",
+    "max_drawdown_daily_peak",
+    "max_drawdown_daily_trough",
+    "largest_position",
+    "largest_position_symbol",
+    "largest_position_date",
+    "refused_locked_buys",
+    "refused_locked_sells",
+    "refused_no_price",
+    "refused_no_cash",
 ]
 
 
@@ -105,11 +129,45 @@ def regime_ribbon(bt: Backtest) -> list[tuple[str, bool]]:
     return [(row.get("date", ""), row.get("bull", "") == "true") for row in weekly(bt).rows]
 
 
+def made_how(bt: Backtest) -> dict[str, Any]:
+    """How the summary says it was made, with what an older one is read as where it does not say (ADR-038)."""
+    return {name: bt.summary.get(name, default) for name, default in MADE_FIELDS.items()}
+
+
+def made_differently(bts: list[Backtest]) -> list[str]:
+    """The conventions the backtests do not share. The weekday is not one: it is a replay's own, and has its row."""
+    made = [made_how(b) for b in bts]
+    return [name for name in MADE_FIELDS if name != "weekday" and len({str(m[name]) for m in made}) > 1]
+
+
+def says_how(bt: Backtest) -> bool:
+    """False for a summary written before ADR-038, which names no convention."""
+    return all(name in bt.summary for name in MADE_FIELDS)
+
+
+def notes(bts: list[Backtest]) -> list[tuple[str, str]]:
+    """Each distinct note with the labels that carry it, in the order the backtests are shown."""
+    grouped: dict[str, list[str]] = {}
+    for b in bts:
+        if b.note:
+            grouped.setdefault(b.note, []).append(b.label)
+    return [(", ".join(labels), note) for note, labels in grouped.items()]
+
+
 def comparison(bts: list[Backtest]) -> list[tuple[str, list[str]]]:
-    """The side-by-side rows: a field and one cell per backtest, the summary's fields first, any extra after."""
-    known = set(SUMMARY_FIELDS) | {"note", "label"}
-    extra = sorted({k for b in bts for k in b.summary} - known)
-    return [(f, [_cell(b.summary.get(f)) for b in bts]) for f in [*SUMMARY_FIELDS, *extra]]
+    """The side-by-side rows: a field and one cell per backtest.
+
+    The summary's fields first, with how each was made near the top; then ADR-038's where a summary has
+    them; then any other field, sorted.
+    """
+    present = {k for b in bts for k in b.summary}
+    later = [f for f in LATER_FIELDS if f in present]
+    extra = sorted(present - set(SUMMARY_FIELDS) - set(LATER_FIELDS) - {"note", "label"})
+    made = [made_how(b) for b in bts]
+    return [
+        (f, [_cell(how[f] if f in MADE_FIELDS else b.summary.get(f)) for b, how in zip(bts, made, strict=True)])
+        for f in [*SUMMARY_FIELDS, *later, *extra]
+    ]
 
 
 def _cell(value: Any) -> str:

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 
 from fakes import FakeBroker, business_days, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
@@ -25,6 +26,8 @@ from stocks_on_the_move.execution import live_value, trade
 from stocks_on_the_move.ledger import write_portfolio
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.pipeline import run as run_pipeline
+from stocks_on_the_move.ui import research
+from stocks_on_the_move.ui.app import create_app
 from stocks_on_the_move.universe import StaticUniverse
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
@@ -713,6 +716,126 @@ def test_the_largest_position_and_the_cost_of_trading_are_in_the_summary():
     assert m["cost_per_year"] == pytest.approx((100 * 0.0115 + 100 * 0.002) / 100.0, rel=1e-4)  # of mean equity, a year
 
 
+# ── benchmarks and weekdays (ADR-038) ────────────────────────────────────
+
+
+@pytest.mark.parametrize(("fill", "start"), [("open", 100.0), ("close", 104.0)])
+def test_a_benchmark_is_held_from_the_first_run_dates_quote_and_marked_at_each_close(make_settings, fill, start):
+    days = business_days(RUN_DAY, 6)  # Wednesday to Wednesday
+    closes = (104.0, 98.0, 96.0, 101.0, 103.0, 110.0)
+    index = Instrument(900, "MOMO 30", "NSE", "INDICES", "EQ")
+    candles = bt.ReplayCandles({900: candles_frame([(100.0, 111.0, 95.0, c, 0) for c in closes], end=RUN_DAY)})
+    settings = make_settings()
+    run = bt.Backtest(
+        settings,
+        StrategyParams.from_settings(settings),
+        frozenset(),
+        [index],
+        candles,
+        [days[0], days[-1]],
+        "bench",
+        bt.Conventions(fill=fill),
+        benchmarks=("MOMO 30",),
+    )
+
+    fields = bt.benchmark_fields(run, "MOMO 30", days)
+
+    assert fields == {
+        "benchmark_momo_30_cagr": round((110.0 / start) ** (365 / 7) - 1, 6),
+        "benchmark_momo_30_annual_volatility": 0.0,  # one week is one change: nothing to take a deviation of
+        "benchmark_momo_30_max_drawdown_daily": round(96.0 / 104.0 - 1, 6),  # from the first close down to the third
+    }
+    with pytest.raises(ValueError, match="no candle of the benchmark 'NIFTY 50'"):
+        bt.benchmark_start(run, "NIFTY 50")  # not in the instrument list
+    early = dataclasses.replace(run, dates=[days[0] - timedelta(days=7), days[-1]])
+    with pytest.raises(ValueError, match="no candle of the benchmark 'MOMO 30'"):
+        bt.benchmark_start(early, "MOMO 30")  # the cache does not reach the first run date
+
+
+def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare_and_the_console_open(
+    replay, monkeypatch, capsys
+):
+    settings = replay[0]
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    out = bt.backtests_dir(settings)
+    command = ["run", "--from", "2026-07-06", "--to", "2026-07-24", "--label", "five", "--cash", "500000"]
+
+    assert bt.main([*command, "--weekdays", "0,1,2,3,4", "--benchmark", "NIFTY 50"]) == 0
+
+    days = dict(zip(("mon", "tue", "wed", "thu", "fri"), range(6, 11), strict=True))
+    names = {wd: f"2026-07-{day:02d}_2026-07-{day + 14:02d}-five-{wd}" for wd, day in days.items()}
+    combined_dir = out / "2026-07-06_2026-07-24-five"
+    assert {p.name for p in out.iterdir()} == {*names.values(), combined_dir.name}
+    summaries = {wd: json.loads((out / name / "summary.json").read_text()) for wd, name in names.items()}
+    for wd, name in names.items():  # each an ordinary result, of its own weekday
+        assert {"equity.csv", "equity_daily.csv", "weekly.csv", "trades.csv", "refusals.csv", "params.json"} <= {
+            p.name for p in (out / name).iterdir()
+        }
+        assert (summaries[wd]["weekday"], summaries[wd]["weeks"], summaries[wd]["label"]) == (wd, 3, f"five-{wd}")
+        assert json.loads((out / name / "params.json").read_text())["benchmarks"] == ["NIFTY 50"]
+        assert {k for k in summaries[wd] if k.startswith("benchmark_")} == {
+            "benchmark_nifty_50_cagr",
+            "benchmark_nifty_50_annual_volatility",
+            "benchmark_nifty_50_max_drawdown_daily",
+        }
+    combined = json.loads((combined_dir / "summary.json").read_text())
+    assert [p.name for p in combined_dir.iterdir()] == ["summary.json"]
+    cagrs = {wd: s["cagr"] for wd, s in summaries.items()}
+    assert combined["cagr_mean"] == pytest.approx(sum(cagrs.values()) / 5, abs=1e-6)
+    assert (combined["cagr_worst"], combined["cagr_worst_weekday"]) == min((c, wd) for wd, c in cagrs.items())
+    assert (combined["cagr_best"], combined["cagr_best_weekday"]) == max((c, wd) for wd, c in cagrs.items())
+    assert combined["max_drawdown_daily"] == min(s["max_drawdown_daily"] for s in summaries.values())
+    assert combined["largest_position"] == max(s["largest_position"] for s in summaries.values())
+    assert combined["largest_position_symbol"] and combined["largest_position_weekday"] in days
+    assert (combined["weekday"], combined["replays"], combined["label"]) == ("mon,tue,wed,thu,fri", 5, "five")
+    assert (combined["from"], combined["to"], combined["fill"]) == ("2026-07-06", "2026-07-24", "open")
+    assert all(not isinstance(v, (dict, list)) for v in combined.values())  # each field one plain value
+    printed = capsys.readouterr().out
+    assert "five-mon" in printed and "cagr_mean" in printed
+
+    # compare opens the combined result beside a weekday's
+    assert bt.main(["compare", "five", "five-wed"]) == 0
+    printed = capsys.readouterr().out
+    rows = {line.split()[0]: line.split()[1:] for line in printed.splitlines() if line and not line.startswith(" ")}
+    assert rows["cagr_mean"] == [f"{combined['cagr_mean']:.4f}", "-"] and rows["cagr"][0] == "-"
+    assert rows["weekday"] == ["mon,tue,wed,thu,fri", "wed"] and rows["benchmark_nifty_50_cagr"][0] == "-"
+    assert "Not made the same way" not in printed
+
+    # and so does the console
+    client = TestClient(create_app(settings, allowed_hosts=["testserver"]))
+    page = client.get("/research")
+    assert page.status_code == 200 and ">five<" in page.text and ">five-mon<" in page.text
+    assert "cagr_mean" in page.text and "Not made the same way" not in page.text
+    for name in (combined_dir.name, names["mon"]):
+        assert client.get(f"/research/{name}").status_code == 200
+    assert "cagr_worst_weekday" in client.get(f"/research/{combined_dir.name}").text
+
+
+def test_a_combined_summary_stands_alone_in_its_directory(tmp_path):
+    out = tmp_path / "2026-07-06_2026-07-24-five"
+    out.mkdir()
+    for name in ("equity.csv", "trades.csv", "params.json"):
+        (out / name).write_text("left by a plain replay of the same label\n")
+    (out / "state").mkdir()
+
+    bt.write_combined(out, {"label": "five", "cagr_mean": 0.1})
+
+    assert sorted(p.name for p in out.iterdir()) == ["state", "summary.json"]
+    assert json.loads((out / "summary.json").read_text()) == {"label": "five", "cagr_mean": 0.1}
+
+
+def test_a_benchmark_the_cache_does_not_hold_stops_the_run_before_it_writes(replay, monkeypatch, caplog):
+    settings = replay[0]
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    command = ["run", "--from", "2026-07-08", "--to", "2026-07-08", "--label", "b", "--cash", "500000"]
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        assert bt.main([*command, "--benchmark", "NIFTY MIDCAP 150"]) == 1
+    assert "no instrument named 'NIFTY MIDCAP 150'" in caplog.text
+    assert not bt.backtests_dir(settings).exists()
+
+
 # ── metrics ──────────────────────────────────────────────────────────────
 
 
@@ -778,6 +901,29 @@ def test_warm_cache_chunks_long_requests_and_merges_into_the_cache(make_settings
     assert len(read_table(tmp_path / "cache" / "1.csv")) == 30  # a second warm merges, never duplicates
 
 
+def test_warm_also_fetches_an_index_named_for_a_benchmark(make_settings, tmp_path, caplog):
+    settings = make_settings(cache_dir=tmp_path / "cache")
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, trending_closes(30), end=date(2026, 9, 12))
+    for token, name in ((256265, "NIFTY 50"), (900, "NIFTY200MOMENTM30")):
+        broker._instruments.append(Instrument(token, name, "NSE", "INDICES", "EQ"))
+        broker.candles[token] = make_candles(trending_closes(30, start=20_000.0), end=date(2026, 9, 12))
+
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move.backtest"):
+        counts = bt.warm_cache(
+            broker,
+            settings,
+            {"AAA"},
+            history_days=30,
+            today=date(2026, 9, 12),
+            indices=["NIFTY200MOMENTM30", "NIFTY 50", "NO SUCH INDEX"],
+        )
+
+    assert counts["tokens"] == 3  # the regime index is not fetched twice for being named
+    assert len(read_table(tmp_path / "cache" / "900.csv")) == len(read_table(tmp_path / "cache" / "256265.csv")) > 0
+    assert "'NO SUCH INDEX'" in caplog.text and "nothing fetched" in caplog.text
+
+
 def test_warm_cache_never_asks_for_or_keeps_a_candle_for_the_day_it_runs(make_settings, tmp_path):
     """A warm-up in market hours would otherwise write that day's unfinished candle into the replay's data (ADR-037)."""
     settings = make_settings(cache_dir=tmp_path / "cache")
@@ -808,6 +954,53 @@ def test_compare_table_lines_up_the_summaries():
     assert table[0].split() == ["a", "book"]
     cagr = next(line for line in table if line.startswith("cagr"))
     assert cagr.split() == ["cagr", "0.1234", "0.2000"]
+    rows = {line.split()[0]: line.split()[1:] for line in table[1:]}
+    # summaries written before ADR-038 say nothing of how they were made: read as the old conventions
+    assert (rows["fill"], rows["locked"], rows["slippage"]) == (["close", "close"], ["fill", "fill"], ["flat", "flat"])
+    assert rows["measured_from"] == ["first_mark", "first_mark"] and rows["weekday"] == ["-", "-"]
+    assert rows["annual_volatility"] == ["-", "-"]  # a dash where a summary has no such field
+    assert "max_drawdown_daily" not in rows and "cagr_mean" not in rows  # no summary has them
+    assert bt.differently_line([a, b]) is None
+
+
+def test_compare_names_what_two_summaries_made_differently_differ_in():
+    old = {"label": "old", "from": "2021-01-06", "to": "2026-09-09", "weeks": 296, "cagr": 0.21}
+    new = {
+        **old,
+        "label": "new",
+        "cagr": 0.09,
+        **{"fill": "open", "locked": "refuse", "slippage": "tiered", "slippage_scale": 1.0, "charges": "flat"},
+        "weekday": "wed",
+        "measured_from": "starting_cash",
+        "max_drawdown_daily": -0.31,
+        "refused_locked_buys": 4,
+        "benchmark_nifty_50_cagr": 0.12,
+    }
+    assert bt.made_differently([old, new]) == ["fill", "locked", "slippage", "measured_from"]
+    line = bt.differently_line([old, new])
+    assert line is not None and "differ in fill, locked, slippage, measured_from" in line
+    assert "before ADR-038" in line  # one of them does not say, and the line says what it is read as
+    friday = {**new, "label": "fri", "weekday": "fri"}
+    assert bt.differently_line([new, friday]) is None  # another weekday is another replay, not another convention
+    stressed = {**new, "label": "x3", "slippage_scale": 3.0}
+    line = bt.differently_line([new, stressed])
+    assert line is not None and "differ in slippage_scale" in line and "before ADR-038" not in line
+
+    rows = {r.split()[0]: r.split()[1:] for r in bt.compare_table([old, new]).splitlines()[1:]}
+    assert rows["fill"] == ["close", "open"] and rows["weekday"] == ["-", "wed"]
+    assert rows["max_drawdown_daily"] == ["-", "-0.3100"] and rows["refused_locked_buys"] == ["-", "4"]
+    assert rows["benchmark_nifty_50_cagr"] == ["-", "0.1200"]
+
+
+def test_the_console_reads_an_older_summary_as_compare_does():
+    assert research.MADE_FIELDS == bt.BEFORE_ADR_038  # ADR-031 keeps the console from importing the backtest
+
+
+def test_weekdays_are_parsed_once_each_in_the_order_given():
+    assert bt._weekdays("0,1,2,3,4") == [0, 1, 2, 3, 4] and bt._weekdays("4,2") == [4, 2]
+    for bad in ("", "1,1", "7", "mon", "1,,2"):
+        with pytest.raises(bt.argparse.ArgumentTypeError):
+            bt._weekdays(bad)
 
 
 def test_run_refuses_without_a_warm_cache(make_settings, tmp_path):

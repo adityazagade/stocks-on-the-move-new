@@ -12,6 +12,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import date, datetime, timedelta
@@ -404,6 +405,49 @@ def test_research_compares_the_backtests_and_pins_the_note(client):
     only = client.get("/research", params={"select": "2022-07-13_2026-09-09-slope"}).text
     assert _chart_data(only)["labels"] == ["slope"]
     assert ">210000.0<" not in only
+
+
+def test_research_shows_how_each_backtest_was_made_and_says_when_they_differ(client, runs_tree):
+    """ADR-038: a summary names its conventions; one written before it is read as the old ones."""
+    both_old = client.get("/research").text
+    assert "Not made the same way" not in both_old and both_old.count("Read first") == 1  # one note, shared
+    assert re.search(r"<th>fill</th>(<td[^>]*>close</td>){2}", both_old)
+    assert re.search(r"<th>measured_from</th>(<td[^>]*>first_mark</td>){2}", both_old)
+    assert "<th>max_drawdown_daily</th>" not in both_old  # no summary on the page has it
+
+    made = {"fill": "open", "locked": "refuse", "slippage": "tiered", "slippage_scale": 1.0, "charges": "flat"}
+    summary = {
+        "note": "Relative comparison only. Fills at the run date's open; slippage by turnover tier, a guess.",
+        "label": "realistic",
+        "from": "2022-07-13",
+        "to": "2026-09-09",
+        "weeks": 3,
+        "start_equity": 100000.0,
+        "end_equity": 150000.0,
+        "cagr": 0.09,
+        **made,
+        "weekday": "wed",
+        "measured_from": "starting_cash",
+        "max_drawdown_daily": -0.31,
+        "refused_locked_buys": 4,
+    }
+    bt = runs_tree / "backtests" / "2022-07-13_2026-09-09-realistic"
+    bt.mkdir()
+    (bt / "summary.json").write_text(json.dumps(summary))
+
+    html = client.get("/research").text
+    assert html.index("Not made the same way") < html.index("Summary side by side")
+    assert "differ in fill, locked, slippage, measured_from." in html and "before ADR-038" in html
+    assert "Read first (realistic):" in html and "slippage by turnover tier" in html  # each note, with whose it is
+    assert re.search(r"Read first \((slope, blend|blend, slope)\):", html)
+    assert re.search(r"<th>fill</th><td[^>]*>open</td>(<td[^>]*>close</td>){2}", html)  # the newest first
+    assert re.search(r"<th>weekday</th><td[^>]*>wed</td>(<td[^>]*></td>){2}", html)  # the older ones did not say
+    assert re.search(r"<th>max_drawdown_daily</th><td[^>]*>-0.31</td>(<td[^>]*></td>){2}", html)
+    assert html.index("<th>fill</th>") < html.index("<th>cagr</th>") < html.index("<th>refused_locked_buys</th>")
+
+    alone = client.get("/research", params={"select": bt.name}).text
+    assert "Not made the same way" not in alone and "Read first:" in alone
+    assert client.get(f"/research/{bt.name}").status_code == 200  # a result with a summary and no tables opens
 
 
 def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):

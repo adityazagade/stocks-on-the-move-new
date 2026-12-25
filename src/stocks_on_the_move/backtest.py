@@ -1,22 +1,26 @@
-"""Replay the weekly pipeline over the candle cache with the live rules (ADR-023).
+"""Replay the weekly pipeline over the candle cache with the live rules (ADR-023, ADR-038).
 
 Three commands behind ``python -m stocks_on_the_move.backtest``:
 
 - ``warm``: log in once and fetch years of daily candles for the universe and
   the regime index into the same per-token cache the live run reads, plus the
-  instrument list the replay needs. Everything after this is offline.
+  instrument list the replay needs. ``--index NAME`` fetches a further index,
+  for a benchmark. Everything after this is offline.
 - ``run``: walk every configured trading weekday from ``--from`` to ``--to``.
   For each run date the pipeline sees candles strictly before that date, and
   ``ReplayExecutor`` fills an intent in full at that date's open or refuses
   it: on a day with one price that moved against the order, in a name with no
-  candle that day, or when the cash does not cover it (ADR-038). Charges are
-  booked as a paper run books them and slippage by the name's turnover. The
-  harness carries the positions and the trade ledger to the next date in
-  files under its output directory. ``--set NAME=VALUE`` overrides a
-  ``StrategyParams`` field; ``--fill``, ``--locked``, ``--slippage`` and
-  ``--slippage-scale`` switch each convention back, and ``--cash`` sets the
-  money the replay starts with.
-- ``compare``: the summaries of several labelled runs side by side.
+  candle that day, or when the cash does not cover it. Charges are booked as
+  a paper run books them and slippage by the name's turnover. The harness
+  carries the positions and the trade ledger to the next date in files under
+  its output directory, and marks the account at every session's close.
+  ``--set NAME=VALUE`` overrides a ``StrategyParams`` field; ``--fill``,
+  ``--locked``, ``--slippage`` and ``--slippage-scale`` switch each
+  convention back; ``--cash`` sets the money the replay starts with;
+  ``--weekdays 0,1,2,3,4`` replays each weekday under its own label and
+  combines them; ``--benchmark NAME`` measures an index over the same dates.
+- ``compare``: the summaries of several labelled runs side by side, with how
+  each was made, and a line when they were not made the same way.
 
 The universe is today's constituents over the whole range, with no company
 that has since been delisted (ADR-039 is about that). The fill conventions
@@ -33,6 +37,7 @@ import dataclasses
 import json
 import logging
 import math
+import re
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -174,6 +179,12 @@ def universe_instruments(instruments: Iterable[Instrument], universe: set[str], 
     return out + index
 
 
+def index_instrument(instruments: Iterable[Instrument], name: str, settings: Settings) -> Instrument | None:
+    """The instrument called ``name`` on the index exchange, an index before anything else of that name."""
+    named = [i for i in instruments if i.tradingsymbol == name and i.exchange == settings.index_exchange]
+    return next((i for i in named if i.segment == "INDICES"), named[0] if named else None)
+
+
 # ── warm-up: years of candles into the same cache the live run reads ─────
 def warm_cache(
     broker: Broker,
@@ -182,17 +193,25 @@ def warm_cache(
     *,
     history_days: int,
     today: date,
+    indices: Sequence[str] = (),
 ) -> dict[str, int]:
     """Fetch ``history_days`` of daily candles per instrument in chunks Kite accepts, merging into the cache files.
 
     Writes the instrument list beside them. Returns counts for the log. The
     broker paces the requests (ADR-036). The last candle asked for is the day
     before ``today``, and a row a file already holds for ``today`` or later is
-    dropped: a candle for the day itself is not finished (ADR-037).
+    dropped: a candle for the day itself is not finished (ADR-037). ``indices``
+    names further indices to fetch, for ``run --benchmark`` (ADR-038).
     """
     instruments = broker.instruments("NSE")
     save_instruments(instruments_path(settings), instruments)
     wanted = universe_instruments(instruments, universe, settings)
+    for name in indices:
+        extra = index_instrument(instruments, name, settings)
+        if extra is None:
+            logger.warning("No instrument named %r on %s; nothing fetched for it", name, settings.index_exchange)
+        elif extra not in wanted:
+            wanted.append(extra)
     start = today - timedelta(days=history_days)
     last_day = today - timedelta(days=1)
     cache_dir = Path(settings.cache_dir)
@@ -584,6 +603,7 @@ class Backtest:
     label: str
     conventions: Conventions = DEFAULT_CONVENTIONS
     cash: float | None = None  # the cash the replay starts with; ``None`` is the settings' STARTING_CASH
+    benchmarks: tuple[str, ...] = ()  # indices in the cache to measure over the same dates
 
 
 class _Recorder(NoArtifacts):
@@ -608,12 +628,19 @@ def quiet(level: int = logging.WARNING):
         pkg.setLevel(old)
 
 
-def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
-    """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory."""
+def _changed(settings: Settings, **changes: Any) -> Settings:
+    """The settings with ``changes``, validated again."""
     values = settings.model_dump()
     for name in ("kite_api_key", "kite_api_secret"):
         values[name] = values[name].get_secret_value()
-    values.update(
+    values.update(changes)
+    return Settings.from_values(**values)
+
+
+def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
+    """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory."""
+    return _changed(
+        settings,
         starting_cash=cash,
         plan_only=True,
         allow_kite_execution=False,
@@ -627,7 +654,6 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
         state_file=str(state_dir / "strategy_state.json"),
         runs_dir=state_dir / "runs",
     )
-    return Settings.from_values(**values)
 
 
 def _append_rows(path: Path, columns: Sequence[str], rows: Iterable[dict[str, Any]]) -> None:
@@ -676,6 +702,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     writes anything.
     """
     cash = starting_cash(bt)
+    for name in bt.benchmarks:
+        benchmark_start(bt, name)  # a benchmark the cache cannot price stops the replay here, not after it
     conventions = bt.conventions
     state = out_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -767,6 +795,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     summary.update(metrics(weeks, trades, start=cash, daily=daily))
     summary.update(made_with(bt))
     summary.update(refusal_counts(refusals))
+    for name in bt.benchmarks:
+        summary.update(benchmark_fields(bt, name, days))
     _write_table(out_dir / "equity.csv", EQUITY_COLUMNS, [dataclasses.asdict(w) for w in weeks])
     _write_table(out_dir / "equity_daily.csv", EQUITY_COLUMNS, [dataclasses.asdict(m) for m in daily])
     _write_table(
@@ -786,6 +816,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "universe_size": len(bt.universe),
                 "cash": cash,
                 "conventions": dataclasses.asdict(conventions),
+                "benchmarks": list(bt.benchmarks),
                 "params": dataclasses.asdict(bt.params),
                 "settings": settings_snapshot(bt.settings),
             },
@@ -810,6 +841,130 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         "weekday": WEEKDAYS[bt.settings.trading_weekday],
         "measured_from": "starting_cash",  # where the return and the falls start; "first_mark" before ADR-038
     }
+
+
+# What a summary written before ADR-038 is read as: it says none of this.
+BEFORE_ADR_038: dict[str, Any] = {
+    "fill": "close",
+    "locked": "fill",
+    "slippage": "flat",
+    "slippage_scale": 1.0,
+    "charges": "flat",
+    "weekday": None,
+    "measured_from": "first_mark",
+}
+
+
+def made_how(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """How the summary says it was made, with what an older one is read as where it does not say."""
+    return {name: summary.get(name, default) for name, default in BEFORE_ADR_038.items()}
+
+
+def made_differently(summaries: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The conventions the summaries do not share. The weekday is not one: it is a replay's own, and has its row."""
+    made = [made_how(s) for s in summaries]
+    return [name for name in BEFORE_ADR_038 if name != "weekday" and len({m[name] for m in made}) > 1]
+
+
+def differently_line(summaries: Sequence[Mapping[str, Any]]) -> str | None:
+    """The line ``compare`` prints when its summaries were not made the same way; ``None`` when they were."""
+    differ = made_differently(summaries)
+    if not differ:
+        return None
+    line = f"Not made the same way: these summaries differ in {', '.join(differ)}. Read those rows before the numbers."
+    if any(name not in s for s in summaries for name in differ):
+        line += (
+            " A summary written before ADR-038 does not say, and is read as close fills, locked days filled,"
+            " flat slippage, flat charges and a return measured from the first mark."
+        )
+    return line
+
+
+def benchmark_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def benchmark_start(bt: Backtest, name: str) -> tuple[int, float]:
+    """The benchmark's token and the price it is held from, the first run date's quote. Raises when there is none."""
+    inst = index_instrument(bt.instruments, name, bt.settings)
+    bar = bt.candles.bar_on(inst.token, bt.dates[0]) if inst is not None else None
+    start = bar[0 if bt.conventions.fill == "open" else 3] if bar is not None else None
+    if inst is None or start is None or not start > 0:
+        raise ValueError(
+            f"the cache holds no candle of the benchmark {name!r} on {bt.dates[0]}: "
+            f"`warm --index {name!r}` fetches it, as far back as Kite serves it"
+        )
+    return inst.token, start
+
+
+def benchmark_fields(bt: Backtest, name: str, days: Sequence[date]) -> dict[str, float]:
+    """A price index over the replay's own dates, as three fields of the summary (ADR-038).
+
+    Held from the first run date's quote, its open or its close as the replay fills, and marked at each
+    session's close: the return over the same span, the volatility between the run dates and the deepest
+    fall on daily marks. No charges and no dividends: a fund that tracks the index pays the first and
+    receives the second.
+    """
+    token, start = benchmark_start(bt, name)
+    weekly = [bt.candles.mark_price(token, d) or start for d in bt.dates]
+    daily = [(d, bt.candles.mark_price(token, d) or start) for d in days]
+    years = max((bt.dates[-1] - bt.dates[0]).days, 1) / 365.0
+    cagr = (weekly[-1] / start) ** (1 / years) - 1 if len(bt.dates) > 1 else 0.0
+    returns = [weekly[i] / weekly[i - 1] - 1 for i in range(1, len(weekly))]
+    volatility = statistics.pstdev(returns) * math.sqrt(52) if len(returns) > 1 else 0.0
+    fall, _, _ = deepest_fall(daily, start)
+    slug = benchmark_slug(name)
+    return {
+        f"benchmark_{slug}_cagr": round(cagr, 6),
+        f"benchmark_{slug}_annual_volatility": round(volatility, 6),
+        f"benchmark_{slug}_max_drawdown_daily": round(fall, 6),
+    }
+
+
+def combine(label: str, summaries: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One summary over the replays of several weekdays, each field a plain value (ADR-038).
+
+    The mean, the worst and the best return, the deepest fall on daily marks and the largest holding,
+    each with the weekday it came from.
+    """
+    worst = min(summaries, key=lambda s: s["cagr"])
+    best = max(summaries, key=lambda s: s["cagr"])
+    deepest = min(summaries, key=lambda s: s["max_drawdown_daily"])
+    largest = max(summaries, key=lambda s: s["largest_position"])
+    first = summaries[0]
+    return {
+        "note": f"{first['note']} {len(summaries)} replays, one a weekday; each has a directory of its own.",
+        "label": label,
+        "from": min(s["from"] for s in summaries),
+        "to": max(s["to"] for s in summaries),
+        "replays": len(summaries),
+        "cagr_mean": round(statistics.fmean(s["cagr"] for s in summaries), 6),
+        "cagr_worst": worst["cagr"],
+        "cagr_worst_weekday": worst["weekday"],
+        "cagr_best": best["cagr"],
+        "cagr_best_weekday": best["weekday"],
+        "max_drawdown_daily": deepest["max_drawdown_daily"],
+        "max_drawdown_daily_peak": deepest["max_drawdown_daily_peak"],
+        "max_drawdown_daily_trough": deepest["max_drawdown_daily_trough"],
+        "max_drawdown_daily_weekday": deepest["weekday"],
+        "largest_position": largest["largest_position"],
+        "largest_position_symbol": largest["largest_position_symbol"],
+        "largest_position_date": largest["largest_position_date"],
+        "largest_position_weekday": largest["weekday"],
+        **{name: first[name] for name in BEFORE_ADR_038 if name != "weekday"},
+        "weekday": ",".join(s["weekday"] for s in summaries),
+    }
+
+
+REPLAY_FILES = ("equity.csv", "equity_daily.csv", "weekly.csv", "trades.csv", "refusals.csv", "params.json")
+
+
+def write_combined(out_dir: Path, summary: dict[str, Any]) -> None:
+    """The combined summary alone in its directory: a plain replay's files under the same name are not its own."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in REPLAY_FILES:
+        (out_dir / name).unlink(missing_ok=True)
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 def refusal_counts(refusals: Sequence[dict[str, Any]]) -> dict[str, int]:
@@ -932,17 +1087,74 @@ def find_summary(settings: Settings, label: str) -> Path:
     return matches[-1]
 
 
+# Printed when a summary has them: those of ADR-038, then a combined summary's own.
+OPTIONAL_FIELDS = [
+    "cost_per_year",
+    "max_drawdown_daily",
+    "largest_position",
+    "refused_locked_buys",
+    "refused_locked_sells",
+    "refused_no_price",
+    "refused_no_cash",
+    "cagr_mean",
+    "cagr_worst",
+    "cagr_best",
+]
+
+
 def compare_table(summaries: Sequence[dict[str, Any]]) -> str:
+    """The summaries side by side: how each was made, then its numbers; a dash where a summary has no such field."""
     labels = [str(s["label"]) for s in summaries]
-    width = max(24, *(len(label) for label in labels))
-    lines = [" " * 24 + "".join(f"{label:>{width}}" for label in labels)]
-    for field_name in ["from", "to", "weeks", *COMPARE_FIELDS]:
+    width = max(24, *(len(label) + 2 for label in labels))
+    present = {name for s in summaries for name in s}
+    fields = ["from", "to", "weeks", *BEFORE_ADR_038, *COMPARE_FIELDS]
+    fields += [name for name in OPTIONAL_FIELDS if name in present]
+    fields += sorted(name for name in present if name.startswith("benchmark_"))
+    first = max(24, *(len(name) + 2 for name in fields))
+    lines = [" " * first + "".join(f"{label:>{width}}" for label in labels)]
+    for field_name in fields:
         cells = []
         for s in summaries:
-            value = s.get(field_name)
-            cells.append(f"{value:>{width}.4f}" if isinstance(value, float) else f"{str(value):>{width}}")
-        lines.append(f"{field_name:<24}" + "".join(cells))
+            value = made_how(s)[field_name] if field_name in BEFORE_ADR_038 else s.get(field_name)
+            text = "-" if value is None else f"{value:.4f}" if isinstance(value, float) else str(value)
+            cells.append(f"{text:>{width}}")
+        lines.append(f"{field_name:<{first}}" + "".join(cells))
     return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class Cache:
+    """What a replay reads from the cache, loaded once and shared by the replays of one command."""
+
+    instruments: list[Instrument]
+    saved: frozenset[str]
+    candles: ReplayCandles
+    index_days: list[date]
+
+
+def load_cache(settings: Settings, benchmarks: Sequence[str] = ()) -> Cache:
+    path = instruments_path(settings)
+    if not path.exists():
+        raise FileNotFoundError(f"{path} is missing: run `python -m stocks_on_the_move.backtest warm` first")
+    instruments = load_instruments(path)
+    saved = NseArchives(settings).saved_symbols()
+    if not saved:
+        raise FileNotFoundError(f"no saved universe under {settings.cache_dir}: run `warm` first")
+    wanted = universe_instruments(instruments, saved, settings)
+    extra = []
+    for name in benchmarks:
+        inst = index_instrument(instruments, name, settings)
+        if inst is None:
+            raise FileNotFoundError(f"no instrument named {name!r} on {settings.index_exchange} in the saved list")
+        extra.append(inst)
+    candles = ReplayCandles.load(Path(settings.cache_dir), [i.token for i in [*wanted, *extra]])
+    for name, inst in zip(benchmarks, extra, strict=True):
+        if inst.token not in candles.tokens:
+            raise FileNotFoundError(f"no candles for the benchmark {name!r}: run `warm --index {name!r}` first")
+    index = [i for i in wanted if i.tradingsymbol == settings.index_symbol]
+    if not index or index[0].token not in candles.tokens:
+        raise FileNotFoundError(f"no candles for the regime index {settings.index_symbol!r}: run `warm` first")
+    return Cache(instruments, frozenset(saved), candles, candles.trading_days(index[0].token))
 
 
 def _build(
@@ -953,21 +1165,14 @@ def _build(
     overrides: Sequence[str],
     conventions: Conventions = DEFAULT_CONVENTIONS,
     cash: float | None = None,
+    benchmarks: Sequence[str] = (),
+    cache: Cache | None = None,
 ) -> Backtest:
-    path = instruments_path(settings)
-    if not path.exists():
-        raise FileNotFoundError(f"{path} is missing: run `python -m stocks_on_the_move.backtest warm` first")
-    instruments = load_instruments(path)
-    saved = NseArchives(settings).saved_symbols()
-    if not saved:
-        raise FileNotFoundError(f"no saved universe under {settings.cache_dir}: run `warm` first")
-    wanted = universe_instruments(instruments, saved, settings)
-    candles = ReplayCandles.load(Path(settings.cache_dir), [i.token for i in wanted])
-    index = [i for i in wanted if i.tradingsymbol == settings.index_symbol]
-    if not index or index[0].token not in candles.tokens:
-        raise FileNotFoundError(f"no candles for the regime index {settings.index_symbol!r}: run `warm` first")
+    """One replay over the cache: the settings' weekday from ``start`` to ``end``, or as far as the cache lets it."""
+    if cache is None:
+        cache = load_cache(settings, benchmarks)
     params = parse_overrides(overrides, StrategyParams.from_settings(settings))
-    index_days = candles.trading_days(index[0].token)
+    index_days = cache.index_days
     earliest = first_feasible_date(index_days, params)
     if earliest is None:
         raise ValueError(f"the cache holds {len(index_days)} index candles; the regime needs {params.regime_ma_period}")
@@ -994,7 +1199,33 @@ def _build(
         logger.warning(
             "Only %d run dates over %d weeks; check TRADING_WEEKDAY and the cache", len(dates), weeks_in_range
         )
-    return Backtest(settings, params, frozenset(saved), instruments, candles, dates, label, conventions, cash)
+    return Backtest(
+        settings,
+        params,
+        cache.saved,
+        cache.instruments,
+        cache.candles,
+        dates,
+        label,
+        conventions,
+        cash,
+        tuple(benchmarks),
+    )
+
+
+def _weekdays(text: str) -> list[int]:
+    """``0,1,2,3,4`` as weekdays, Monday 0: each once, in the order given."""
+    try:
+        days = [int(part) for part in text.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of weekdays like 0,1,2,3,4") from None
+    if any(not 0 <= d <= 6 for d in days) or len(set(days)) != len(days):
+        raise argparse.ArgumentTypeError(f"{text!r}: each weekday is 0 (Monday) to 6, and named once")
+    return days
+
+
+def result_dir(settings: Settings, first: str, last: str, label: str) -> Path:
+    return backtests_dir(settings) / f"{first}_{last}-{label}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1005,6 +1236,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     warm = sub.add_parser("warm", help="fetch years of candles and the instrument list into the cache (logs in)")
     warm.add_argument(
         "--history-days", type=int, default=5 * 365, help="calendar days of history to fetch (default 1825)"
+    )
+    warm.add_argument(
+        "--index", action="append", default=[], metavar="NAME", help="also fetch this index, for run --benchmark"
     )
     runp = sub.add_parser("run", help="replay the pipeline over the cache and write a labelled result")
     runp.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="first run date, YYYY-MM-DD")
@@ -1034,6 +1268,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     runp.add_argument(
         "--cash", type=float, default=None, metavar="N", help="the cash the replay starts with (default STARTING_CASH)"
     )
+    runp.add_argument(
+        "--weekdays",
+        type=_weekdays,
+        default=None,
+        metavar="0,1,2,3,4",
+        help="replay each of these weekdays (Monday 0) under LABEL-mon ..., and combine them under LABEL",
+    )
+    runp.add_argument(
+        "--benchmark",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="an index in the cache to measure over the same dates (a price index: no dividends); repeatable",
+    )
     comp = sub.add_parser("compare", help="print the summaries of labelled runs side by side")
     comp.add_argument("labels", nargs="+")
     args = parser.parse_args(argv)
@@ -1053,7 +1301,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.error("Empty universe; nothing to warm")
             return 1
         broker = authenticate(settings)
-        counts = warm_cache(broker, settings, universe, history_days=args.history_days, today=datetime.now(IST).date())
+        counts = warm_cache(
+            broker,
+            settings,
+            universe,
+            history_days=args.history_days,
+            today=datetime.now(IST).date(),
+            indices=args.index,
+        )
         logger.info(
             "Warm: %d instruments saved, %d tokens fetched in %d requests into %s",
             counts["instruments"],
@@ -1066,16 +1321,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run":
         try:
             conventions = Conventions(args.fill, args.locked, args.slippage, args.slippage_scale)
-            bt = _build(settings, args.start, args.end, args.label, args.set, conventions, args.cash)
-            starting_cash(bt)  # none to start with: stop here, before anything is written
+            cache = load_cache(settings, args.benchmark)
+            replays = []
+            for weekday in args.weekdays or [None]:  # every replay is built before one is written
+                its = settings if weekday is None else _changed(settings, trading_weekday=weekday)
+                label = args.label if weekday is None else f"{args.label}-{WEEKDAYS[weekday]}"
+                bt = _build(its, args.start, args.end, label, args.set, conventions, args.cash, args.benchmark, cache)
+                starting_cash(bt)  # none to start with: stop here, before anything is written
+                for name in bt.benchmarks:
+                    benchmark_start(bt, name)
+                replays.append(bt)
         except (FileNotFoundError, ValueError) as exc:
             logger.error("%s", exc)
             return 1
-        out_dir = backtests_dir(settings) / f"{bt.dates[0].isoformat()}_{bt.dates[-1].isoformat()}-{bt.label}"
-        logger.info("Replaying %d run dates from %s to %s into %s", len(bt.dates), bt.dates[0], bt.dates[-1], out_dir)
-        summary = simulate(bt, out_dir)
-        print(summary["note"])
-        print(compare_table([summary]))
+        summaries = []
+        for bt in replays:
+            out_dir = result_dir(settings, bt.dates[0].isoformat(), bt.dates[-1].isoformat(), bt.label)
+            logger.info(
+                "Replaying %d run dates from %s to %s into %s", len(bt.dates), bt.dates[0], bt.dates[-1], out_dir
+            )
+            summaries.append(simulate(bt, out_dir))
+        if args.weekdays:
+            combined = combine(args.label, summaries)
+            write_combined(result_dir(settings, combined["from"], combined["to"], args.label), combined)
+            summaries.append(combined)
+        print(summaries[0]["note"])
+        print(compare_table(summaries))
         return 0
 
     summaries = []
@@ -1086,6 +1357,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.error("%s", exc)
             return 1
     print(SUMMARY_NOTE)
+    line = differently_line(summaries)
+    if line:
+        print(line)
     print(compare_table(summaries))
     return 0
 

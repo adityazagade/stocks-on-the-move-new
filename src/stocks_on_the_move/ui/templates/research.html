@@ -2,7 +2,9 @@
 {% block title %}Research{% endblock %}
 {% block content %}
 <h1>Research <small>{{ backtests | length }} backtests under {{ band.runs_dir }}/backtests</small></h1>
-{% if note %}<p class="warn note"><strong>Read first:</strong> {{ note }}</p>{% endif %}
+{% for labels, note in notes %}<p class="warn note"><strong>Read first{% if notes | length > 1 %} ({{ labels }}){% endif %}:</strong> {{ note }}</p>
+{% endfor %}{% if differ %}<p class="warn note"><strong>Not made the same way:</strong> the backtests compared differ in {{ differ | join(', ') }}. Read those rows before the numbers.{% if unsaid %} A summary written before ADR-038 does not say, and is read as close fills, locked days filled, flat slippage, flat charges and a return measured from the first mark.{% endif %}</p>
+{% endif %}
 {% if backtests %}
 <form method="get" action="/research" class="select">
 {% for b in backtests %}<label><input type="checkbox" name="select" value="{{ b.name }}" {{ 'checked' if b.name in selected }}> <a href="/research/{{ b.name }}">{{ b.label }}</a> <small>{{ b.name }}</small></label>

@@ -376,7 +376,9 @@ def create_app(
             comparison=research.comparison(chosen),
             chart_json=_json_for_html(research.chart_data(chosen)),
             ribbon=research.regime_ribbon(chosen[0]) if chosen else [],
-            note=chosen[0].note if chosen else "",
+            notes=research.notes(chosen),
+            differ=research.made_differently(chosen),
+            unsaid=not all(research.says_how(b) for b in chosen),
         )
 
     @app.get("/research/{name}", response_class=HTMLResponse)

@@ -601,8 +601,46 @@ What was built, step by step:
    and in both falls and leaves the volatility alone; one run date; the
    largest position and the cost. Checked on 2026-12-25: 535 tests
    pass, and `ruff` and `uv run ty check` are clean.
+4. **Weekdays, benchmarks, `compare` and the console** (2026-12-25).
+   - `run --weekdays 0,1,2,3,4` builds every replay before it writes
+     one, then writes each under the label with `-mon` to `-fri` added
+     and a combined `summary.json` under the plain label. The cache is
+     loaded once for all of them.
+   - `warm --index NAME` and `run --benchmark NAME`. A benchmark is held
+     from the first run date's quote, its open or its close as the
+     replay fills, and marked at each session's close. Its three fields
+     are `benchmark_<name>_cagr`, `_annual_volatility` and
+     `_max_drawdown_daily`, the name in lower case with underscores.
+   - `compare` prints how each summary was made as rows, then the
+     numbers, with a dash where a summary has no such field, and one
+     line first when the summaries were not made the same way. The
+     console's research page does the same, and shows each distinct
+     note with the labels it belongs to.
 
-Steps 4 to 6 are not built yet.
+   Five points the text left open, and how the build settled them:
+   - **The combined summary has no plain `cagr`.** It has `cagr_mean`,
+     `cagr_worst` and `cagr_best`, each extreme with its weekday, so a
+     mean is never read as one replay's return. Its `weekday` is the
+     list, `mon,tue,wed,thu,fri`.
+   - **The combined directory holds its summary and nothing else.** It
+     is named from the earliest first date to the latest last date of
+     the replays. A plain replay's tables left under that name are
+     removed when the combined summary is written.
+   - **Another weekday is not another convention.** The line about
+     summaries made differently leaves the weekday out; its row shows
+     it.
+   - A benchmark the cache cannot price on the first run date stops the
+     run before anything is written.
+   - **The console keeps its own copy of what an older summary is read
+     as**, because ADR-031 does not let it import the backtest. A test
+     holds the two copies equal.
+
+   Tests: the plan's two, and beside them the benchmark's arithmetic on
+   a hand-built week, `warm --index`, and a combined summary written
+   over a plain replay's files. Checked on 2026-12-25: 545 tests pass,
+   and `ruff` and `uv run ty check` are clean.
+
+Steps 5 and 6 are not built yet.
 
 ## Notes
 
