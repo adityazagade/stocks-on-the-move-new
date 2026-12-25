@@ -38,7 +38,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `ledger.py` | the portfolio snapshot and the two ledgers |
 | `reporting.py` | the artifact tables' columns and row builders |
 | `context.py` | `RunContext`, `Portfolio`, `Fill`, the token cache |
-| `backtest.py` | the replay of the pipeline over years of cached candles, with the live rules (ADR-023) |
+| `backtest.py` | the replay of the pipeline over years of cached candles, with the live rules (ADR-023) and fills an order could get (ADR-038) |
 | `broker.py`, `candles.py` | the broker boundary and the candle cache (ADR-008) |
 | `artifacts.py`, `settings.py`, `kite_auth.py`, `logging_setup.py` | the run directory (ADR-006), every knob (ADR-007), the Kite login (ADR-005), logging (ADR-015) |
 | `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
@@ -491,6 +491,7 @@ work.
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
 | `.cache_candles/price-bands.csv` | `NsePriceBands`, on every successful fetch, plan runs included | `NsePriceBands`, when NSE is unreachable | The last-good price-band list, dated with the file's own date on its first line (ADR-034); git-ignored, safe to delete |
 | `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
+| `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
 
 The gap between step 12 and the next run's step 2 is deliberate: promoting
 the snapshot is a human act. Since ADR-019 the snapshot records what the
@@ -575,25 +576,53 @@ nothing and shows as `SKIP:no_fill` with the broker's message in
 `orders.csv`. A live run with a few limit orders on `BE` names can therefore
 take minutes longer than a paper run, which waits for nothing.
 
-**Backtesting** (ADR-023). `python -m stocks_on_the_move.backtest warm` logs in
-once and fetches five years of daily candles for the universe and the index,
-through the day before it runs (ADR-037), into the same cache the live run
-reads, plus the instrument list; after that
-everything is offline. `run --from 2021-01-06 --to 2026-09-09 --label baseline`
-replays every trading Wednesday: the pipeline sees candles strictly before the
-run date, every intent fills at that date's close through `PlanExecutor`, and
-the result lands under `runs/backtests/<from>_<to>-<label>/` as `equity.csv`,
-`weekly.csv`, `trades.csv`, `params.json` and `summary.json`. `--set
-lookback_short=21` overrides a `StrategyParams` field for a variant, and
-`--set score=slope` ranks by the book's regression slope instead of the blend
-(ADR-028's comparison), and `--set rank_scope=universe` ranks every scoreable
-name with its qualification beside it instead of only the buyable ones
-(ADR-033's comparison, where it pairs with `--set cut_off_pct=...` because the
-denominator changes);
-`compare baseline long` prints the summaries side by side. Read the first
-line of every summary before the numbers: the universe is today's
-constituents over the whole range and fills are at the close with fixed
-slippage, so the harness compares variants; it does not predict live returns.
+**Backtesting** (ADR-023, ADR-038). `python -m stocks_on_the_move.backtest warm`
+logs in once and fetches five years of daily candles for the universe and the
+index, through the day before it runs (ADR-037), into the same cache the live
+run reads, plus the instrument list; after that everything is offline.
+`warm --index NIFTY200MOMENTM30` also fetches that index, for a benchmark.
+
+`run --from 2021-01-06 --to 2026-09-09 --label baseline --cash 100000`
+replays every trading Wednesday (`TRADING_WEEKDAY`). The pipeline sees candles
+strictly before the run date, as a live run does. Each order then fills in
+full at that date's open, or is refused:
+
+| Refusal | When |
+| --- | --- |
+| `locked` | the day had one price, above the previous close for a buy or below it for a sell |
+| `no_price` | the name has no candle that day; a holding keeps its last close in the mark |
+| `no_cash` | the cash does not cover the buy once its slippage is counted |
+
+A refused order is a row of `refusals.csv`. The holding or the cash stays,
+and the next run decides again. Slippage is booked beside the charge at a
+rate that follows the name's 20-day mean turnover, from 0.05% a side at
+Rs 50 crore a day to 1% below Rs 50 lakh. Charges are the flat `FEES_PCT`
+until ADR-040. A replay needs cash to start with, from `--cash` or
+`STARTING_CASH`, and stops without it.
+
+The result lands under `runs/backtests/<from>_<to>-<label>/`: `equity.csv`
+and `weekly.csv` at the close of each run date, `equity_daily.csv` at the
+close of every session, `trades.csv`, `refusals.csv`, `params.json` and
+`summary.json`. The summary measures the return and the falls from the
+starting cash, so the first day counts, and it names the conventions it was
+made with.
+
+| Option of `run` | What it does |
+| --- | --- |
+| `--set lookback_short=21` | overrides a `StrategyParams` field for a variant; `--set score=slope` ranks by the book's regression slope (ADR-028's comparison); `--set rank_scope=universe` ranks every scoreable name with its qualification beside it (ADR-033's comparison, where it pairs with `--set cut_off_pct=...` because the denominator changes) |
+| `--fill close --locked fill --slippage flat` | the conventions every replay had before ADR-038, one flag each, kept so that the size of each assumption can be measured |
+| `--slippage-scale 2` | doubles the slippage table, for a stress run |
+| `--weekdays 0,1,2,3,4` | replays each weekday under `<label>-mon` to `<label>-fri` and writes a combined summary under the plain label: the mean, the worst and the best return, the deepest daily fall, the largest holding |
+| `--benchmark "NIFTY 50"` | adds that index's return, volatility and deepest daily fall over the same dates; a price index, so without the dividends a fund tracking it receives |
+
+`compare baseline long` prints the summaries side by side with how each was
+made, and says so in a line of its own when they were not made the same way.
+Read those rows before the numbers. The five weekdays differed by 1.5 to 5
+points a year under the same rules when ADR-038 measured them, so judge a
+variant on all five. The universe is today's constituents over the whole
+range, the slippage table is a guess with no live fill behind it, and a daily
+candle cannot say when a lock held: the harness compares variants; it does
+not predict live returns.
 
 **Tests.** `tests/test_settings.py` covers parsing, ranges and the generated
 `.env.example`. `tests/test_kite_auth.py` covers the login module against a
@@ -606,7 +635,8 @@ exit reason, and sizing (ADR-021).
 paper wrapper; `tests/test_fills.py` the wait for a fill, the booking rules and
 the five places a position follows a fill (ADR-019); `tests/test_candles.py` the cache paths, the day-before rule and the once-a-day check (ADR-037); `tests/test_artifacts.py`
 the run directory; `tests/test_backtest.py` the replay over the golden
-fixtures (ADR-023); `tests/test_golden.py` is the golden-file regression test
+fixtures (ADR-023), its fills, costs and marks, and its pinned output under
+`tests/fixtures/backtest/` (ADR-038); `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`
 everything above the helpers, including whole `run(ctx)` calls in bull, bear
 and kill-switch markets; `tests/test_ui.py` the console (ADR-031): its import
@@ -626,6 +656,8 @@ the exits or the sizes change" for a strategy edit, a pandas upgrade (ADR-003)
 or a Python bump. When a change is meant to alter them, run
 `uv run pytest --update-golden`, read the diff of `expected/`, and explain it
 in the commit body; a silently regenerated golden is no test at all. The
+same flag rewrites `tests/fixtures/backtest/`, the pinned output of a replay
+under the conventions it had before ADR-038; read that diff the same way. The
 fixtures are seeded random walks, not market data, because the repository is
 public; `make_fixtures.py` documents the role each instrument plays and is
 re-run only deliberately, followed by `--update-golden`.

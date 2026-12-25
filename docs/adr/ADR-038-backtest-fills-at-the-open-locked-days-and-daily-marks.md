@@ -639,8 +639,15 @@ What was built, step by step:
    a hand-built week, `warm --index`, and a combined summary written
    over a plain replay's files. Checked on 2026-12-25: 545 tests pass,
    and `ruff` and `uv run ty check` are clean.
+5. **Docs** (2026-12-25). The backtest section of `ONBOARDING.md` is
+   rewritten: the three refusals, the costs, the files, the options of
+   `run`, and what the numbers cannot say. Its table of files gained the
+   replay's directory, and its paragraphs on the tests the pin.
+   `README.md` names this ADR beside the module. The module's docstring
+   was rewritten with steps 2 and 4.
 
-Steps 5 and 6 are not built yet.
+Step 6, the validation, is not done yet. This ADR stays Accepted until it
+is.
 
 ## Notes
 
