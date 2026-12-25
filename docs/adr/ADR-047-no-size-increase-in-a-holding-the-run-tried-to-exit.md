@@ -1,6 +1,6 @@
 # ADR-047: No size increase in a holding the run tried to exit
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-25
 - **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
@@ -212,6 +212,11 @@ No increase and no decrease.
   on 2026-12-25. Without the rule the same process reproduced that
   replay's 300 trades exactly
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-25, as written. Nothing is implemented
+yet.
+
 ## Notes
 
 - Found by an outside review of ADR-038 on 2026-12-25, which reproduced
@@ -219,7 +224,9 @@ No increase and no decrease.
   the partial fill added.
 - ADR-038 names this ADR as a prerequisite of its locked-day rule.
 
-Put to the owner:
+The questions put to the owner, and how acceptance left them:
 
-1. **The trim stays.** Option 3 is the form without it.
-2. **A switch or not.** The Decision has none.
+1. **The trim stays.** Option 3 is the form without it. The owner
+   accepted the Decision as written: a decrease still goes.
+2. **A switch or not.** The Decision has none, and the owner accepted it
+   without one.
