@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-24
+- **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
 
 ## Context
@@ -77,7 +77,7 @@ Before it decides anything, a run establishes what it holds.
    - `block_buys`: any difference in a quantity, a cash shortfall beyond
      `RECONCILE_CASH_TOLERANCE` (default Rs 100), or a read that failed,
      holds back every buy and top-up for the run. Exits and decreases
-     go, as under an unknown regime (ADR-041).
+     go, as they do in a bear regime.
    - `off`: neither call is made.
    The run never corrects anything. A quantity is corrected by the owner
    in `current_portfolio.csv`, which is the owner's file to write; cash
@@ -220,7 +220,7 @@ Adjust quantities on the ex-date from the corporate-action file.
   order is not a cause of drift), ADR-022 (a plan writes nothing),
   ADR-029 (the state files), ADR-034 (series and trade-for-trade),
   ADR-035 (which calls are address-checked), ADR-036 (pacing), ADR-040
-  (charges), ADR-041 (the run that holds back its buys)
+  (charges)
 - `src/stocks_on_the_move/broker.py` (`Broker`), `context.py`
   (`token_of`), `execution.py` (`live_value`), `pipeline.py` (`run`,
   `gather_snapshots`, `resize_positions`), `candles.py` (the overlap
@@ -242,6 +242,14 @@ What we do not know, and step 1 settles against the owner's own account:
   `opening_balance` ("Opening balance at the day start"), `live_balance`
   ("Current available balance"), `cash` and `net`. The day after a sale,
   with settlement still to come, they may differ.
+
+Not yet designed:
+
+- **How a run shows that `block_buys` held its buys back.** An earlier
+  draft pointed at ADR-041's unknown regime, which ADR-041 no longer
+  has. Held back the way a bear regime holds them, a top-up would read
+  `SKIP:bear` in `sizing.csv` and the log would name a bear regime. The
+  tables and the console need a reason of their own.
 
 Put to the owner:
 
