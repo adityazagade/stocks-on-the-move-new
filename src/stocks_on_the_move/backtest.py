@@ -365,12 +365,18 @@ class ReplayBroker:
             self._candles.turnover_before(token, self.as_of) if token is not None and self.as_of is not None else None
         )
 
+    def values(self, positions: Mapping[str, int], day: date) -> dict[str, float]:
+        """Each holding at ``day``'s close; a name with no candle that day at its last close (ADR-038)."""
+        out: dict[str, float] = {}
+        for symbol, qty in positions.items():
+            token = self._token(symbol)
+            price = self._candles.mark_price(token, day) if token is not None else None
+            out[symbol] = qty * (price or 0.0)
+        return out
+
     def mark(self, positions: Mapping[str, int]) -> float:
-        """The holdings at the run date's close; a name with no candle that day at its last close (ADR-038)."""
-        if self.as_of is None:
-            return 0.0
-        prices = {s: self._candles.mark_price(t, self.as_of) for s in positions if (t := self._token(s)) is not None}
-        return float(sum(positions[s] * (prices.get(s) or 0.0) for s in positions))
+        """The holdings at the run date's close."""
+        return float(sum(self.values(positions, self.as_of).values())) if self.as_of is not None else 0.0
 
     def quote(self, keys: Iterable[str]) -> dict[str, Quote]:
         return {key: Quote(price, price, price) for key, price in self.ltp(keys).items()}
@@ -517,6 +523,55 @@ class WeekResult:
 
 
 @dataclass(frozen=True)
+class DayMark:
+    """The account at one session's close (ADR-038). ``top`` is its largest holding, ``top_share`` that one's part."""
+
+    date: date
+    cash: float
+    market_value: float
+    equity: float
+    positions: int
+    exposure: float
+    top: str | None = None
+    top_share: float = 0.0
+
+
+EQUITY_COLUMNS = ["date", "cash", "market_value", "equity", "positions", "exposure"]
+
+
+def day_marks(broker: ReplayBroker, positions: Mapping[str, int], cash: float, days: Iterable[date]) -> list[DayMark]:
+    """The account at the close of each of ``days``, holding ``positions`` and ``cash`` throughout (ADR-038)."""
+    out: list[DayMark] = []
+    for day in days:
+        values = broker.values(positions, day)
+        market_value = float(sum(values.values()))
+        equity = cash + market_value
+        top = max(values, key=values.__getitem__, default=None)
+        out.append(
+            DayMark(
+                date=day,
+                cash=cash,
+                market_value=market_value,
+                equity=equity,
+                positions=len(positions),
+                exposure=market_value / equity if equity > 0 else 0.0,
+                top=top,
+                top_share=values[top] / equity if top is not None and equity > 0 else 0.0,
+            )
+        )
+    return out
+
+
+def sessions(bt: Backtest) -> list[date]:
+    """Every session from the first run date to the last: the regime index's trading days, and the run dates."""
+    s = bt.settings
+    index = [i for i in bt.instruments if i.tradingsymbol == s.index_symbol and i.exchange == s.index_exchange]
+    days = set(bt.candles.trading_days(index[0].token)) if index else set()
+    days.update(bt.dates)
+    return sorted(d for d in days if bt.dates[0] <= d <= bt.dates[-1])
+
+
+@dataclass(frozen=True)
 class Backtest:
     """Everything one replay needs, assembled by ``main`` or a test."""
 
@@ -614,9 +669,11 @@ def starting_cash(bt: Backtest) -> float:
 
 
 def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
-    """Replay every run date, write the six output files, return the summary.
+    """Replay every run date, write the seven output files, return the summary.
 
-    A replay that would start with no cash raises before it writes anything.
+    The account is marked at every session's close from the first run date to the last; the weekly
+    files hold the marks of the run dates. A replay that would start with no cash raises before it
+    writes anything.
     """
     cash = starting_cash(bt)
     conventions = bt.conventions
@@ -629,8 +686,10 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     universe = StaticUniverse(bt.universe)
 
     weeks: list[WeekResult] = []
+    daily: list[DayMark] = []
     trades: list[dict[str, Any]] = []
     refusals: list[dict[str, Any]] = []
+    days = sessions(bt)
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
         broker.as_of = d
@@ -655,7 +714,11 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             write_portfolio(str(state / "portfolio.csv"), pf.positions)
             if recorder.fields.get("resize_performed"):  # a plan does not write the date; the harness carries it
                 save_state(str(state / "strategy_state.json"), {"last_resize_date": d.isoformat()})
-            market_value = broker.mark(pf.positions)  # at the close, whatever the fill: the weekly files keep it
+        # Nothing trades until the next run date: every session up to it is this cash and these holdings at its close.
+        until = bt.dates[n] if n < len(bt.dates) else d + timedelta(days=1)
+        marks = day_marks(broker, pf.positions, pf.cash, [day for day in days if d <= day < until])
+        daily.extend(marks)
+        today = marks[0]  # the run date's own close, whatever the fill: the weekly files keep it
         filled = [(intent, fill) for intent, fill in pf.intents if fill is not None and fill.filled > 0]
         for (intent, _), row in zip(filled, pf.trades, strict=True):
             trades.append({**row, "date": d.isoformat(), "reason": intent.reason})
@@ -673,16 +736,16 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                         "prev_close": broker.prev_close(intent.symbol),
                     }
                 )
-        equity = pf.cash + market_value
+        equity = today.equity
         regime_info = recorder.fields.get("regime") or {}
         weeks.append(
             WeekResult(
                 date=d,
-                cash=pf.cash,
-                market_value=market_value,
+                cash=today.cash,
+                market_value=today.market_value,
                 equity=equity,
-                positions=len(pf.positions),
-                exposure=market_value / equity if equity > 0 else 0.0,
+                positions=today.positions,
+                exposure=today.exposure,
                 bull=regime_info.get("bull"),
                 ranked=recorder.fields.get("ranked_count"),
                 exits=sum(1 for intent, _ in filled if intent.reason.startswith("exit")),
@@ -701,14 +764,11 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
         "from": bt.dates[0].isoformat(),
         "to": bt.dates[-1].isoformat(),
     }
-    summary.update(metrics(weeks, trades))
+    summary.update(metrics(weeks, trades, start=cash, daily=daily))
     summary.update(made_with(bt))
     summary.update(refusal_counts(refusals))
-    _write_table(
-        out_dir / "equity.csv",
-        ["date", "cash", "market_value", "equity", "positions", "exposure"],
-        [dataclasses.asdict(w) for w in weeks],
-    )
+    _write_table(out_dir / "equity.csv", EQUITY_COLUMNS, [dataclasses.asdict(w) for w in weeks])
+    _write_table(out_dir / "equity_daily.csv", EQUITY_COLUMNS, [dataclasses.asdict(m) for m in daily])
     _write_table(
         out_dir / "weekly.csv",
         ["date", "bull", "ranked", "exits", "buys", "resize_performed", "equity"],
@@ -748,7 +808,7 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         "slippage_scale": c.slippage_scale,
         "charges": "flat",  # FEES_PCT on every trade; the broker's schedule is ADR-040's
         "weekday": WEEKDAYS[bt.settings.trading_weekday],
-        "measured_from": "first_mark",  # what cagr and max_drawdown start from: the close of the first run date
+        "measured_from": "starting_cash",  # where the return and the falls start; "first_mark" before ADR-038
     }
 
 
@@ -766,25 +826,66 @@ def refusal_counts(refusals: Sequence[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-def metrics(weeks: Sequence[WeekResult], trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """The summary's numbers from the weekly equity series and the trades."""
+def deepest_fall(marks: Sequence[tuple[date, float]], start: float) -> tuple[float, date, date]:
+    """The deepest fall below a running peak, with the dates of that peak and of the trough.
+
+    The first peak is ``start``, dated the first mark, so a fall on the first day counts (ADR-038).
+    """
+    first = marks[0][0]
+    peak, running_peak_date = start, first
+    deepest, peak_date, trough_date = 0.0, first, first
+    for day, equity in marks:
+        if equity > peak:
+            peak, running_peak_date = equity, day
+        fall = equity / peak - 1 if peak > 0 else 0.0
+        if fall < deepest:
+            deepest, peak_date, trough_date = fall, running_peak_date, day
+    return deepest, peak_date, trough_date
+
+
+def metrics(
+    weeks: Sequence[WeekResult],
+    trades: Sequence[dict[str, Any]],
+    start: float | None = None,
+    daily: Sequence[DayMark] = (),
+) -> dict[str, Any]:
+    """The summary's numbers from the weekly equity series, the daily one and the trades.
+
+    ``start`` is the cash the replay began with. The return and the falls are measured from it, so
+    that the first day's charges and moves are in them (ADR-038); ``None`` measures from the first
+    weekly mark, as every summary before ADR-038 did. Volatility is of the changes between weekly
+    marks either way: the first day is not a week. One run date has no time to annualise over, and
+    its ``cagr`` stays zero. The daily fields are there when ``daily`` is.
+    """
     equity = [w.equity for w in weeks]
-    start, end = equity[0], equity[-1]
+    end = equity[-1]
+    if start is None:
+        start = equity[0]
     days = max((weeks[-1].date - weeks[0].date).days, 1)
     years = days / 365.0
     cagr = (end / start) ** (1 / years) - 1 if start > 0 and len(weeks) > 1 else 0.0
     returns = [equity[i] / equity[i - 1] - 1 for i in range(1, len(equity)) if equity[i - 1] > 0]
     volatility = statistics.pstdev(returns) * math.sqrt(52) if len(returns) > 1 else 0.0
-    peak, peak_date, trough_date, max_dd = equity[0], weeks[0].date, weeks[0].date, 0.0
-    running_peak_date = weeks[0].date
-    for w in weeks:
-        if w.equity > peak:
-            peak, running_peak_date = w.equity, w.date
-        dd = w.equity / peak - 1 if peak > 0 else 0.0
-        if dd < max_dd:
-            max_dd, peak_date, trough_date = dd, running_peak_date, w.date
+    max_dd, peak_date, trough_date = deepest_fall([(w.date, w.equity) for w in weeks], start)
     notional = sum(float(t["qty"]) * float(t["price"]) for t in trades)
+    cost = sum(
+        float(t["qty"]) * float(t["price"]) * (float(t.get("fees_pct", 0.0)) + float(t.get("slippage_pct", 0.0)))
+        for t in trades
+    )
     mean_equity = statistics.fmean(equity) if equity else 0.0
+    daily_fields: dict[str, Any] = {}
+    if daily:
+        fall, fall_peak, fall_trough = deepest_fall([(m.date, m.equity) for m in daily], start)
+        largest = max(daily, key=lambda m: m.top_share)
+        held = largest.top is not None and largest.top_share > 0
+        daily_fields = {
+            "max_drawdown_daily": round(fall, 6),
+            "max_drawdown_daily_peak": fall_peak.isoformat(),
+            "max_drawdown_daily_trough": fall_trough.isoformat(),
+            "largest_position": round(largest.top_share, 4) if held else 0.0,
+            "largest_position_symbol": largest.top if held else None,
+            "largest_position_date": largest.date.isoformat() if held else None,
+        }
     return {
         "weeks": len(weeks),
         "start_equity": round(start, 2),
@@ -801,6 +902,8 @@ def metrics(weeks: Sequence[WeekResult], trades: Sequence[dict[str, Any]]) -> di
         "trades": len(trades),
         "trades_per_year": round(len(trades) / years, 2),
         "turnover_per_year": round(notional / mean_equity / years, 4) if mean_equity else None,
+        "cost_per_year": round(cost / mean_equity / years, 6) if mean_equity else None,
+        **daily_fields,
     }
 
 

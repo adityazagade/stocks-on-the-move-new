@@ -566,8 +566,43 @@ What was built, step by step:
    was refused. Checked on 2026-12-25: 530 tests pass, the old-convention
    flags reproduce the pinned files and the pinned fields of the summary
    byte for byte, and `ruff` and `uv run ty check` are clean.
+3. **Daily marks, the starting cash and the new summary fields**
+   (2026-12-25).
+   - `equity_daily.csv` holds the account at every session's close from
+     the first run date to the last. The sessions are the regime index's
+     trading days. A weekly row is now built from the daily mark of its
+     run date, so the two cannot differ.
+   - `start_equity`, `cagr`, `return_over_volatility` and `max_drawdown`
+     start from the starting cash, and `measured_from` reads
+     `starting_cash`. `metrics` still measures from the first mark when
+     it is given no starting cash, so the old figure stays reachable.
+   - New in `summary.json`: `max_drawdown_daily` with its two dates,
+     `largest_position` with its symbol and date, and `cost_per_year`.
 
-Steps 3 to 6 are not built yet.
+   Three points the text left open, and how the build settled them:
+   - **One run date has no annual return.** There is no time to
+     annualise over, so `cagr` stays 0 as it was, and the day's fall is
+     in both `max_drawdown` fields.
+   - `cost_per_year` divides by the mean of the weekly marks, as
+     `turnover_per_year` does.
+   - A replay that never held anything reports a `largest_position` of
+     0 with no symbol and no date.
+
+   The pin was regenerated. Of the fields it had, three moved:
+   `start_equity` from 499,405.99 to 500,000.00, `cagr` from 0.450945
+   to 0.442792 and `return_over_volatility` from 15.0707 to 14.7983.
+   `max_drawdown` did not: the first day's fall, 0.12%, is smaller than
+   the deepest one. The three tables are byte for byte what they were.
+   `equity_daily.csv` and the summary's new fields joined the pin.
+
+   Tests: daily marks on a hand-built week in which one holding has no
+   candle on the third day; the weekly rows are the daily rows of the
+   run dates, one row a session; a fall on the first day is in `cagr`
+   and in both falls and leaves the volatility alone; one run date; the
+   largest position and the cost. Checked on 2026-12-25: 535 tests
+   pass, and `ruff` and `uv run ty check` are clean.
+
+Steps 4 to 6 are not built yet.
 
 ## Notes
 

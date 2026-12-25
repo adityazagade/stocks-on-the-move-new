@@ -29,7 +29,7 @@ from stocks_on_the_move.universe import StaticUniverse
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 PINNED = Path(__file__).parent / "fixtures" / "backtest"  # what a replay wrote before ADR-038 changed its fills
-PINNED_TABLES = ("equity.csv", "weekly.csv", "trades.csv")
+PINNED_TABLES = ("equity.csv", "weekly.csv", "trades.csv", "equity_daily.csv")
 WEDNESDAY = 2
 
 
@@ -253,15 +253,16 @@ def test_a_replay_is_deterministic(replay, tmp_path):
 def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_path, update_golden):
     """ADR-038: under the old conventions a replay writes what the harness wrote before them, byte for byte.
 
-    Close fills, one-price days filled, flat slippage: the three tables, and the numbers the summary held
-    then. The pin is good only where every holding has a candle on every run date, so that is checked first.
-    ``--update-golden`` rewrites the pinned files; review the diff.
+    Close fills, one-price days filled, flat slippage: ``equity.csv``, ``weekly.csv`` and ``trades.csv`` are
+    the files the harness wrote before ADR-038 changed a fill. The daily marks and the summary are pinned
+    beside them as that ADR left them; what the summary measures from the starting cash is the one part of
+    it that moved. The pin is good only where every holding has a candle on every run date, so that is
+    checked first. ``--update-golden`` rewrites the pinned files; review the diff.
     """
     _, instruments, _, candles, _ = replay
     run = build(replay, date(2026, 7, 8), date(2026, 9, 23), "pinned", conventions=bt.OLD_CONVENTIONS)
     summary = bt.simulate(run, tmp_path / "out")  # every Wednesday the fixture index allows
-    pinned_fields = set(json.loads((PINNED / "summary.json").read_text()))
-    summary = {k: v for k, v in summary.items() if k in pinned_fields}  # the fields of the day; the note is prose
+    summary.pop("note")  # prose about the conventions, not a number
 
     token_of = {i.tradingsymbol: i.token for i in instruments}
     trades = read_table(tmp_path / "out" / "trades.csv")
@@ -280,7 +281,8 @@ def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_pat
         return
     for name in PINNED_TABLES:
         assert (tmp_path / "out" / name).read_bytes() == (PINNED / name).read_bytes(), name
-    assert summary == json.loads((PINNED / "summary.json").read_text())
+    pinned = json.loads((PINNED / "summary.json").read_text())
+    assert {k: summary.get(k) for k in pinned} == pinned  # a field added since is not a difference; a lost one is
 
 
 def test_an_override_changes_the_replay(replay, tmp_path):
@@ -567,8 +569,9 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
         "slippage_scale": 1.0,
         "charges": "flat",
         "weekday": "wed",
-        "measured_from": "first_mark",
+        "measured_from": "starting_cash",
     }
+    assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["cash"] == 250_000.0 and params["conventions"] == dataclasses.asdict(bt.DEFAULT_CONVENTIONS)
@@ -612,6 +615,102 @@ def test_the_run_command_takes_the_conventions_and_the_cash_and_stops_without_ca
     }
     assert rates["old"] == {f"{settings.slippage_pct:.6f}"}  # the flat setting on every name
     assert rates["stress"] and all(float(r) >= 3 * 0.0005 for r in rates["stress"])  # three times a tier
+
+
+# ── daily marks and what the summary measures from (ADR-038) ─────────────
+
+
+def test_day_marks_hold_the_account_at_each_close_and_keep_a_missing_days_last_close(make_context):
+    week_of = business_days(RUN_DAY, 5)  # five sessions ending on the run day
+    steady = candles_frame([(10.0, 10.0, 10.0, c, 1_000) for c in (10.0, 11.0, 12.0, 13.0, 14.0)], end=RUN_DAY)
+    gappy = candles_frame([(50.0, 50.0, 50.0, c, 1_000) for c in (50.0, 52.0, 54.0, 56.0, 58.0)], end=RUN_DAY)
+    gappy = gappy.drop(index=2).reset_index(drop=True)  # no candle on the third session
+    _, broker = tiny_replay(make_context, {"STEADY": steady, "GAPPY": gappy})
+
+    marks = bt.day_marks(broker, {"STEADY": 100, "GAPPY": 10}, 1_000.0, week_of)
+
+    assert [m.date for m in marks] == week_of and {m.cash for m in marks} == {1_000.0}
+    assert [m.market_value for m in marks] == [
+        100 * 10.0 + 10 * 50.0,
+        100 * 11.0 + 10 * 52.0,
+        100 * 12.0 + 10 * 52.0,  # GAPPY did not trade: it keeps the close of the day before
+        100 * 13.0 + 10 * 56.0,
+        100 * 14.0 + 10 * 58.0,
+    ]
+    assert [m.equity for m in marks] == [m.market_value + 1_000.0 for m in marks]
+    assert [m.positions for m in marks] == [2] * 5 and marks[0].exposure == pytest.approx(1_500 / 2_500)
+    assert [(m.top, round(m.top_share, 4)) for m in marks][-1] == ("STEADY", round(1_400 / 2_980, 4))
+    assert bt.day_marks(broker, {}, 1_000.0, week_of[:1])[0] == bt.DayMark(week_of[0], 1_000.0, 0.0, 1_000.0, 0, 0.0)
+
+
+def test_the_weekly_rows_are_the_daily_rows_of_the_run_dates(replay, tmp_path):
+    _, _, _, candles, index_token = replay
+    run = build(replay, date(2026, 7, 8), date(2026, 9, 23))
+    summary = bt.simulate(run, tmp_path / "out")
+
+    daily = read_table(tmp_path / "out" / "equity_daily.csv")
+    weekly = read_table(tmp_path / "out" / "equity.csv")
+    by_date = {row["date"]: row for row in daily}
+    index_days = [d for d in candles.trading_days(index_token) if run.dates[0] <= d <= run.dates[-1]]
+    assert [row["date"] for row in daily] == [d.isoformat() for d in index_days]  # every session, once, in order
+    assert len(daily) > 4 * len(weekly)
+    assert [by_date[row["date"]] for row in weekly] == weekly  # the same row, whatever the fill
+    assert [r["equity"] for r in read_table(tmp_path / "out" / "weekly.csv")] == [r["equity"] for r in weekly]
+    # between two run dates nothing trades: the cash and the count stand still while the holdings move
+    first, second = (d.isoformat() for d in run.dates[:2])
+    between = [row for row in daily if first <= row["date"] < second]
+    assert len({row["cash"] for row in between}) == 1 and len({row["market_value"] for row in between}) > 1
+    # the daily fall is at least as deep as the weekly one, and the largest holding is a real one
+    assert summary["max_drawdown_daily"] <= summary["max_drawdown"] <= 0
+    assert summary["max_drawdown_daily_peak"] <= summary["max_drawdown_daily_trough"]
+    held = {t["symbol"] for t in read_table(tmp_path / "out" / "trades.csv")}
+    assert summary["largest_position_symbol"] in held and 0 < summary["largest_position"] < 0.25
+    assert summary["largest_position_date"] in by_date
+    assert summary["cost_per_year"] > 0
+
+
+def test_a_fall_on_the_first_day_is_in_the_return_and_in_both_falls():
+    weeks = [week(0, 95.0), week(7, 96.0), week(14, 98.0)]
+    days = [(0, 95.0), (1, 93.0), (7, 96.0), (14, 98.0)]
+    daily = [bt.DayMark(date(2026, 1, 1) + timedelta(days=n), 0.0, e, e, 5, 1.0, "AAA", 0.3) for n, e in days]
+
+    old = bt.metrics(weeks, [])  # from the first mark, as before ADR-038: the first day is nowhere
+    assert old["start_equity"] == 95.0 and old["cagr"] > 0 and old["max_drawdown"] == 0.0
+
+    m = bt.metrics(weeks, [], start=100.0, daily=daily)
+    assert m["start_equity"] == 100.0 and m["end_equity"] == 98.0
+    assert m["cagr"] == pytest.approx(0.98 ** (365 / 14) - 1, rel=1e-6) and m["cagr"] < 0
+    assert m["max_drawdown"] == pytest.approx(-0.05) and m["max_drawdown_daily"] == pytest.approx(-0.07)
+    assert (m["max_drawdown_peak"], m["max_drawdown_trough"]) == ("2026-01-01", "2026-01-01")  # the cash it began with
+    assert (m["max_drawdown_daily_peak"], m["max_drawdown_daily_trough"]) == ("2026-01-01", "2026-01-02")
+    assert m["annual_volatility"] == old["annual_volatility"]  # between weekly marks: the first day is not a week
+    assert m["return_over_volatility"] == pytest.approx(m["cagr"] / m["annual_volatility"], rel=1e-3)
+
+
+def test_one_run_date_has_no_annual_return_and_still_counts_its_fall():
+    m = bt.metrics([week(0, 97.0)], [], start=100.0, daily=[bt.DayMark(date(2026, 1, 1), 0.0, 97.0, 97.0, 5, 1.0)])
+    assert m["cagr"] == 0.0 and m["max_drawdown"] == pytest.approx(-0.03) == m["max_drawdown_daily"]
+    assert (m["largest_position"], m["largest_position_symbol"], m["largest_position_date"]) == (0.0, None, None)
+
+
+def test_the_largest_position_and_the_cost_of_trading_are_in_the_summary():
+    weeks = [week(0, 100.0), week(365, 100.0)]
+    daily = [
+        bt.DayMark(date(2026, 1, 1), 0.0, 100.0, 100.0, 2, 1.0, "AAA", 0.31),
+        bt.DayMark(date(2026, 1, 2), 0.0, 100.0, 100.0, 2, 1.0, "BBB", 0.42),
+        bt.DayMark(date(2026, 1, 5), 0.0, 100.0, 100.0, 2, 1.0, "AAA", 0.40),
+    ]
+    trades = [
+        {"qty": 10, "price": "10.0000", "fees_pct": "0.001500", "slippage_pct": "0.010000"},
+        {"qty": 5, "price": "20.0000", "fees_pct": "0.001500", "slippage_pct": "0.000500"},
+    ]
+    m = bt.metrics(weeks, trades, start=100.0, daily=daily)
+    assert (m["largest_position"], m["largest_position_symbol"], m["largest_position_date"]) == (
+        0.42,
+        "BBB",
+        "2026-01-02",
+    )
+    assert m["cost_per_year"] == pytest.approx((100 * 0.0115 + 100 * 0.002) / 100.0, rel=1e-4)  # of mean equity, a year
 
 
 # ── metrics ──────────────────────────────────────────────────────────────
