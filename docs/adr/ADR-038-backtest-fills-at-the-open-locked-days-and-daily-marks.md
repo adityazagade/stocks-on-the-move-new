@@ -645,9 +645,44 @@ What was built, step by step:
    replay's directory, and its paragraphs on the tests the pin.
    `README.md` names this ADR beside the module. The module's docstring
    was rewritten with steps 2 and 4.
+6. **Validation**, begun on 2026-12-25 and not finished. The first two
+   comparisons are done, on the owner's cache with `RUNS_DIR` in a
+   scratch directory: the code of `8b3fdda`, the last before a fill
+   changed, against the code of step 5 under
+   `--fill close --locked fill --slippage flat`.
 
-Step 6, the validation, is not done yet. This ADR stays Accepted until it
-is.
+   | NIFTY 500 configuration | Run dates | The three tables | End equity |
+   | --- | --- | --- | --- |
+   | One year, 25 positions | 53 | identical | Rs 1,05,947.40 in both |
+   | 4.5 years, 12 positions | 233 | identical | Rs 2,04,087.34 in both |
+   | 4.5 years, 25 positions | 233 | differ from 2023-11-01 | Rs 2,12,718.00 and Rs 2,13,746.23 |
+
+   - **The two without a gap are the same byte for byte**: `equity.csv`,
+     `weekly.csv` and `trades.csv`. They also equal the copies saved
+     under `runs/backtests/` on 2026-12-23. In the one-year run
+     `start_equity`, `cagr` and `return_over_volatility` moved, because
+     the first mark was Rs 99,841.41 against Rs 1,00,000 of cash: `cagr`
+     goes from 6.13% to 5.96%. Recomputed from the first mark, all are
+     the old figures. In the 12-position run no old field moved: nothing
+     was bought on the first date, so its first mark is its cash.
+   - **The third held FORCEMOT through its gap**, as the plan expected.
+     One share, bought on 2023-10-25, had no candle on the 15 run dates
+     from 2023-11-01 to 2024-02-07. Its exit was refused as `no_price`
+     on each of them, before and after. The code before counted the
+     share as nothing; the code after marks it at its last close,
+     Rs 3,352.35. Equity is higher by that much from 2023-11-01, and the
+     first trade to differ is of that date: 93 NMDC bought where 90
+     were. After the sale on 2024-02-14 the difference is Rs 551, and at
+     the end Rs 1,028, or 0.5%. 1,936 trades are in both replays, 207
+     only before and 210 only after.
+   - **The new fields, on those three runs.** The deepest fall on daily
+     marks is 7.3%, 13.0% and 10.4%, against 6.1%, 12.1% and 9.6% on
+     weekly ones. The largest holding reached 8.1%, 11.5% and 7.8% of
+     equity, the second over a `MAX_WEIGHT` of 10%.
+
+   Still to do: the two comparisons against the outside engine, which
+   has to be brought to the same rules first. This ADR stays Accepted
+   until they are done.
 
 ## Notes
 
