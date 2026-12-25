@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-24
+- **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
 
 ## Context
@@ -20,16 +20,16 @@ in December 2026:
 | --- | --- | --- |
 | Brokerage | 0 | 0 |
 | Securities transaction tax | 0.1% | 0.1% |
-| Exchange transaction charge | 0.00297% | 0.00297% |
+| Exchange transaction charge | 0.00307% | 0.00307% |
 | SEBI fee | 0.0001% | 0.0001% |
 | Stamp duty | 0.015% | none |
-| GST, 18% of brokerage, exchange charge and SEBI fee | 0.00055% | 0.00055% |
-| **Share of the trade's value** | **0.1186%** | **0.1036%** |
+| GST, 18% of brokerage, exchange charge and SEBI fee | 0.00057% | 0.00057% |
+| **Share of the trade's value** | **0.1187%** | **0.1037%** |
 | DP charge, for each stock sold on a day, whatever the quantity | none | Rs 15.34 |
 
 The flat rate is wrong in both directions. It is too high on any buy and
 on a large sale, and too low on a small sale: the two meet at a sale of
-Rs 33,060. Below that the Rs 15.34 dominates; a Rs 2,000 trim costs 0.87%
+Rs 33,161. Below that the Rs 15.34 dominates; a Rs 2,000 trim costs 0.87%
 of its value, not 0.15%.
 
 No live trade has been booked yet, so the size of the error is a
@@ -80,7 +80,7 @@ Book what the broker charges.
   body. It needs no ADR of its own.
 
 This changes default behaviour. From the first run after it lands, a buy
-is booked at 0.1186% where it was 0.15%, and a sale at 0.1036% plus
+is booked at 0.1187% where it was 0.15%, and a sale at 0.1037% plus
 Rs 15.34. Quantities can move by a share where cash was the limit.
 
 ## Consequences
@@ -175,7 +175,7 @@ stamp duty and GST.
 ## Implementation Plan
 
 1. **The schedule and its function**, one commit: `charges.py`, with a
-   table-driven test of each line of the schedule, the Rs 33,060
+   table-driven test of each line of the schedule, the Rs 33,161
    break-even, and the DP charge due and not due.
 2. **Booking and planning**, one commit: `record_trade`,
    `gross_cost_for_buy`, `net_proceeds_for_sell`, the inline cost in
