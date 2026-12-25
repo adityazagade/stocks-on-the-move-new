@@ -1,6 +1,6 @@
 # ADR-041: A regime read that survives holidays and refuses stale or incomplete data
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
@@ -334,6 +334,11 @@ Use the mean of 195 closes when 195 came.
   `candles.window` computes it for a run on each session; the owner's
   candle cache for the stale-file counts
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-25, as revised that day after the
+review. Nothing is implemented yet.
+
 ## Notes
 
 - **The stock frame has the same shape and more room.** `window(127, …)`
@@ -362,13 +367,14 @@ Use the mean of 195 closes when 195 came.
 - **The research report first said 349 dates**, counted another way. Its
   section 12.2 now carries this ADR's table.
 
-Put to the owner:
+The questions put to the owner, and how acceptance left them:
 
-1. **The run that only sells is gone** (Option 3). If the owner wants it
-   back, it comes with a rule for which exits may go out on a short
-   frame, and with the unknown state shown wherever a regime is shown.
+1. **The run that only sells is gone** (Option 3). Brought back, it
+   would come with a rule for which exits may go out on a short frame,
+   and with the unknown state shown wherever a regime is shown. The
+   owner confirmed the Decision: it stays out.
 2. **Seven days.** One more than the longest gap since 2008. Six is that
    gap with no margin. Ten would never have stopped a run, and would
-   miss a file from the week before.
-3. **An ADR for the stock reads**, as the second note describes. None is
-   drafted.
+   miss a file from the week before. The owner confirmed 7.
+3. **An ADR for the stock reads**, as the second note describes. The
+   owner wants one, after this ADR. None is drafted yet.
