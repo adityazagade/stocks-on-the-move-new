@@ -1,6 +1,6 @@
 # ADR-038: A backtest that fills at the open, refuses locked days and reports daily marks
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-25
 - **Author**: Aditya Zagade
@@ -508,6 +508,12 @@ the holding.
 - The counts in Context and in Notes: the saved replays under
   `runs/backtests/` and the candle cache, as they stood on 2026-12-25
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-25, as revised twice that day. ADR-047,
+which the plan puts first, was built and pushed that day. Nothing of
+this ADR is implemented yet.
+
 ## Notes
 
 Revised on 2026-12-25, before acceptance, after the draft was read
@@ -619,15 +625,16 @@ What we do not know:
   `NIFTY200MOMENTM30` and `NIFTY500MOMENTM50`, that `--benchmark` is
   meant for. Both are in its instrument list.
 
-Put to the owner:
+The questions put to the owner, and how acceptance left them:
 
 1. **Open as the default fill.** The alternative is the close with the
-   other changes (Option 3).
+   other changes (Option 3). The owner runs on the morning of the run
+   date, before or at the open, and accepted the open.
 2. **Five weekdays as an option, not the default.** It keeps a plain
    `run` as quick as it is today; a strategy ADR that cites the harness
-   would be expected to cite the five.
+   would be expected to cite the five. Accepted as an option.
 3. **No stricter locked-day mode.** A third value of `--locked` could
    also refuse an order whose day opened at a band against it. The
    Decision leaves it out: the counts above are small, and without the
    bands of the day the test would also refuse an ordinary gap that
-   happens to be 5%.
+   happens to be 5%. Accepted without it.
