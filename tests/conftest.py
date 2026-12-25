@@ -29,7 +29,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--update-golden",
         action="store_true",
         default=False,
-        help="rewrite tests/fixtures/golden/expected/ from the current build (ADR-009); review the diff",
+        help="rewrite tests/fixtures/golden/expected/ (ADR-009) and tests/fixtures/backtest/ (ADR-038) from the "
+        "current build; review the diff",
     )
 
 

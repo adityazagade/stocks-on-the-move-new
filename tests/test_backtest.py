@@ -19,6 +19,8 @@ from stocks_on_the_move.broker import Instrument, Order
 from stocks_on_the_move.params import StrategyParams
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
+PINNED = Path(__file__).parent / "fixtures" / "backtest"  # what a replay wrote before ADR-038 changed its fills
+PINNED_TABLES = ("equity.csv", "weekly.csv", "trades.csv")
 WEDNESDAY = 2
 
 
@@ -174,6 +176,37 @@ def test_a_replay_is_deterministic(replay, tmp_path):
     assert a == b
     for name in ("equity.csv", "weekly.csv", "trades.csv", "params.json"):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+
+
+def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_path, update_golden):
+    """ADR-038, step 1: the three tables and the summary's numbers as the harness wrote them, byte for byte.
+
+    The pin is good only where every holding has a candle on every run date, so that is checked first.
+    ``--update-golden`` rewrites the pinned files; review the diff.
+    """
+    _, instruments, _, candles, _ = replay
+    run = build(replay, date(2026, 7, 8), date(2026, 9, 23), "pinned")  # every Wednesday the fixture index allows
+    summary = bt.simulate(run, tmp_path / "out")
+    summary.pop("note")  # prose about the conventions, not a number
+
+    token_of = {i.tradingsymbol: i.token for i in instruments}
+    trades = read_table(tmp_path / "out" / "trades.csv")
+    held: dict[str, int] = {}
+    for d in run.dates:
+        for t in (t for t in trades if t["date"] == d.isoformat()):
+            held[t["symbol"]] = held.get(t["symbol"], 0) + int(t["qty"]) * (1 if t["side"] == "BUY" else -1)
+        assert all(candles.close_on(token_of[sym], d) is not None for sym, qty in held.items() if qty), d
+    assert {t["reason"].split(":")[0] for t in trades} >= {"new_position", "exit", "resize"}  # every kind of trade
+
+    if update_golden:
+        PINNED.mkdir(parents=True, exist_ok=True)
+        for name in PINNED_TABLES:
+            shutil.copy(tmp_path / "out" / name, PINNED / name)
+        (PINNED / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        return
+    for name in PINNED_TABLES:
+        assert (tmp_path / "out" / name).read_bytes() == (PINNED / name).read_bytes(), name
+    assert summary == json.loads((PINNED / "summary.json").read_text())
 
 
 def test_an_override_changes_the_replay(replay, tmp_path):

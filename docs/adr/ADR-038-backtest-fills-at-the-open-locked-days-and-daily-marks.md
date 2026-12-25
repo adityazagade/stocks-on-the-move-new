@@ -511,8 +511,19 @@ the holding.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-25, as revised twice that day. ADR-047,
-which the plan puts first, was built and pushed that day. Nothing of
-this ADR is implemented yet.
+which the plan puts first, was built and pushed that day.
+
+What was built, step by step:
+
+1. **The pin** (2026-12-25). `tests/fixtures/backtest/` holds the three
+   tables and the summary's numbers of a replay over the golden cache:
+   12 Wednesdays from 2026-07-08 to 2026-09-23 and 31 trades of every
+   kind, written by the harness before anything else changed. The test
+   that compares them first checks that every holding has a candle on
+   every run date. `--update-golden` rewrites them. The summary's note
+   is not pinned: it is prose, and step 4 rewrites it.
+
+Steps 2 to 6 are not built yet.
 
 ## Notes
 
