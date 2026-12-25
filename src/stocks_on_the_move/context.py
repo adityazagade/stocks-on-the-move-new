@@ -44,6 +44,10 @@ class Fill:
     broker's average for it. ``filled`` below ``requested`` is a partial fill;
     zero means the order ended without a trade. ``safe_buy`` and ``safe_sell``
     return ``None`` instead when nothing was sent at all.
+
+    ``slippage_pct`` is named only by the backtest's executor (ADR-038): the
+    rate the booking takes in place of ``SLIPPAGE_PCT``. ``None``, which every
+    live and every paper fill carries, books as it always has.
     """
 
     symbol: str
@@ -53,6 +57,7 @@ class Fill:
     requested: int
     filled: int
     price: float
+    slippage_pct: float | None = None
 
     @property
     def partial(self) -> bool:

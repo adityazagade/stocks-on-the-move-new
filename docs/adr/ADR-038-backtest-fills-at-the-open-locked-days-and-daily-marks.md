@@ -522,8 +522,52 @@ What was built, step by step:
    that compares them first checks that every holding has a candle on
    every run date. `--update-golden` rewrites them. The summary's note
    is not pinned: it is prose, and step 4 rewrites it.
+2. **Fills, costs and the account** (2026-12-25).
+   - `ReplayBroker` quotes the run date's open, or its close under
+     `--fill close`, and the last close before it for a name with no
+     candle that day. The weekly mark no longer comes from the quote: it
+     is the close, or that last close.
+   - `ReplayExecutor` runs the live checks, then refuses a name with no
+     candle as `no_price`, an order on a locked day as `locked`, and a
+     buy the cash does not cover as `no_cash`. It fills the rest in full
+     at the quote and names the slippage rate on the fill.
+   - **The live path changed in two places.** A fill may carry a
+     `slippage_pct`, and the booking takes it in place of `SLIPPAGE_PCT`
+     when it is there. No live or paper fill carries one, and a test
+     books one of each both ways. The function behind the live checks
+     lost the underscore of its name so that the replay can call it.
+   - `refusals.csv` and its four counts; `--fill`, `--locked`,
+     `--slippage`, `--slippage-scale` and `--cash`; `cash` and the
+     conventions in `params.json`; and in `summary.json` `fill`,
+     `locked`, `slippage`, `slippage_scale`, `charges`, `weekday` and
+     `measured_from`, which reads `first_mark` until step 3 changes what
+     the return is measured from. The summary's note is written from the
+     flags as of this step.
+   - A replay with no cash stops with a message before it creates its
+     directory. The owner's `.env` has `STARTING_CASH=0`, so a replay
+     there now needs `--cash`.
 
-Steps 2 to 6 are not built yet.
+   Four points the text left open, and how the build settled them:
+   - **The replay's cash test replaces the live one**, which counts the
+     flat `SLIPPAGE_PCT`. Under the default flags no tier is below that
+     setting, so the replay's test is the stricter of the two. Where a
+     tier is below it, under `--slippage-scale` less than 1 or a higher
+     setting, a buy the booking covers is filled.
+   - `--slippage flat` with a `--slippage-scale` other than 1 is refused
+     with a message: the scale multiplies the table and would do
+     nothing.
+   - A one-price day at exactly the previous close fills both sides.
+   - An order below `MIN_SHARES` keeps that reason when the name also
+     has no candle, as in a live run.
+
+   Tests, in `tests/test_backtest.py` and `tests/test_fills.py`: every
+   one the plan names. The one for ADR-047 fails when the guard is taken
+   out of the pipeline: the rebalance then buys the holding whose exit
+   was refused. Checked on 2026-12-25: 530 tests pass, the old-convention
+   flags reproduce the pinned files and the pinned fields of the summary
+   byte for byte, and `ruff` and `uv run ty check` are clean.
+
+Steps 3 to 6 are not built yet.
 
 ## Notes
 

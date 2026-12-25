@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import logging
+import math
 import os
 import shutil
-from datetime import date
+from collections.abc import Callable, Sequence
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from fakes import FakeBroker, make_candles, trending_closes
+from fakes import FakeBroker, business_days, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
 from stocks_on_the_move.broker import Instrument, Order
+from stocks_on_the_move.context import RunContext, TradeIntent
+from stocks_on_the_move.execution import live_value, trade
+from stocks_on_the_move.ledger import write_portfolio
 from stocks_on_the_move.params import StrategyParams
+from stocks_on_the_move.pipeline import run as run_pipeline
+from stocks_on_the_move.universe import StaticUniverse
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 PINNED = Path(__file__).parent / "fixtures" / "backtest"  # what a replay wrote before ADR-038 changed its fills
@@ -49,11 +58,69 @@ def replay(tmp_path, make_settings):
     return settings, instruments, universe, candles, index_token
 
 
-def build(replay, start: date, end: date, label: str = "test", overrides=()) -> bt.Backtest:
+def build(
+    replay,
+    start: date,
+    end: date,
+    label: str = "test",
+    overrides=(),
+    conventions: bt.Conventions = bt.DEFAULT_CONVENTIONS,
+    cash: float | None = None,
+) -> bt.Backtest:
     settings, instruments, universe, candles, index_token = replay
     dates = bt.run_dates(candles.trading_days(index_token), start, end, settings.trading_weekday)
     params = bt.parse_overrides(overrides, StrategyParams.from_settings(settings))
-    return bt.Backtest(settings, params, frozenset(universe), instruments, candles, dates, label)
+    return bt.Backtest(settings, params, frozenset(universe), instruments, candles, dates, label, conventions, cash)
+
+
+def with_candles(replay, edit: Callable[[int, pd.DataFrame], pd.DataFrame]):
+    """The same replay over a cache whose candle files went through ``edit(token, frame)``."""
+    settings, instruments, universe, _, index_token = replay
+    cache = Path(settings.cache_dir)
+    wanted = bt.universe_instruments(instruments, universe, settings)
+    for inst in wanted:
+        path = cache / f"{inst.token}.csv"
+        if path.exists():
+            edit(inst.token, pd.read_csv(path)).to_csv(path, index=False)
+    return settings, instruments, universe, bt.ReplayCandles.load(cache, [i.token for i in wanted]), index_token
+
+
+def on_day(frame: pd.DataFrame, day: date) -> pd.Series:
+    """The rows of a candle file that fall on ``day``, as a mask."""
+    return frame["date"].astype(str).str.startswith(day.isoformat())
+
+
+RUN_DAY = date(2026, 9, 16)  # a Wednesday
+Row = tuple[float, float, float, float, int]  # open, high, low, close, volume
+
+
+def candles_frame(rows: Sequence[Row], *, end: date) -> pd.DataFrame:
+    """One candle per row on consecutive weekdays, the last on ``end``."""
+    days = business_days(end, len(rows))
+    frame = pd.DataFrame(rows, columns=["open", "high", "low", "close", "volume"])
+    frame.insert(0, "date", [datetime.combine(d, dtime.min, tzinfo=bt.IST) for d in days])
+    return frame
+
+
+def tiny_replay(
+    make_context, frames: dict[str, pd.DataFrame], day: date = RUN_DAY, conventions=bt.DEFAULT_CONVENTIONS, **overrides
+) -> tuple[RunContext, bt.ReplayBroker]:
+    """A context over hand-built candles with the replay's broker and executor on ``day``, as ``simulate`` builds it."""
+    instruments = [
+        Instrument(256265 if sym == "NIFTY 50" else n, sym, "NSE", "INDICES" if sym == "NIFTY 50" else "NSE", "EQ")
+        for n, sym in enumerate(frames, start=1)
+    ]
+    candles = bt.ReplayCandles({i.token: frames[i.tradingsymbol] for i in instruments})
+    broker = bt.ReplayBroker(instruments, candles, conventions.fill)
+    candles.as_of = broker.as_of = day
+    ctx = make_context(broker, now=lambda: datetime.combine(day, dtime(10), tzinfo=bt.IST), plan_only=True, **overrides)
+    ctx.candles = candles
+    ctx.executor = bt.ReplayExecutor(ctx, broker, conventions)
+    return ctx, broker
+
+
+def intent(symbol: str, side: str, qty: int) -> TradeIntent:
+    return TradeIntent(symbol, side, qty, "direct", math.nan)  # ty: ignore[invalid-argument-type]
 
 
 # ── data ─────────────────────────────────────────────────────────────────
@@ -70,14 +137,18 @@ def test_replay_candles_never_show_the_run_date_or_anything_after_it(replay):
     assert candles.get(index_token, 200).empty
 
 
-def test_replay_broker_prices_at_the_run_dates_close_and_sends_nothing(replay):
+def test_replay_broker_prices_at_the_run_dates_open_or_its_close_and_sends_nothing(replay):
     _, instruments, _, candles, index_token = replay
     broker = bt.ReplayBroker(instruments, candles)
     assert broker.ltp(["NSE:ALPHA"]) == {}  # no run date yet
     broker.as_of = date(2026, 9, 16)
     price = broker.ltp(["NSE:ALPHA", "NSE:NOPE"])
-    assert set(price) == {"NSE:ALPHA"} and price["NSE:ALPHA"] == candles.close_on(1001, date(2026, 9, 16))
+    open_, _, _, close = candles.bar_on(1001, date(2026, 9, 16))
+    assert set(price) == {"NSE:ALPHA"} and price["NSE:ALPHA"] == open_ != close  # the first price after the decision
     assert broker.quote(["NSE:ALPHA"])["NSE:ALPHA"].best_bid == price["NSE:ALPHA"]
+    at_close = bt.ReplayBroker(instruments, candles, fill="close")
+    at_close.as_of = date(2026, 9, 16)
+    assert at_close.ltp(["NSE:ALPHA"]) == {"NSE:ALPHA": close == candles.close_on(1001, date(2026, 9, 16)) and close}
     assert broker.historical_data(1001, date(2026, 1, 1), date(2026, 2, 1)) == []
     assert [i.tradingsymbol for i in broker.instruments("NSE")][:2] == ["ALPHA", "BRAVO"]
     with pytest.raises(RuntimeError, match="sends no orders"):
@@ -125,7 +196,8 @@ def test_a_replay_over_the_fixtures_trades_carries_state_and_writes_its_files(re
     assert {r["bull"] for r in weekly} == {"true"} and all(int(r["ranked"]) > 0 for r in weekly)
     assert trades and {t["reason"] for t in trades} >= {"new_position"}
     assert all(t["date"] in {d.isoformat() for d in run.dates} for t in trades)
-    assert summary["weeks"] == 8 and summary["trades"] == len(trades) and summary["note"] == bt.SUMMARY_NOTE
+    assert summary["weeks"] == 8 and summary["trades"] == len(trades)
+    assert summary["note"] == bt.summary_note(run.conventions) and summary["note"].startswith(bt.SUMMARY_NOTE)
     assert set(bt.COMPARE_FIELDS) <= set(summary)
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["params"]["lookback_short"] == 21 and "KITE_API_KEY" not in params["settings"]
@@ -179,15 +251,17 @@ def test_a_replay_is_deterministic(replay, tmp_path):
 
 
 def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_path, update_golden):
-    """ADR-038, step 1: the three tables and the summary's numbers as the harness wrote them, byte for byte.
+    """ADR-038: under the old conventions a replay writes what the harness wrote before them, byte for byte.
 
-    The pin is good only where every holding has a candle on every run date, so that is checked first.
+    Close fills, one-price days filled, flat slippage: the three tables, and the numbers the summary held
+    then. The pin is good only where every holding has a candle on every run date, so that is checked first.
     ``--update-golden`` rewrites the pinned files; review the diff.
     """
     _, instruments, _, candles, _ = replay
-    run = build(replay, date(2026, 7, 8), date(2026, 9, 23), "pinned")  # every Wednesday the fixture index allows
-    summary = bt.simulate(run, tmp_path / "out")
-    summary.pop("note")  # prose about the conventions, not a number
+    run = build(replay, date(2026, 7, 8), date(2026, 9, 23), "pinned", conventions=bt.OLD_CONVENTIONS)
+    summary = bt.simulate(run, tmp_path / "out")  # every Wednesday the fixture index allows
+    pinned_fields = set(json.loads((PINNED / "summary.json").read_text()))
+    summary = {k: v for k, v in summary.items() if k in pinned_fields}  # the fields of the day; the note is prose
 
     token_of = {i.tradingsymbol: i.token for i in instruments}
     trades = read_table(tmp_path / "out" / "trades.csv")
@@ -216,6 +290,328 @@ def test_an_override_changes_the_replay(replay, tmp_path):
     )
     assert json.loads((tmp_path / "long" / "params.json").read_text())["params"]["lookback_short"] == 21
     assert base["weeks"] == other["weeks"]
+
+
+# ── fills, costs and the account (ADR-038) ───────────────────────────────
+
+
+def test_a_name_with_no_candle_on_the_run_date_keeps_its_last_close_and_cannot_be_traded(make_context):
+    quiet = [(50.0, 50.5, 49.5, 50.0, 1_000_000)] * 30
+    ctx, broker = tiny_replay(make_context, {"GAP": candles_frame(quiet, end=RUN_DAY - timedelta(days=1))})
+    ctx.portfolio.positions = {"GAP": 10}
+    ctx.portfolio.cash = 10_000.0
+
+    assert broker.ltp(["NSE:GAP"]) == {"NSE:GAP": 50.0} and broker.mark(ctx.portfolio.positions) == 500.0
+    assert live_value(ctx) == 500.0  # the equity a size is a fraction of still counts the holding
+    for side in ("SELL", "BUY"):
+        order = intent("GAP", side, 5)
+        assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == "no_price"  # nothing traded to fill it
+    assert ctx.portfolio.positions == {"GAP": 10} and ctx.portfolio.cash == 10_000.0
+
+
+@pytest.mark.parametrize(
+    ("price", "refused", "filled"),
+    [(105.0, "BUY", "SELL"), (95.0, "SELL", "BUY")],
+    ids=["locked up", "locked down"],
+)
+def test_a_one_price_day_refuses_the_order_it_moved_against_and_fills_the_other_side(
+    make_context, price, refused, filled
+):
+    rows = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 30 + [(price, price, price, price, 5_000)]
+    frames = {"ONE": candles_frame(rows, end=RUN_DAY)}
+    ctx, _ = tiny_replay(make_context, frames)
+    ctx.portfolio.positions = {"ONE": 10}
+    ctx.portfolio.cash = 100_000.0
+
+    against = intent("ONE", refused, 5)
+    assert trade(ctx, against) is None and ctx.portfolio.refusals[against] == "locked"
+    fill = trade(ctx, intent("ONE", filled, 5))
+    assert fill is not None and (fill.filled, fill.price) == (5, price)
+
+    ctx, _ = tiny_replay(make_context, frames, conventions=dataclasses.replace(bt.DEFAULT_CONVENTIONS, locked="fill"))
+    ctx.portfolio.positions = {"ONE": 10}
+    ctx.portfolio.cash = 100_000.0
+    fill = trade(ctx, against)  # --locked fill switches the rule off
+    assert fill is not None and (fill.filled, fill.price) == (5, price)
+
+
+def test_a_one_price_day_at_the_previous_close_fills_both_sides(make_context):
+    rows = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 30 + [(100.0, 100.0, 100.0, 100.0, 5_000)]
+    ctx, _ = tiny_replay(make_context, {"ONE": candles_frame(rows, end=RUN_DAY)})
+    ctx.portfolio.positions = {"ONE": 10}
+    ctx.portfolio.cash = 100_000.0
+    assert [trade(ctx, intent("ONE", side, 5)) is not None for side in ("BUY", "SELL")] == [True, True]
+
+
+def test_each_edge_of_the_slippage_table():
+    crore, lakh = 1e7, 1e5
+    assert [bt.slippage_rate(t) for t in (50 * crore, 10 * crore, 2 * crore, 50 * lakh)] == [
+        0.0005,
+        0.0010,
+        0.0020,
+        0.0040,
+    ]
+    assert [bt.slippage_rate(t - 1) for t in (50 * crore, 10 * crore, 2 * crore, 50 * lakh)] == [
+        0.0010,
+        0.0020,
+        0.0040,
+        0.0100,
+    ]
+    assert bt.slippage_rate(None) == bt.slippage_rate(math.nan) == bt.slippage_rate(0.0) == 0.0100  # unknown is thin
+
+
+def test_turnover_is_the_mean_of_the_last_twenty_candles_before_the_run_date():
+    rows = [(10.0, 10.0, 10.0, 10.0, 1)] * 5 + [(100.0, 100.0, 100.0, 100.0, 1_000)] * 20 + [(1.0, 1.0, 1.0, 1.0, 9)]
+    candles = bt.ReplayCandles({1: candles_frame(rows, end=RUN_DAY)})
+    assert candles.turnover_before(1, RUN_DAY) == 100.0 * 1_000  # not the run date's own candle, nor the 21st back
+    assert candles.turnover_before(1, RUN_DAY - timedelta(days=60)) is None  # before its first candle
+    assert candles.turnover_before(2, RUN_DAY) is None and candles.bar_on(2, RUN_DAY) is None  # a name it never saw
+    assert candles.close_before(1, RUN_DAY) == 100.0 and candles.mark_price(1, RUN_DAY) == 1.0
+    assert candles.bar_on(1, RUN_DAY) == (1.0, 1.0, 1.0, 1.0) and candles.bar_on(1, RUN_DAY + timedelta(days=1)) is None
+    assert candles.mark_price(1, RUN_DAY + timedelta(days=1)) == 1.0  # no candle that day: its last close
+
+
+def test_a_fill_names_its_turnovers_rate_and_the_booking_takes_it_once(make_context):
+    thin = [(100.0, 101.0, 99.0, 100.0, 1_000)] * 31  # Rs 1 lakh a day: the thin tier, 1% a side
+    liquid = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31  # Rs 100 crore a day: 0.05%
+    frames = {"THIN": candles_frame(thin, end=RUN_DAY), "DEEP": candles_frame(liquid, end=RUN_DAY)}
+    ctx, _ = tiny_replay(make_context, frames)
+    ctx.portfolio.cash = 100_000.0
+    fees = ctx.settings.fees_pct
+
+    fills = [trade(ctx, intent(sym, "BUY", 10)) for sym in ("THIN", "DEEP")]
+
+    assert [f is not None and f.slippage_pct for f in fills] == [0.0100, 0.0005]
+    assert [t["slippage_pct"] for t in ctx.portfolio.trades] == ["0.010000", "0.000500"]
+    spent = 10 * 100.0 * (1 + fees + 0.0100) + 10 * 100.0 * (1 + fees + 0.0005)  # each rate once, beside the charge
+    assert ctx.portfolio.cash == pytest.approx(100_000.0 - spent)
+
+    doubled = dataclasses.replace(bt.DEFAULT_CONVENTIONS, slippage_scale=2.0)
+    ctx, _ = tiny_replay(make_context, frames, conventions=doubled)
+    ctx.portfolio.cash = 100_000.0
+    fill = trade(ctx, intent("THIN", "BUY", 10))
+    assert fill is not None and fill.slippage_pct == 0.0200  # --slippage-scale multiplies the table
+
+
+def test_a_buy_the_cash_covers_before_slippage_and_not_after_is_refused(make_context):
+    frames = {"THIN": candles_frame([(100.0, 101.0, 99.0, 100.0, 1_000)] * 31, end=RUN_DAY)}
+    ctx, _ = tiny_replay(make_context, frames)
+    s = ctx.settings
+    flat_cost = 10 * 100.0 * (1 + s.fees_pct + s.slippage_pct)
+    ctx.portfolio.cash = flat_cost + 3.0  # the live check passes it; at the tier's 1% it costs about 9.5 more
+
+    order = intent("THIN", "BUY", 10)
+    assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == "no_cash"
+
+    flat = dataclasses.replace(bt.DEFAULT_CONVENTIONS, slippage="flat")
+    ctx, _ = tiny_replay(make_context, frames, conventions=flat)
+    ctx.portfolio.cash = flat_cost + 3.0
+    fill = trade(ctx, intent("THIN", "BUY", 10))
+    assert fill is not None and fill.slippage_pct == s.slippage_pct  # --slippage flat books SLIPPAGE_PCT
+    assert ctx.portfolio.cash == pytest.approx(3.0)
+
+
+def test_the_cash_test_is_the_bookings_even_where_the_flat_setting_would_ask_for_more(make_context):
+    liquid = {"DEEP": candles_frame([(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31, end=RUN_DAY)}  # the 0.05% tier
+    ctx, _ = tiny_replay(make_context, liquid, slippage_pct=0.02)
+    s = ctx.settings
+    booked = 10 * 100.0 * (1 + s.fees_pct + 0.0005)
+    ctx.portfolio.cash = booked + 1.0  # short of the 2% the live test would count, enough for what is booked
+
+    fill = trade(ctx, intent("DEEP", "BUY", 10))
+
+    assert fill is not None and (fill.filled, fill.price, fill.slippage_pct) == (10, 100.0, 0.0005)
+    assert ctx.portfolio.cash == pytest.approx(1.0)
+    short = intent("DEEP", "BUY", 10)  # and one rupee is not ten more shares
+    assert trade(ctx, short) is None and ctx.portfolio.refusals[short] == "no_cash"
+
+
+def test_the_conventions_refuse_a_scale_that_does_nothing_or_is_not_positive():
+    with pytest.raises(ValueError, match="above zero"):
+        bt.Conventions(slippage_scale=0.0)
+    with pytest.raises(ValueError, match="does nothing"):
+        bt.Conventions(slippage="flat", slippage_scale=2.0)
+    assert bt.Conventions(fill="close", locked="fill", slippage="flat") == bt.OLD_CONVENTIONS
+
+
+DRIFTS = {"AAA": 0.004, "BBB": 0.003, "CCC": 0.002, "DDD": 0.001, "EEE": 0.0005}
+
+
+def test_an_exit_refused_on_a_day_locked_down_is_not_topped_up_by_the_same_runs_resize(make_context):
+    """ADR-047 through the replay: the sale is refused as locked, the rebalance is due, and no buy follows it."""
+    frames = {
+        sym: pd.DataFrame(make_candles(trending_closes(261, daily=drift), end=RUN_DAY)) for sym, drift in DRIFTS.items()
+    }
+    frames["NIFTY 50"] = pd.DataFrame(make_candles(trending_closes(261, start=20_000.0, daily=0.001), end=RUN_DAY))
+    last = len(frames["EEE"]) - 1
+    locked_at = float(frames["EEE"]["close"].iloc[last - 1]) * 0.95  # one price all day, 5% under the previous close
+    frames["EEE"].loc[last, ["open", "high", "low", "close"]] = locked_at
+    ctx, _ = tiny_replay(make_context, frames, cut_off_pct=0.5, max_positions=2, force_resize=True)
+    ctx.universe = StaticUniverse(DRIFTS)
+    write_portfolio(ctx.settings.portfolio_file, {"AAA": 1, "EEE": 10})  # both far below their ATR targets
+
+    run_pipeline(ctx)
+
+    pf = ctx.portfolio
+    orders = [(i.symbol, i.side, i.reason.split(":")[0], fill is not None) for i, fill in pf.intents]
+    assert ("EEE", "SELL", "exit", False) in orders  # the exit, refused
+    assert [reason for i, reason in pf.refusals.items() if i.symbol == "EEE"] == ["locked"]
+    assert not [o for o in orders if o[:2] == ("EEE", "BUY")]  # a buy on a day locked down would have filled
+    assert pf.positions["EEE"] == 10 and pf.positions["AAA"] > 1  # the other holding is topped up as before
+
+
+def test_the_run_dates_close_and_volume_change_no_decision_and_no_fill(replay, tmp_path):
+    day = date(2026, 7, 8)
+    bt.simulate(build(replay, day, day), tmp_path / "a")
+
+    def another_close(token: int, frame: pd.DataFrame) -> pd.DataFrame:
+        frame.loc[on_day(frame, day), "close"] *= 1.07
+        frame.loc[on_day(frame, day), "volume"] *= 3
+        return frame
+
+    bt.simulate(build(with_candles(replay, another_close), day, day), tmp_path / "b")
+
+    assert read_table(tmp_path / "a" / "trades.csv")  # the date trades
+    for name in ("trades.csv", "refusals.csv"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
+    marks = [read_table(tmp_path / d / "equity.csv")[0]["market_value"] for d in ("a", "b")]
+    assert marks[0] != marks[1]  # the close is read for the mark, and for nothing else
+
+
+def test_one_names_high_and_low_change_its_own_order_and_after_it_only_what_the_refusal_frees(replay, tmp_path):
+    settings, instruments, _, candles, _ = replay
+    day = date(2026, 7, 8)
+    base_summary = bt.simulate(build(replay, day, day), tmp_path / "a")
+    base = read_table(tmp_path / "a" / "trades.csv")
+    token_of = {i.tradingsymbol: i.token for i in instruments}
+    gapped_up = [
+        n
+        for n, t in enumerate(base[:-1])  # not the last buy: something must come after it
+        if candles.bar_on(token_of[t["symbol"]], day)[0] > candles.close_before(token_of[t["symbol"]], day)
+    ]
+    assert base_summary["refused_locked_buys"] == 0 and gapped_up, "the fixture needs a buy that opened above its close"
+    at = gapped_up[0]
+    name = base[at]["symbol"]
+
+    def one_price(token: int, frame: pd.DataFrame) -> pd.DataFrame:
+        if token == token_of[name]:  # its day now reads as locked: the high and the low are its open
+            frame.loc[on_day(frame, day), ["high", "low"]] = float(frame.loc[on_day(frame, day), "open"].iloc[0])
+        return frame
+
+    summary = bt.simulate(build(with_candles(replay, one_price), day, day), tmp_path / "b")
+    after = read_table(tmp_path / "b" / "trades.csv")
+
+    assert after[:at] == base[:at]  # every order before it is as it was
+    assert name not in {t["symbol"] for t in after}
+    (refused,) = read_table(tmp_path / "b" / "refusals.csv")
+    assert (refused["date"], refused["side"], refused["symbol"], refused["refusal"]) == (
+        day.isoformat(),
+        "BUY",
+        name,
+        "locked",
+    )
+    assert (refused["qty"], refused["reason"]) == (base[at]["qty"], "new_position")  # the order it would have sent
+    assert float(refused["price"]) > float(refused["prev_close"])  # the open it was tested at, above the last close
+    # after it, only what the refusal frees: the same names in the same order, none smaller, then whoever is next
+    later = [t["symbol"] for t in base[at + 1 :]]
+    assert [t["symbol"] for t in after[at:]][: len(later)] == later
+    assert all(int(n["qty"]) >= int(o["qty"]) for n, o in zip(after[at:], base[at + 1 :], strict=False))
+    assert len(after) >= len(base) - 1
+    assert (summary["refused_locked_buys"], summary["refused_locked_sells"]) == (1, 0)
+
+
+def test_a_holding_without_a_candle_keeps_its_value_and_its_refused_exit_is_on_file(replay, tmp_path):
+    start, end = date(2026, 7, 8), date(2026, 9, 23)
+    bt.simulate(build(replay, start, end), tmp_path / "a")
+    exits = [t for t in read_table(tmp_path / "a" / "trades.csv") if t["reason"].startswith("exit")]
+    assert exits, "the fixture needs an exit"
+    name, day = exits[0]["symbol"], date.fromisoformat(exits[0]["date"])
+    _, instruments, _, _, _ = replay
+    token = next(i.token for i in instruments if i.tradingsymbol == name)
+
+    def no_candle(tok: int, frame: pd.DataFrame) -> pd.DataFrame:
+        return frame[~on_day(frame, day)] if tok == token else frame
+
+    gapped = with_candles(replay, no_candle)
+    summary = bt.simulate(build(gapped, start, end), tmp_path / "b")
+
+    refusals = read_table(tmp_path / "b" / "refusals.csv")
+    row = next(r for r in refusals if (r["date"], r["symbol"]) == (day.isoformat(), name))
+    assert (row["side"], row["refusal"]) == ("SELL", "no_price") and row["reason"].startswith("exit")
+    assert row["price"] == row["prev_close"]  # no quote that day: the last close it is marked at
+    equity = {r["date"]: r for r in read_table(tmp_path / "b" / "equity.csv")}
+    before = equity[max(d for d in equity if d < day.isoformat())]
+    assert int(equity[day.isoformat()]["positions"]) == int(before["positions"])  # still held
+    assert float(equity[day.isoformat()]["equity"]) == pytest.approx(float(before["equity"]), rel=0.05)  # and counted
+    # every refused order is a row, and the summary's counts are counts of the rows
+    assert summary["refused_no_price"] == sum(r["refusal"] == "no_price" for r in refusals) >= 1
+    assert summary["refused_no_cash"] == sum(r["refusal"] == "no_cash" for r in refusals)
+    assert summary["refused_locked_buys"] + summary["refused_locked_sells"] == sum(
+        r["refusal"] == "locked" for r in refusals
+    )
+    sold_later = [t for t in read_table(tmp_path / "b" / "trades.csv") if t["symbol"] == name and t["side"] == "SELL"]
+    assert any(t["date"] > day.isoformat() and t["reason"].startswith("exit") for t in sold_later)  # decided again
+
+
+def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(replay, tmp_path):
+    day = date(2026, 7, 8)
+    summary = bt.simulate(build(replay, day, day, cash=250_000.0), tmp_path / "out")
+
+    made = {
+        k: summary[k] for k in ("fill", "locked", "slippage", "slippage_scale", "charges", "weekday", "measured_from")
+    }
+    assert made == {
+        "fill": "open",
+        "locked": "refuse",
+        "slippage": "tiered",
+        "slippage_scale": 1.0,
+        "charges": "flat",
+        "weekday": "wed",
+        "measured_from": "first_mark",
+    }
+    assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
+    params = json.loads((tmp_path / "out" / "params.json").read_text())
+    assert params["cash"] == 250_000.0 and params["conventions"] == dataclasses.asdict(bt.DEFAULT_CONVENTIONS)
+    (first,) = read_table(tmp_path / "out" / "equity.csv")
+    assert float(first["equity"]) == pytest.approx(250_000.0, rel=0.02)  # the cash it was given, less a day's trading
+    assert (tmp_path / "out" / "refusals.csv").exists()
+
+
+@pytest.mark.parametrize("cash", [0.0, -5.0])
+def test_a_replay_with_no_cash_stops_before_it_writes_anything(replay, tmp_path, cash):
+    with pytest.raises(ValueError, match="buy nothing: pass --cash"):
+        bt.simulate(build(replay, date(2026, 7, 8), date(2026, 7, 8), cash=cash), tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_run_command_takes_the_conventions_and_the_cash_and_stops_without_cash(replay, monkeypatch, caplog):
+    settings = replay[0]
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    out = bt.backtests_dir(settings)
+    day = ["--from", "2026-07-08", "--to", "2026-07-08"]
+
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        assert bt.main(["run", *day, "--label", "broke", "--cash", "0"]) == 1
+        assert bt.main(["run", *day, "--label", "idle", "--slippage", "flat", "--slippage-scale", "2"]) == 1
+    assert "buy nothing: pass --cash" in caplog.text and "does nothing to --slippage flat" in caplog.text
+    assert not out.exists()  # neither wrote anything
+
+    old = ["--fill", "close", "--locked", "fill", "--slippage", "flat"]
+    assert bt.main(["run", *day, "--label", "old", "--cash", "250000", *old]) == 0
+    assert bt.main(["run", *day, "--label", "stress", "--cash", "250000", "--slippage-scale", "3"]) == 0
+    params = {
+        label: json.loads((out / f"2026-07-08_2026-07-08-{label}" / "params.json").read_text())
+        for label in ("old", "stress")
+    }
+    assert params["old"]["conventions"] == dataclasses.asdict(bt.OLD_CONVENTIONS) and params["old"]["cash"] == 250_000.0
+    assert params["stress"]["conventions"] == dataclasses.asdict(bt.Conventions(slippage_scale=3.0))
+    rates = {
+        label: {t["slippage_pct"] for t in read_table(out / f"2026-07-08_2026-07-08-{label}" / "trades.csv")}
+        for label in ("old", "stress")
+    }
+    assert rates["old"] == {f"{settings.slippage_pct:.6f}"}  # the flat setting on every name
+    assert rates["stress"] and all(float(r) >= 3 * 0.0005 for r in rates["stress"])  # three times a tier
 
 
 # ── metrics ──────────────────────────────────────────────────────────────

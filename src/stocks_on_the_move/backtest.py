@@ -6,17 +6,22 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   the regime index into the same per-token cache the live run reads, plus the
   instrument list the replay needs. Everything after this is offline.
 - ``run``: walk every configured trading weekday from ``--from`` to ``--to``.
-  For each run date the pipeline sees candles strictly before that date, every
-  intent fills in full at that date's close through ``PlanExecutor``, fees and
-  slippage are booked as a paper run books them, and the harness carries the
-  positions and the trade ledger to the next date in files under its output
-  directory. ``--set NAME=VALUE`` overrides a ``StrategyParams`` field.
+  For each run date the pipeline sees candles strictly before that date, and
+  ``ReplayExecutor`` fills an intent in full at that date's open or refuses
+  it: on a day with one price that moved against the order, in a name with no
+  candle that day, or when the cash does not cover it (ADR-038). Charges are
+  booked as a paper run books them and slippage by the name's turnover. The
+  harness carries the positions and the trade ledger to the next date in
+  files under its output directory. ``--set NAME=VALUE`` overrides a
+  ``StrategyParams`` field; ``--fill``, ``--locked``, ``--slippage`` and
+  ``--slippage-scale`` switch each convention back, and ``--cash`` sets the
+  money the replay starts with.
 - ``compare``: the summaries of several labelled runs side by side.
 
-The universe is today's constituents over the whole range, which flatters
-every variant alike, and fills at the close with fixed slippage flatter thin
-names. The summary says so on its first line: the numbers compare variants,
-they do not predict live returns.
+The universe is today's constituents over the whole range, with no company
+that has since been delisted (ADR-039 is about that). The fill conventions
+are assumptions, and the summary names the ones it was made with: the
+numbers compare variants, they do not predict live returns.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ import json
 import logging
 import math
 import statistics
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -43,8 +48,8 @@ import pandas as pd
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
 from stocks_on_the_move.broker import Broker, Candle, Instrument, Order, OrderStatus, Quote
 from stocks_on_the_move.candles import before, window
-from stocks_on_the_move.context import RunContext
-from stocks_on_the_move.execution import live_value
+from stocks_on_the_move.context import Fill, RunContext, TradeIntent
+from stocks_on_the_move.execution import sendable
 from stocks_on_the_move.ledger import TRADE_COLUMNS, save_state, write_portfolio
 from stocks_on_the_move.logging_setup import configure_logging
 from stocks_on_the_move.momentum import authenticate
@@ -58,11 +63,78 @@ logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
-SUMMARY_NOTE = (
-    "Relative comparison only: today's constituents over the whole range (survivorship bias), "
-    "every intent filled at the run date's close with fixed slippage, no delistings."
-)
+SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
+REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+# Slippage a side by the name's mean rupee turnover over its last 20 candles before the run date (ADR-038).
+# A guess with no fill of the owner's behind it; ``orders.csv`` (ADR-019) is where the real figure will come from.
+SLIPPAGE_TIERS: tuple[tuple[float, float], ...] = (
+    (50e7, 0.0005),  # Rs 50 crore a day or more
+    (10e7, 0.0010),  # Rs 10 crore to 50 crore
+    (2e7, 0.0020),  # Rs 2 crore to 10 crore
+    (50e5, 0.0040),  # Rs 50 lakh to 2 crore
+)
+SLIPPAGE_THIN = 0.0100  # less than Rs 50 lakh a day, or unknown
+TURNOVER_SESSIONS = 20
+
+FillAt = Literal["open", "close"]
+LockedDays = Literal["refuse", "fill"]
+SlippageModel = Literal["tiered", "flat"]
+
+
+@dataclass(frozen=True)
+class Conventions:
+    """How a replay fills an order and what it charges for slippage (ADR-038). The defaults are the realistic ones.
+
+    ``fill`` is the price of the run date an order fills at: its ``open``, the
+    first price after the decision, or its ``close``. ``locked`` says what
+    becomes of an order on a day with one price that moved against it:
+    ``refuse``, or ``fill`` as if it had traded. ``slippage`` is ``tiered`` by
+    the name's turnover or the ``flat`` ``SLIPPAGE_PCT``; ``slippage_scale``
+    multiplies the tiers, for a stress run.
+    """
+
+    fill: FillAt = "open"
+    locked: LockedDays = "refuse"
+    slippage: SlippageModel = "tiered"
+    slippage_scale: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not self.slippage_scale > 0:
+            raise ValueError(f"cannot scale slippage by {self.slippage_scale}: it must be above zero")
+        if self.slippage == "flat" and self.slippage_scale != 1.0:
+            raise ValueError("--slippage-scale multiplies the turnover tiers; it does nothing to --slippage flat")
+
+
+DEFAULT_CONVENTIONS = Conventions()
+OLD_CONVENTIONS = Conventions(fill="close", locked="fill", slippage="flat")  # what every replay before ADR-038 did
+
+
+def slippage_rate(turnover: float | None) -> float:
+    """The tier's slippage a side for a mean rupee turnover a day; the thin rate when it is unknown."""
+    if turnover is None or math.isnan(turnover):
+        return SLIPPAGE_THIN
+    for floor, rate in SLIPPAGE_TIERS:
+        if turnover >= floor:
+            return rate
+    return SLIPPAGE_THIN
+
+
+def summary_note(conventions: Conventions) -> str:
+    """The caveat a summary carries, with the conventions it was made under (ADR-038)."""
+    locked = (
+        "an order on a one-price day that moved against it is refused, which is an assumption"
+        if conventions.locked == "refuse"
+        else "one-price days fill like any other"
+    )
+    slippage = (
+        f"slippage by turnover tier, a guess, times {conventions.slippage_scale:g}"
+        if conventions.slippage == "tiered"
+        else "the flat SLIPPAGE_PCT on every name"
+    )
+    return f"{SUMMARY_NOTE} Fills at the run date's {conventions.fill}; {locked}; {slippage}; flat charges."
 
 
 # ── the instrument list, saved once by warm-up ───────────────────────────
@@ -149,7 +221,10 @@ def warm_cache(
     return {"instruments": len(instruments), "tokens": len(wanted), "requests": requests}
 
 
-# ── the replay's data: candles strictly before the run date, prices at its close ──
+# ── the replay's data: candles strictly before the run date, prices from the run date's own candle ──
+Bar = tuple[float, float, float, float]  # open, high, low, close
+
+
 def _empty_frame() -> pd.DataFrame:
     return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
 
@@ -161,6 +236,9 @@ class ReplayCandles:
         self._frames: dict[int, pd.DataFrame] = {}
         self._days: dict[int, Any] = {}
         self._closes: dict[int, dict[date, float]] = {}
+        self._day_list: dict[int, list[date]] = {}  # the same days, as a list bisect can search
+        self._ohlc: dict[int, Any] = {}  # one row a candle: open, high, low, close
+        self._turnover: dict[int, Any] = {}  # close times volume, candle by candle
         for token, frame in frames.items():
             if frame.empty:
                 continue
@@ -169,6 +247,9 @@ class ReplayCandles:
             self._frames[token] = frame
             self._days[token] = days.to_numpy()
             self._closes[token] = dict(zip(days, frame["close"].astype(float), strict=True))
+            self._day_list[token] = days.tolist()
+            self._ohlc[token] = frame[["open", "high", "low", "close"]].to_numpy(dtype=float, copy=True)
+            self._turnover[token] = (frame["close"].astype(float) * frame["volume"].astype(float)).to_numpy()
         self.as_of: date | None = None
 
     @classmethod
@@ -197,17 +278,49 @@ class ReplayCandles:
     def close_on(self, token: int, day: date) -> float | None:
         return self._closes.get(token, {}).get(day)
 
+    def bar_on(self, token: int, day: date) -> Bar | None:
+        """The day's open, high, low and close; ``None`` when the name has no candle that day."""
+        days = self._day_list.get(token, [])
+        pos = bisect.bisect_right(days, day)
+        if not pos or days[pos - 1] != day:
+            return None
+        open_, high, low, close = self._ohlc[token][pos - 1].tolist()
+        return open_, high, low, close
+
+    def close_before(self, token: int, day: date) -> float | None:
+        """The close of the name's last candle before ``day``: the previous close, and the last price it traded at."""
+        pos = bisect.bisect_left(self._day_list.get(token, []), day)
+        return float(self._ohlc[token][pos - 1, 3]) if pos else None
+
+    def mark_price(self, token: int, day: date) -> float | None:
+        """The close on ``day``, or the last close before it when the name did not trade that day (ADR-038)."""
+        pos = bisect.bisect_right(self._day_list.get(token, []), day)
+        return float(self._ohlc[token][pos - 1, 3]) if pos else None
+
+    def turnover_before(self, token: int, day: date, sessions: int = TURNOVER_SESSIONS) -> float | None:
+        """Mean rupees traded a day over the name's last ``sessions`` candles before ``day``; ``None`` with none."""
+        pos = bisect.bisect_left(self._day_list.get(token, []), day)
+        return float(self._turnover[token][max(0, pos - sessions) : pos].mean()) if pos else None
+
     def trading_days(self, token: int) -> list[date]:
         return sorted(self._closes.get(token, {}))
 
 
 class ReplayBroker:
-    """A read-only ``Broker`` over the replay's candles, priced at the run date's close. It never sends an order."""
+    """A read-only ``Broker`` over the replay's candles (ADR-038). It never sends an order.
 
-    def __init__(self, instruments: Sequence[Instrument], candles: ReplayCandles) -> None:
+    A name is quoted at the run date's open, the first price after the
+    decision, or at its close when ``fill`` says so. A name with no candle on
+    the run date is quoted at its last close before it, so that a holding
+    keeps its value in the equity a size is a fraction of; ``ReplayExecutor``
+    refuses an order in it, since nothing traded that day to fill it.
+    """
+
+    def __init__(self, instruments: Sequence[Instrument], candles: ReplayCandles, fill: FillAt = "open") -> None:
         self._instruments = list(instruments)
         self._candles = candles
         self._token_of = {f"{i.exchange}:{i.tradingsymbol}": i.token for i in instruments}
+        self._fill = fill
         self.as_of: date | None = None
 
     def instruments(self, exchange: str) -> list[Instrument]:
@@ -219,10 +332,45 @@ class ReplayBroker:
             return out
         for key in keys:
             token = self._token_of.get(key)
-            close = self._candles.close_on(token, self.as_of) if token is not None else None
-            if close is not None:
-                out[key] = close
+            if token is None:
+                continue
+            bar = self._candles.bar_on(token, self.as_of)
+            price = (
+                self._candles.close_before(token, self.as_of) if bar is None else bar[0 if self._fill == "open" else 3]
+            )
+            if price is not None:
+                out[key] = price
         return out
+
+    # -- what the replay's executor and its marks read, by symbol ------------
+    def _token(self, symbol: str) -> int | None:
+        return self._token_of.get(f"NSE:{symbol}")
+
+    def price(self, symbol: str) -> float | None:
+        """The name's quote on the run date, as ``ltp`` gives it."""
+        return self.ltp([f"NSE:{symbol}"]).get(f"NSE:{symbol}")
+
+    def bar(self, symbol: str) -> Bar | None:
+        """The run date's candle of the name; ``None`` when it did not trade that day."""
+        token = self._token(symbol)
+        return self._candles.bar_on(token, self.as_of) if token is not None and self.as_of is not None else None
+
+    def prev_close(self, symbol: str) -> float | None:
+        token = self._token(symbol)
+        return self._candles.close_before(token, self.as_of) if token is not None and self.as_of is not None else None
+
+    def turnover(self, symbol: str) -> float | None:
+        token = self._token(symbol)
+        return (
+            self._candles.turnover_before(token, self.as_of) if token is not None and self.as_of is not None else None
+        )
+
+    def mark(self, positions: Mapping[str, int]) -> float:
+        """The holdings at the run date's close; a name with no candle that day at its last close (ADR-038)."""
+        if self.as_of is None:
+            return 0.0
+        prices = {s: self._candles.mark_price(t, self.as_of) for s in positions if (t := self._token(s)) is not None}
+        return float(sum(positions[s] * (prices.get(s) or 0.0) for s in positions))
 
     def quote(self, keys: Iterable[str]) -> dict[str, Quote]:
         return {key: Quote(price, price, price) for key, price in self.ltp(keys).items()}
@@ -231,7 +379,7 @@ class ReplayBroker:
         return []  # the replay never fetches; a symbol missing from the cache is simply short of history
 
     def place_order(self, order: Order) -> str:
-        raise RuntimeError("the replay sends no orders; every intent fills through PlanExecutor")
+        raise RuntimeError("the replay sends no orders; every intent goes through ReplayExecutor")
 
     def order_status(self, order_id: str) -> OrderStatus:
         raise RuntimeError("the replay sends no orders")
@@ -244,6 +392,62 @@ class ReplayBroker:
 
 
 # ── run dates ────────────────────────────────────────────────────────────
+class ReplayExecutor:
+    """Fills an intent in full at the replay's quote, or refuses it and says why (ADR-038). Sends nothing.
+
+    The live sendability checks come first, as in a plan. Then, in this order:
+    a name with no candle on the run date is refused as ``no_price``, since
+    its quote is only its last close; an order on a day with one price is
+    refused as ``locked`` when that price is above the previous close for a
+    buy or below it for a sell, unless the conventions fill such days; and a
+    buy is refused as ``no_cash`` when the cash does not cover it with the
+    slippage it will be booked at. That test stands in for the live one,
+    which counts the flat ``SLIPPAGE_PCT``. The fill names the rate, and the
+    booking takes it in place of ``SLIPPAGE_PCT``.
+    """
+
+    def __init__(self, ctx: RunContext, broker: ReplayBroker, conventions: Conventions) -> None:
+        self._ctx = ctx
+        self._broker = broker
+        self._conventions = conventions
+
+    def slippage(self, symbol: str) -> float:
+        """The rate a fill in the name is booked at: its turnover's tier, scaled, or the flat setting."""
+        if self._conventions.slippage == "flat":
+            return self._ctx.settings.slippage_pct
+        return slippage_rate(self._broker.turnover(symbol)) * self._conventions.slippage_scale
+
+    def execute(self, intent: TradeIntent) -> Fill | None:
+        ctx = self._ctx
+        pf = ctx.portfolio
+        checked = sendable(ctx, intent)
+        bar = self._broker.bar(intent.symbol)
+        if bar is None:  # quoted at its last close for the mark: nothing traded on the run date to fill an order
+            pf.refusals[intent] = "min_shares" if checked == "min_shares" else "no_price"
+            return None
+        if checked == "no_cash":  # the live test, at the flat SLIPPAGE_PCT: what the booking takes decides below
+            quote = self._broker.price(intent.symbol)
+            checked = (quote, "MARKET") if quote else "no_price"
+        if isinstance(checked, str):
+            pf.refusals[intent] = checked
+            return None
+        price, _ = checked
+        prev = self._broker.prev_close(intent.symbol)
+        if self._conventions.locked == "refuse" and bar[1] == bar[2] and prev is not None:
+            against = bar[1] > prev if intent.side == "BUY" else bar[2] < prev
+            if against:  # one price all day, and nobody on the other side of it
+                pf.refusals[intent] = "locked"
+                return None
+        rate = self.slippage(intent.symbol)
+        if intent.side == "BUY":
+            need = intent.quantity * price * (1.0 + ctx.settings.fees_pct + rate)
+            if need > pf.cash + 1e-6:  # the amount the booking will take, slippage included
+                pf.refusals[intent] = "no_cash"
+                return None
+        order_id = f"REPLAY-{len(pf.intents) + 1:04d}"
+        return Fill(intent.symbol, intent.side, order_id, "REPLAYED", intent.quantity, intent.quantity, price, rate)
+
+
 def first_feasible_date(index_days: Sequence[date], params: StrategyParams) -> date | None:
     """The earliest run date the regime can be judged on: the day of the index's ``regime_ma_period + 1``-th candle.
 
@@ -323,6 +527,8 @@ class Backtest:
     candles: ReplayCandles
     dates: Sequence[date]
     label: str
+    conventions: Conventions = DEFAULT_CONVENTIONS
+    cash: float | None = None  # the cash the replay starts with; ``None`` is the settings' STARTING_CASH
 
 
 class _Recorder(NoArtifacts):
@@ -347,12 +553,13 @@ def quiet(level: int = logging.WARNING):
         pkg.setLevel(old)
 
 
-def _sim_settings(settings: Settings, state_dir: Path) -> Settings:
-    """The live settings, redirected: plan mode, no execution, and every state file under the replay's directory."""
+def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
+    """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory."""
     values = settings.model_dump()
     for name in ("kite_api_key", "kite_api_secret"):
         values[name] = values[name].get_secret_value()
     values.update(
+        starting_cash=cash,
         plan_only=True,
         allow_kite_execution=False,
         kill_switch=False,
@@ -396,18 +603,34 @@ def _cell(value: Any) -> Any:
     return value
 
 
+def starting_cash(bt: Backtest) -> float:
+    """The cash the replay starts with. With none it would buy nothing and report a summary all the same (ADR-038)."""
+    cash = bt.settings.starting_cash if bt.cash is None else bt.cash
+    if not cash > 0:
+        raise ValueError(
+            f"the replay would start with {cash:.2f} in cash and buy nothing: pass --cash N, or set STARTING_CASH"
+        )
+    return cash
+
+
 def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
-    """Replay every run date, write the five output files, return the summary."""
+    """Replay every run date, write the six output files, return the summary.
+
+    A replay that would start with no cash raises before it writes anything.
+    """
+    cash = starting_cash(bt)
+    conventions = bt.conventions
     state = out_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
     for name in ("portfolio.csv", "next_portfolio.csv", "cash_ledger.csv", "trades_ledger.csv", "strategy_state.json"):
         (state / name).unlink(missing_ok=True)
-    sim = _sim_settings(bt.settings, state)
-    broker = ReplayBroker(bt.instruments, bt.candles)
+    sim = _sim_settings(bt.settings, state, cash)
+    broker = ReplayBroker(bt.instruments, bt.candles, conventions.fill)
     universe = StaticUniverse(bt.universe)
 
     weeks: list[WeekResult] = []
     trades: list[dict[str, Any]] = []
+    refusals: list[dict[str, Any]] = []
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
         broker.as_of = d
@@ -424,6 +647,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             params=bt.params,
             bands=NO_BANDS,  # today's band list applied to history would be look-ahead; the rule is off (ADR-034)
         )
+        ctx.executor = ReplayExecutor(ctx, broker, conventions)
         with quiet():
             run(ctx)
             pf = ctx.portfolio
@@ -431,10 +655,24 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             write_portfolio(str(state / "portfolio.csv"), pf.positions)
             if recorder.fields.get("resize_performed"):  # a plan does not write the date; the harness carries it
                 save_state(str(state / "strategy_state.json"), {"last_resize_date": d.isoformat()})
-            market_value = live_value(ctx)
+            market_value = broker.mark(pf.positions)  # at the close, whatever the fill: the weekly files keep it
         filled = [(intent, fill) for intent, fill in pf.intents if fill is not None and fill.filled > 0]
         for (intent, _), row in zip(filled, pf.trades, strict=True):
             trades.append({**row, "date": d.isoformat(), "reason": intent.reason})
+        for intent, fill in pf.intents:
+            if fill is None or fill.filled <= 0:  # an order the run formed and the replay did not fill
+                refusals.append(
+                    {
+                        "date": d.isoformat(),
+                        "side": intent.side,
+                        "symbol": intent.symbol,
+                        "qty": intent.quantity,
+                        "reason": intent.reason,
+                        "refusal": pf.refusals.get(intent, "not_placed"),
+                        "price": broker.price(intent.symbol),
+                        "prev_close": broker.prev_close(intent.symbol),
+                    }
+                )
         equity = pf.cash + market_value
         regime_info = recorder.fields.get("regime") or {}
         weeks.append(
@@ -457,8 +695,15 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "%s: %d/%d run dates, equity %.0f, %d positions", bt.label, n, len(bt.dates), equity, len(pf.positions)
             )
 
-    summary = {"note": SUMMARY_NOTE, "label": bt.label, "from": bt.dates[0].isoformat(), "to": bt.dates[-1].isoformat()}
+    summary = {
+        "note": summary_note(conventions),
+        "label": bt.label,
+        "from": bt.dates[0].isoformat(),
+        "to": bt.dates[-1].isoformat(),
+    }
     summary.update(metrics(weeks, trades))
+    summary.update(made_with(bt))
+    summary.update(refusal_counts(refusals))
     _write_table(
         out_dir / "equity.csv",
         ["date", "cash", "market_value", "equity", "positions", "exposure"],
@@ -470,6 +715,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
         [dataclasses.asdict(w) for w in weeks],
     )
     _write_table(out_dir / "trades.csv", ["date", *TRADE_COLUMNS, "reason"], trades)
+    _write_table(out_dir / "refusals.csv", REFUSAL_COLUMNS, refusals)
     (out_dir / "params.json").write_text(
         json.dumps(
             {
@@ -478,6 +724,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "to": bt.dates[-1].isoformat(),
                 "run_dates": len(bt.dates),
                 "universe_size": len(bt.universe),
+                "cash": cash,
+                "conventions": dataclasses.asdict(conventions),
                 "params": dataclasses.asdict(bt.params),
                 "settings": settings_snapshot(bt.settings),
             },
@@ -488,6 +736,34 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     )
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
+
+
+def made_with(bt: Backtest) -> dict[str, Any]:
+    """How a summary was made, as fields of it: a summary without them was written before ADR-038."""
+    c = bt.conventions
+    return {
+        "fill": c.fill,
+        "locked": c.locked,
+        "slippage": c.slippage,
+        "slippage_scale": c.slippage_scale,
+        "charges": "flat",  # FEES_PCT on every trade; the broker's schedule is ADR-040's
+        "weekday": WEEKDAYS[bt.settings.trading_weekday],
+        "measured_from": "first_mark",  # what cagr and max_drawdown start from: the close of the first run date
+    }
+
+
+def refusal_counts(refusals: Sequence[dict[str, Any]]) -> dict[str, int]:
+    """The rows of ``refusals.csv`` the summary counts: the orders each fill assumption turned away."""
+
+    def count(refusal: str, side: str | None = None) -> int:
+        return sum(1 for r in refusals if r["refusal"] == refusal and side in (None, r["side"]))
+
+    return {
+        "refused_locked_buys": count("locked", "BUY"),
+        "refused_locked_sells": count("locked", "SELL"),
+        "refused_no_price": count("no_price"),
+        "refused_no_cash": count("no_cash"),
+    }
 
 
 def metrics(weeks: Sequence[WeekResult], trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -566,7 +842,15 @@ def compare_table(summaries: Sequence[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _build(settings: Settings, start: date, end: date, label: str, overrides: Sequence[str]) -> Backtest:
+def _build(
+    settings: Settings,
+    start: date,
+    end: date,
+    label: str,
+    overrides: Sequence[str],
+    conventions: Conventions = DEFAULT_CONVENTIONS,
+    cash: float | None = None,
+) -> Backtest:
     path = instruments_path(settings)
     if not path.exists():
         raise FileNotFoundError(f"{path} is missing: run `python -m stocks_on_the_move.backtest warm` first")
@@ -607,7 +891,7 @@ def _build(settings: Settings, start: date, end: date, label: str, overrides: Se
         logger.warning(
             "Only %d run dates over %d weeks; check TRADING_WEEKDAY and the cache", len(dates), weeks_in_range
         )
-    return Backtest(settings, params, frozenset(saved), instruments, candles, dates, label)
+    return Backtest(settings, params, frozenset(saved), instruments, candles, dates, label, conventions, cash)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -625,6 +909,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     runp.add_argument("--label", default="baseline", help="name of this variant (default baseline)")
     runp.add_argument(
         "--set", action="append", default=[], metavar="NAME=VALUE", help="override a StrategyParams field"
+    )
+    runp.add_argument(
+        "--fill", choices=get_args(FillAt), default="open", help="the run date's price an order fills at (default open)"
+    )
+    runp.add_argument(
+        "--locked",
+        choices=get_args(LockedDays),
+        default="refuse",
+        help="an order on a one-price day that moved against it: refuse it (default) or fill it",
+    )
+    runp.add_argument(
+        "--slippage",
+        choices=get_args(SlippageModel),
+        default="tiered",
+        help="slippage a side: tiered by the name's turnover (default) or the flat SLIPPAGE_PCT",
+    )
+    runp.add_argument(
+        "--slippage-scale", type=float, default=1.0, metavar="N", help="multiply the turnover tiers by N (default 1)"
+    )
+    runp.add_argument(
+        "--cash", type=float, default=None, metavar="N", help="the cash the replay starts with (default STARTING_CASH)"
     )
     comp = sub.add_parser("compare", help="print the summaries of labelled runs side by side")
     comp.add_argument("labels", nargs="+")
@@ -657,7 +962,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run":
         try:
-            bt = _build(settings, args.start, args.end, args.label, args.set)
+            conventions = Conventions(args.fill, args.locked, args.slippage, args.slippage_scale)
+            bt = _build(settings, args.start, args.end, args.label, args.set, conventions, args.cash)
+            starting_cash(bt)  # none to start with: stop here, before anything is written
         except (FileNotFoundError, ValueError) as exc:
             logger.error("%s", exc)
             return 1

@@ -115,7 +115,7 @@ def _price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, 
     return (price, "MARKET") if price > 0 else "no_price"
 
 
-def _sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | str:
+def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | str:
     """The price and order type the intent would go out at, or the reason it is not sent, logged."""
     sym, side, qty = intent.symbol, intent.side, intent.quantity
     if qty < strategy_params(ctx).min_shares:
@@ -244,11 +244,11 @@ class BrokerExecutor:
         self._ctx = ctx
 
     def execute(self, intent: TradeIntent) -> Fill | None:
-        sendable = _sendable(self._ctx, intent)
-        if isinstance(sendable, str):
-            self._ctx.portfolio.refusals[intent] = sendable
+        checked = sendable(self._ctx, intent)
+        if isinstance(checked, str):
+            self._ctx.portfolio.refusals[intent] = checked
             return None
-        price, order_type = sendable
+        price, order_type = checked
         return _place(self._ctx, intent.symbol, intent.side, intent.quantity, price, order_type)
 
 
@@ -260,11 +260,11 @@ class PlanExecutor:
 
     def execute(self, intent: TradeIntent) -> Fill | None:
         ctx = self._ctx
-        sendable = _sendable(ctx, intent)
-        if isinstance(sendable, str):
-            ctx.portfolio.refusals[intent] = sendable
+        checked = sendable(ctx, intent)
+        if isinstance(checked, str):
+            ctx.portfolio.refusals[intent] = checked
             return None
-        price, order_type = sendable
+        price, order_type = checked
         pf = ctx.portfolio
         order_id = f"PLAN-{len(pf.orders) + 1:04d}"
         pf.orders.append(
@@ -316,7 +316,7 @@ def trade_mode(ctx: RunContext) -> Mode:
 
 def book(ctx: RunContext, fill: Fill, *, exit: bool = False) -> None:
     """Write the ledger row for a fill and apply it to the portfolio (ADR-019, ADR-022)."""
-    cash_delta = record_trade(ctx, fill.side, fill.symbol, fill.filled, fill.price)
+    cash_delta = record_trade(ctx, fill.side, fill.symbol, fill.filled, fill.price, fill.slippage_pct)
     ctx.portfolio.apply(fill, cash_delta, exit=exit)
     logger.info(_TRADE_LINE[(trade_mode(ctx), fill.side)], fill.symbol, fill.filled, fill.price, ctx.portfolio.cash)
 

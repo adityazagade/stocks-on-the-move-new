@@ -131,12 +131,15 @@ def init_cash_balance(ctx: RunContext) -> float:
     return ctx.portfolio.cash
 
 
-def record_trade(ctx: RunContext, side: str, symbol: str, qty: int, price: float) -> float:
+def record_trade(
+    ctx: RunContext, side: str, symbol: str, qty: int, price: float, slippage_pct: float | None = None
+) -> float:
     """Write a trade to the trades ledger and return its cash delta (positive when cash increases).
 
     The portfolio is not touched here; ``Portfolio.apply`` takes the delta
     (ADR-022). In plan mode the row goes to this run's table only, never to
-    the ledger file.
+    the ledger file. ``slippage_pct`` is the rate a fill named for itself,
+    which only the backtest's fills do (ADR-038); ``None`` books as always.
     """
     s = ctx.settings
     if qty <= 0 or price <= 0:
@@ -145,6 +148,8 @@ def record_trade(ctx: RunContext, side: str, symbol: str, qty: int, price: float
     # A paper price is the price seen, so the slippage estimate applies; a live fill's average
     # price already contains whatever slippage there was (ADR-019). Fees sit outside both.
     slippage = s.slippage_pct if ctx.paper else 0.0
+    if slippage_pct is not None:  # the fill named its own rate: it stands in for the estimate, never beside it
+        slippage = slippage_pct
     if side == "BUY":
         cash_delta = -qty * price * (1.0 + s.fees_pct + slippage)
     elif side == "SELL":

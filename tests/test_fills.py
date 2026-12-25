@@ -10,7 +10,7 @@ import pytest
 from fakes import EVEN_WEEK_WEDNESDAY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move.broker import Instrument, PaperBroker, Quote
 from stocks_on_the_move.context import Fill, RunContext, build_token_cache, filled_qty
-from stocks_on_the_move.execution import safe_buy, safe_sell
+from stocks_on_the_move.execution import book, safe_buy, safe_sell
 from stocks_on_the_move.ledger import init_cash_balance, read_portfolio, write_portfolio
 from stocks_on_the_move.pipeline import prune_portfolio, raise_cash_if_needed, resize_positions, run
 from stocks_on_the_move.rules import RankItem
@@ -420,3 +420,36 @@ def test_an_exit_that_does_not_fill_leaves_less_cash_for_the_buys(make_context, 
 
     assert "ZZZ" not in filled.portfolio.positions and rejected.portfolio.positions["ZZZ"] == 100
     assert bought_after_a_rejection < bought_after_a_fill
+
+
+# ── a fill may name its own slippage rate; only the backtest's does (ADR-038) ──
+
+
+@pytest.mark.parametrize("paper", [True, False], ids=["paper", "live"])
+def test_a_fill_that_names_no_slippage_rate_books_as_it_always_has(make_context, paper):
+    ctx = funded(make_context())
+    ctx.paper = paper
+    s = ctx.settings
+    rate = s.slippage_pct if paper else 0.0  # the estimate on a paper price; a live average already holds its own
+
+    book(ctx, Fill("TCS", "BUY", "X-1", "COMPLETE", 10, 10, 100.0))
+
+    assert ctx.portfolio.trades[-1]["slippage_pct"] == f"{rate:.6f}"
+    assert ctx.portfolio.cash == pytest.approx(10_000.0 - 10 * 100.0 * (1 + s.fees_pct + rate))
+    assert ledger_rows(s.trades_ledger_file)[-1]["slippage_pct"] == f"{rate:.6f}"
+
+
+@pytest.mark.parametrize("paper", [True, False], ids=["paper", "live"])
+def test_a_fill_that_names_its_slippage_rate_is_booked_at_it_and_never_on_top_of_the_setting(make_context, paper):
+    ctx = funded(make_context())
+    ctx.paper = paper
+    s = ctx.settings
+    assert s.slippage_pct > 0  # or adding the two would go unseen
+
+    book(ctx, Fill("TCS", "BUY", "X-1", "REPLAYED", 10, 10, 100.0, slippage_pct=0.004))
+    book(ctx, Fill("TCS", "SELL", "X-2", "REPLAYED", 10, 10, 100.0, slippage_pct=0.0))
+
+    buy, sell = ctx.portfolio.trades[-2:]
+    assert (buy["slippage_pct"], sell["slippage_pct"]) == ("0.004000", "0.000000")  # a rate of zero is a rate
+    spent = 10 * 100.0 * (1 + s.fees_pct + 0.004)
+    assert ctx.portfolio.cash == pytest.approx(10_000.0 - spent + 10 * 100.0 * (1 - s.fees_pct))
