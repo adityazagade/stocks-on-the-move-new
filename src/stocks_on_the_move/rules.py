@@ -13,7 +13,9 @@ import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+import numpy as np
 
 from stocks_on_the_move.indicators import Snapshot, SnapshotError
 from stocks_on_the_move.params import StrategyParams
@@ -51,10 +53,43 @@ class Regime:
     ma200: float
 
 
+RegimeCheck = Literal["answered", "enough", "complete", "recent"]
+
+
+class RegimeReadError(ValueError):
+    """The index read cannot be believed, so the run has no regime to decide on and ends there (ADR-041).
+
+    ``check`` names the one it failed. ``enough`` and ``complete`` are made here, on the snapshot;
+    ``answered`` and ``recent`` need the candle source and the run's date, and the pipeline makes them.
+    """
+
+    def __init__(self, check: RegimeCheck, message: str) -> None:
+        super().__init__(message)
+        self.check: RegimeCheck = check
+
+
+def missing_closes(index: Snapshot, params: StrategyParams) -> int:
+    """How many of the closes the regime's average is taken over are not a finite number (ADR-041)."""
+    wanted = min(index.rows, params.regime_ma_period)
+    held = index.closes[-wanted:] if wanted else index.closes[:0]
+    return wanted - int(np.isfinite(held).sum())
+
+
 def regime(index: Snapshot, params: StrategyParams) -> Regime:
-    """Bull when the index's last close is above its ``regime_ma_period``-day simple moving average (ADR-024)."""
-    if index.rows < params.regime_ma_period:
-        raise ValueError("not enough index candles for the 200-day average")
+    """Bull when the index's last close is above its ``regime_ma_period``-day simple moving average (ADR-024).
+
+    The average is of exactly that many closes, the last ones, however long the frame. A frame with fewer
+    candles, or with a close among them that is not a number, is refused: a mean of the closes that came
+    is a different average, and a missing last close would read as a bear (ADR-041).
+    """
+    period = params.regime_ma_period
+    if index.rows < period:
+        raise RegimeReadError(
+            "enough", f"not enough index candles for the {period}-day average: {index.rows} of {period}"
+        )
+    missing = missing_closes(index, params)
+    if missing:
+        raise RegimeReadError("complete", f"{missing} of the last {period} index closes missing")
     return Regime(index.last > index.ma200, index.last, index.ma200)
 
 

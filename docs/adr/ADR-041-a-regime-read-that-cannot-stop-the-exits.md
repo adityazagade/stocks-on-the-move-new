@@ -337,7 +337,65 @@ Use the mean of 195 closes when 195 came.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-25, as revised that day after the
-review. Nothing is implemented yet.
+review.
+
+Built on 2026-12-25, and not yet Implemented: the owner's plan run in
+step 3 of the plan is still to come.
+
+- `params.py`: `regime_history_days`, the average's period and 60 more.
+- `candles.py`: `must_answer` on `CandleSource.get` and on
+  `CandleStore.get`; `NoAnswerError`, raised where the store would have
+  served a cached file on an empty answer, with the token left off the
+  checklist; `last_day`.
+- `rules.py`: `RegimeReadError`, which carries the name of the check;
+  `missing_closes`; `regime()` refuses a frame shorter than the period,
+  or one with a close among the last 200 that is not a finite number.
+- `pipeline.py`: `index_snapshot` asks for `regime_history_days` with
+  `must_answer` and returns the date of the last candle beside the
+  snapshot. `index_regime` is step 5: the four checks, the ERROR line,
+  and what `run.json` records.
+- `backtest.py`: `ReplayCandles.get` takes the keyword and ignores it.
+- Tests, 24 of them: seven in `tests/test_rules.py`, four in
+  `tests/test_candles.py`, eleven in `tests/test_pipeline.py`, one in
+  `tests/test_backtest.py` (the replay over a thin stretch) and one in
+  `tests/test_egress.py` (the real pipeline under `main()`, ending
+  `failed:RegimeReadError` with exit status 1). The golden files did not
+  move.
+- `ONBOARDING.md`: step 5, a paragraph in section 4, and the stock
+  reads' fault in section 7, which had said nothing was open.
+
+Where the code is more exact than the Decision's text:
+
+- **The recency check is made in `index_regime`, after `regime()`**, and
+  not in `index_snapshot` as the plan had it. The checks then run in the
+  Decision's order, and one function writes the ERROR line.
+- **The run's date is the context's clock**, the date the resize
+  schedule and the ledgers already use. In a replay it is the replay
+  date.
+- **The ERROR line for an unanswered read gives the cache's numbers.**
+  Nothing was read, so the line carries the count of candles the cached
+  file holds in the window and the date of its last, from the store. The
+  count of missing closes is given for the other three checks.
+- **An empty answer with no cached file is not the store's to refuse.**
+  There is nothing stale to serve. The frame comes back empty and fails
+  the check for enough candles.
+- **Only the closes the average is taken over are checked.** A close
+  missing before the last 200 does not refuse the read.
+
+Checked against real history before the owner's run, with the functions
+as built:
+
+- NIFTY 50 since 2008, 4,701 sessions, read as a run on each would read
+  it: the old request falls short on 243 and the new one on none; no
+  close is missing and no read is stale; the fewest candles read is 255;
+  and the regime is the same on every date the old read worked.
+- The owner's index cache, 1,109 dates a replay can run on: none
+  refused, the regime unchanged on each.
+- A copy of that cache with a stub broker: an empty answer one, eight
+  and 61 days after its last candle is refused each time, the token is
+  on no checklist, and the next read asks again. With an answer, a run
+  on 23 December reads 265 candles through the 22nd and gives the close
+  and the average the old request gave from 203.
 
 ## Notes
 

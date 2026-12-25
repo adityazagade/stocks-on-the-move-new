@@ -200,7 +200,7 @@ behind each step.
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
 | 3.5 | Kill switch | `liquidate_all` | Sells everything, writes `OUT_FILE`, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
-| 5 | Regime | `index_snapshot`, `regime` | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells |
+| 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative |
@@ -378,6 +378,25 @@ and fail the first. A file that is missing is fetched whatever the checklist
 says. What Kite corrects after the day's check is not seen until the date
 changes, unless the run is given `REFRESH_CANDLES=1`, which throws today's
 checklist away and builds it again.
+
+**The regime's index read is checked before it is believed** (ADR-041). It
+is the first candle read of a run, and nothing is ranked or sold until it
+passes four checks. *Answered*: the index is read with `must_answer`, so a
+cached file Kite gave no rows for today is refused, where a stock's is
+served, and its token stays off the checklist so the next run asks again.
+*Enough*: 200 candles; the read asks for 260 (`regime_history_days`), a
+390-day window, because the 300-day one held fewer than 200 sessions in
+years of many holidays. *Complete*: each of the last 200 closes is a
+number; the average skips a missing one without a word. *Recent*: the last
+candle is no more than 7 days before the run's date. A failed check raises
+`RegimeReadError` after one ERROR line naming the check, and the run ends
+`failed:RegimeReadError` with nothing decided. `run.json` records `rows`
+and `last_candle` beside the regime. Running again the same day asks Kite
+again only after an unanswered read. After the other three Kite did answer,
+the index is on the day's checklist, and a second run reads the same file
+with no request: give it `REFRESH_CANDLES=1`. Do not turn a failed read
+into a bear regime or a run that only sells: on a data fault the exits
+misfire too. The stock reads have none of these checks yet.
 
 **Cash is reconstructed, not stored.** On every run,
 `ctx.portfolio.cash = STARTING_CASH + sum(cash_ledger.amount) + sum(trades_ledger.cash_delta)`.
@@ -640,10 +659,19 @@ ledger rows (fees, starting cash) deserves a note in the commit body.
 ## 7. Known rough edges
 
 Things we know about and have not fixed. Each one needs an ADR before the
-fix; see `docs/adr/`. Nothing is open at the moment. The six items this list
-carried in September 2026 are closed by ADR-005, 006, 008, 015, 016, 017, 018
-and 019, which still refer to them by their old numbers; the last to close,
-"limit-order fills are assumed", went with ADR-019's broker-confirmed fills.
+fix; see `docs/adr/`. One is open:
+
+1. **A stock's candle read is trusted as it comes.** When Kite answers a
+   stock's refresh with no rows, the store serves its cached candles, stale
+   by as long as the file is old. And a holding whose frame is short or
+   whose read failed is sold as `unranked:<cause>` whenever one other name
+   can be ranked (ADR-033). ADR-041 closed both for the regime's index and
+   left the stocks; its Notes say why. No ADR is drafted yet.
+
+The six items this list carried in September 2026 are closed by ADR-005,
+006, 008, 015, 016, 017, 018 and 019, which still refer to them by their old
+numbers; the last to close, "limit-order fills are assumed", went with
+ADR-019's broker-confirmed fills.
 
 ## 8. Glossary
 

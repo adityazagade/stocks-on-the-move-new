@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from fakes import FakeBroker, make_candles
-from stocks_on_the_move.candles import CandleStore
+from stocks_on_the_move.candles import CandleStore, NoAnswerError, last_day
 
 TOKEN = 42
 TODAY = date(2026, 9, 16)  # a Wednesday
@@ -151,6 +151,53 @@ def test_a_name_kite_had_nothing_new_for_is_not_asked_about_twice(tmp_path):
 
     assert len(fetches(broker)) == 1
     assert checklist(later, TOMORROW) == [str(TOKEN)]
+
+
+def test_a_read_that_must_be_answered_refuses_the_file_kite_had_nothing_new_for(tmp_path):
+    """The regime's index is read this way (ADR-041): no stale file served, and the next read asks again."""
+    broker = FakeBroker(candles={TOKEN: make_candles([10, 11, 12], end=YESTERDAY)})
+    store(broker, tmp_path).get(TOKEN, days=5)
+    broker.candles[TOKEN] = []  # the refresh comes back empty
+    broker.calls.clear()
+
+    later = store(broker, tmp_path, today=TOMORROW)
+    with pytest.raises(NoAnswerError, match=f"no candles for token {TOKEN}") as refused:
+        later.get(TOKEN, days=5, must_answer=True)
+    assert "holds 3 candles in the window" in str(refused.value)
+    assert f"the last dated {YESTERDAY}" in str(refused.value)
+    assert checklist(later, TOMORROW) == []  # nobody vouched for the file today
+    with pytest.raises(NoAnswerError):
+        later.get(TOKEN, days=5, must_answer=True)
+    assert len(fetches(broker)) == 2  # asked again, where the read above it would have been served the file
+    assert days_of(pd.read_csv(later.cache_dir / f"{TOKEN}.csv", parse_dates=["date"]))[-1] == YESTERDAY  # untouched
+
+
+def test_a_read_that_must_be_answered_is_served_once_kite_has_answered_that_date(tmp_path):
+    broker = FakeBroker(candles={TOKEN: make_candles([10, 11, 12], end=YESTERDAY)})
+    store(broker, tmp_path).get(TOKEN, days=5, must_answer=True)  # a cold cache: the full fetch is the answer
+    broker.candles[TOKEN] = make_candles([10, 11, 12, 13], end=TODAY)
+    broker.calls.clear()
+
+    later = store(broker, tmp_path, today=TOMORROW)
+    assert list(later.get(TOKEN, days=5, must_answer=True)["close"]) == [10, 11, 12, 13]
+    assert checklist(later, TOMORROW) == [str(TOKEN)]
+    broker.candles[TOKEN] = []  # whatever Kite would say now, it has answered for this date
+    assert list(later.get(TOKEN, days=5, must_answer=True)["close"]) == [10, 11, 12, 13]
+    assert len(fetches(broker)) == 1
+
+
+def test_a_cold_cache_kite_has_nothing_for_is_an_empty_frame_even_when_it_must_be_answered(tmp_path):
+    """No file, so nothing stale to refuse: the caller gets no candles and judges that itself."""
+    s = store(FakeBroker(), tmp_path)
+    assert s.get(TOKEN, days=5, must_answer=True).empty
+    assert last_day(s.get(TOKEN, days=5, must_answer=True)) is None
+
+
+def test_last_day_is_the_ist_date_of_the_last_candle(tmp_path):
+    broker = FakeBroker(candles={TOKEN: make_candles([10, 11, 12], end=YESTERDAY)})
+    s = store(broker, tmp_path)
+    assert last_day(s.get(TOKEN, days=5)) == YESTERDAY  # as fetched
+    assert last_day(store(broker, tmp_path).get(TOKEN, days=5)) == YESTERDAY  # and as read back from the file
 
 
 def test_the_checklist_is_not_believed_about_a_file_that_is_missing(tmp_path):

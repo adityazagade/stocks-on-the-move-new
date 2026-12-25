@@ -14,7 +14,8 @@ import pytest
 from fakes import EVEN_WEEK_WEDNESDAY, FULL_HISTORY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move import pipeline as m
 from stocks_on_the_move.broker import Instrument, Order, Quote
-from stocks_on_the_move.context import Fill, build_token_cache, token_of
+from stocks_on_the_move.candles import CandleStore
+from stocks_on_the_move.context import Fill, RunContext, build_token_cache, token_of
 from stocks_on_the_move.execution import ltp_map, safe_buy, safe_sell
 from stocks_on_the_move.ledger import (
     TRADE_COLUMNS,
@@ -35,7 +36,7 @@ from stocks_on_the_move.pipeline import (
     run,
 )
 from stocks_on_the_move.reporting import EXIT_COLUMNS, SIZING_COLUMNS
-from stocks_on_the_move.rules import RankItem
+from stocks_on_the_move.rules import RankItem, RegimeReadError
 from stocks_on_the_move.universe import NO_BANDS, PriceBands, StaticUniverse
 
 TODAY = EVEN_WEEK_WEDNESDAY.date()
@@ -321,6 +322,169 @@ def test_run_sits_out_a_bear_market(make_context, caplog):
     assert "→ BEAR" in caplog.text and "No new buys" in caplog.text
 
 
+# ── the regime's index read: answered, enough, complete and recent, or the run ends (ADR-041) ──
+
+
+def index_closes(*, count: int = 260, missing_at: int | None = None) -> list[float]:
+    closes = trending_closes(count, start=20_000.0, daily=0.001)
+    if missing_at is not None:
+        closes[missing_at] = float("nan")
+    return closes
+
+
+def index_fetches(broker: FakeBroker) -> list:
+    return [c[1] for c in broker.calls if c[0] == "historical_data" and c[1][0] == NIFTY.token]
+
+
+def run_refused(ctx: RunContext, caplog) -> RegimeReadError:
+    """Run until the index read is refused. By then nothing may have been ranked, ordered or written."""
+    with caplog.at_level(logging.ERROR, logger=LOG), pytest.raises(RegimeReadError) as stop:
+        run(ctx)
+    assert type(stop.value) is RegimeReadError  # the name main() puts in the status: failed:RegimeReadError
+    assert f"Index read refused on the '{stop.value.check}' check" in caplog.text
+    path, broker = ctx.artifacts.path, ctx.broker
+    assert path is not None and isinstance(broker, FakeBroker)
+    assert not any((path / f"{name}.csv").exists() for name in ("universe", "ranking", "exits", "orders", "trades"))
+    assert "regime" not in json.loads((path / "run.json").read_text())
+    assert broker.orders == [] and ctx.portfolio.trades == [] and ctx.snapshots == {}
+    assert ledger_rows(ctx.settings.trades_ledger_file) == [] and not Path(ctx.settings.out_file).exists()
+    return stop.value
+
+
+def test_the_index_read_asks_for_a_window_no_calendar_leaves_short(make_context):
+    broker = bull_market(DRIFTS)
+    ctx = make_context(broker)
+    build_token_cache(ctx)
+
+    index, last = m.index_snapshot(ctx)
+
+    ((_, start, end, _),) = index_fetches(broker)
+    assert (end - start).days == 390 and end == LAST_SESSION  # 260 candles asked for, with candles.window's pad
+    assert (index.rows, last) == (260, LAST_SESSION)
+
+
+def test_a_run_records_how_much_index_it_read_and_through_which_day(make_context):
+    broker = bull_market(DRIFTS)
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    run(ctx)
+
+    record = json.loads((ctx.artifacts.path / "run.json").read_text())["regime"]
+    assert set(record) == {"index_close", "ma200", "bull", "rows", "last_candle"}
+    assert (record["rows"], record["last_candle"], record["bull"]) == (260, LAST_SESSION.isoformat(), True)
+
+
+@pytest.mark.parametrize("days_ago", [7, 1], ids=["a file a week old", "a file checked the day before"])
+def test_an_index_refresh_kite_answers_with_nothing_ends_the_run(make_context, caplog, days_ago):
+    """The stale file holds 260 candles and would pass for a regime; it is refused because nobody answered for it."""
+    broker = bull_market(DRIFTS)
+    earlier = EVEN_WEEK_WEDNESDAY - timedelta(days=days_ago)
+    before = make_context(broker, now=lambda: earlier)
+    build_token_cache(before)
+    m.index_snapshot(before)  # an earlier run leaves the index file behind, checked on its own date
+    broker.candles[NIFTY.token] = []  # today Kite answers the refresh with no rows
+    broker.calls.clear()
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    stop = run_refused(ctx, caplog)
+
+    assert stop.check == "answered" and "none is served" in str(stop)
+    assert isinstance(ctx.candles, CandleStore)
+    assert not ctx.candles.checklist_path(TODAY).exists()  # the index is on no checklist for today
+    assert len(index_fetches(broker)) == 1
+    with pytest.raises(RegimeReadError):
+        m.index_snapshot(ctx)
+    assert len(index_fetches(broker)) == 2  # a second read asks Kite again
+
+
+def test_a_stocks_empty_refresh_still_serves_its_cache(make_context):
+    """ADR-041 changes the index read alone: a stock Kite has nothing new for is read from its file, as before."""
+    broker = FakeBroker()
+    closes = trending_closes(FULL_HISTORY)
+    broker.add_equity("AAA", 1, closes, end=LAST_SESSION - timedelta(days=7))
+    week_before = EVEN_WEEK_WEDNESDAY - timedelta(days=7)
+    gather_snapshots(make_context(broker, now=lambda: week_before), broker.instruments("NSE"))
+    broker.candles[1] = []  # today Kite answers the refresh with no rows
+    ctx = make_context(broker)
+
+    gather_snapshots(ctx, broker.instruments("NSE"))
+
+    snap = ctx.snapshots["AAA"]
+    assert snap.error is None and snap.enough_history and snap.last == pytest.approx(closes[-1])
+    assert isinstance(ctx.candles, CandleStore)
+    assert ctx.candles.checklist_path(TODAY).read_text().split() == ["1"]
+
+
+def test_an_index_candle_seven_days_old_is_recent_enough(make_context):
+    broker = bull_market(DRIFTS)
+    week_ago = TODAY - timedelta(days=7)
+    broker.candles[NIFTY.token] = make_candles(index_closes(), end=week_ago)
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    run(ctx)
+
+    record = json.loads((ctx.artifacts.path / "run.json").read_text())["regime"]
+    assert (record["rows"], record["last_candle"], record["bull"]) == (260, week_ago.isoformat(), True)
+    assert [o.symbol for o in broker.orders] == ["AAA", "BBB"]
+
+
+def test_an_index_candle_eight_days_old_ends_the_run_before_it_ranks(make_context, caplog):
+    broker = bull_market(DRIFTS)
+    stale = TODAY - timedelta(days=8)
+    broker.candles[NIFTY.token] = make_candles(index_closes(), end=stale)
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    stop = run_refused(ctx, caplog)
+
+    assert stop.check == "recent" and f"more than 7 days before the run's date, {TODAY}" in str(stop)
+    assert f"(candles: 260, last candle: {stale}, closes missing: 0)" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("closes", "check", "read"),
+    [
+        (index_closes(count=199), "enough", "candles: 199, last candle: 2026-09-15, closes missing: 0"),
+        (index_closes(missing_at=-120), "complete", "candles: 260, last candle: 2026-09-15, closes missing: 1"),
+        (index_closes(missing_at=-1), "complete", "candles: 260, last candle: 2026-09-15, closes missing: 1"),
+    ],
+    ids=["199 candles", "a close missing", "the last close missing"],
+)
+def test_an_index_frame_that_is_short_or_has_a_close_missing_ends_the_run(make_context, caplog, closes, check, read):
+    broker = bull_market(DRIFTS)
+    broker.candles[NIFTY.token] = make_candles(closes, end=LAST_SESSION)
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    stop = run_refused(ctx, caplog)
+
+    assert stop.check == check and read in caplog.text
+
+
+def test_an_index_fetch_that_raises_ends_the_run_under_the_brokers_own_error(make_context):
+    """A stock's failed fetch is an error row; the index's ends the run, as it did before ADR-041."""
+
+    class IndexDown(FakeBroker):
+        def historical_data(self, token, *args, **kwargs):
+            if token == NIFTY.token:
+                raise ConnectionError("the historical endpoint is down")
+            return super().historical_data(token, *args, **kwargs)
+
+    source = bull_market(DRIFTS)
+    broker = IndexDown(instruments=source.instruments("NSE"), candles=source.candles, ltp=source.ltps)
+    ctx = make_context(broker, artifacts=True, cut_off_pct=0.5)
+    ctx.universe = StaticUniverse(DRIFTS)
+
+    with pytest.raises(ConnectionError, match="the historical endpoint is down"):
+        run(ctx)
+
+    assert broker.orders == [] and not (ctx.artifacts.path / "ranking.csv").exists()
+    assert isinstance(ctx.candles, CandleStore) and not ctx.candles.checklist_path(TODAY).exists()
+
+
 def test_run_kill_switch_liquidates_everything(make_context):
     broker = FakeBroker(ltp={"NSE:AAA": 100.0, "NSE:BBB": 50.0})
     ctx = make_context(broker, kill_switch=True)
@@ -384,9 +548,9 @@ def test_a_long_gathering_says_how_far_it_has_got_once_a_minute(make_context, ca
     store = ctx.candles
 
     class SlowCandles:
-        def get(self, token: int, days: int):
+        def get(self, token: int, days: int, *, must_answer: bool = False):
             clock["now"] += timedelta(seconds=25)  # each download takes 25 seconds
-            return store.get(token, days)
+            return store.get(token, days, must_answer=must_answer)
 
     ctx.candles = SlowCandles()
 

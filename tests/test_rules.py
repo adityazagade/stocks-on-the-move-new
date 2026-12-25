@@ -15,6 +15,7 @@ from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.rules import (
     ExitCheck,
     RankItem,
+    RegimeReadError,
     evaluate,
     exit_check,
     rank,
@@ -133,6 +134,50 @@ def test_regime_is_bull_above_the_long_ema_and_bear_below():
     assert regime(down, P).bull is False
     with pytest.raises(ValueError, match="not enough index candles"):
         regime(snapshot("NIFTY 50", trending_closes(150)), P)
+
+
+def test_the_index_read_asks_for_the_averages_period_and_sixty_more():
+    assert P.regime_history_days == P.regime_ma_period + 60 == 260  # 390 calendar days in candles.window (ADR-041)
+
+
+def test_a_longer_frame_gives_the_same_regime():
+    """ADR-041 widens the request and must not move the numbers: the average is of the last 200 closes."""
+    closes = trending_closes(260, start=20_000.0, daily=0.001, noise=0.01, seed=3)
+    wide, narrow = snapshot("NIFTY 50", closes), snapshot("NIFTY 50", closes[-203:])
+    assert (wide.rows, narrow.rows) == (260, 203)
+    assert regime(wide, P) == regime(narrow, P)
+    assert regime(wide, P).ma200 == pytest.approx(float(np.mean(closes[-200:])))
+    assert regime(wide, P).last == closes[-1]
+
+
+def _index_closes(*, missing_at: int | None = None, count: int = 260) -> list[float]:
+    closes = trending_closes(count, start=20_000.0, daily=0.001)
+    if missing_at is not None:
+        closes[missing_at] = math.nan
+    return closes
+
+
+@pytest.mark.parametrize(
+    ("closes", "check", "message"),
+    [
+        (_index_closes(count=199), "enough", "not enough index candles for the 200-day average: 199 of 200"),
+        (_index_closes(missing_at=-150), "complete", "1 of the last 200 index closes missing"),
+        (_index_closes(missing_at=-200), "complete", "1 of the last 200 index closes missing"),
+        (_index_closes(missing_at=-1), "complete", "1 of the last 200 index closes missing"),
+    ],
+    ids=["199 candles", "a close missing", "the oldest averaged close missing", "the last close missing"],
+)
+def test_a_short_index_frame_or_one_with_a_close_missing_is_refused(closes, check, message):
+    """A mean of the closes that came is another average, and a missing last close would read as a bear (ADR-041)."""
+    with pytest.raises(RegimeReadError, match=message) as refused:
+        regime(snapshot("NIFTY 50", closes), P)
+    assert refused.value.check == check
+    assert isinstance(refused.value, ValueError)
+
+
+def test_a_close_missing_before_the_averaged_ones_does_not_refuse_the_regime():
+    whole, holed = _index_closes(), _index_closes(missing_at=-201)
+    assert regime(snapshot("NIFTY 50", holed), P) == regime(snapshot("NIFTY 50", whole), P)
 
 
 # ── the filter chain ─────────────────────────────────────────────────────

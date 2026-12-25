@@ -54,10 +54,24 @@ def before(df: pd.DataFrame, day: date) -> pd.DataFrame:
     return df[_ist_days(df) < day].reset_index(drop=True)
 
 
-class CandleSource(Protocol):
-    """Where the pipeline reads candles: the cache below, or a replay over it (ADR-023)."""
+def last_day(df: pd.DataFrame) -> date | None:
+    """The IST date of the frame's last candle, the one a snapshot's ``last`` is the close of; ``None`` when empty."""
+    return None if df.empty else _ist_days(df.tail(1)).iloc[0]
 
-    def get(self, token: int, days: int) -> pd.DataFrame: ...
+
+class NoAnswerError(RuntimeError):
+    """Kite had no rows for the refresh of a cached file, and the caller asked not to be served the file (ADR-041)."""
+
+
+class CandleSource(Protocol):
+    """Where the pipeline reads candles: the cache below, or a replay over it (ADR-023).
+
+    ``must_answer`` is for a read the run will not decide on unless somebody vouched for it today: with it
+    the store raises ``NoAnswerError`` where it would have served a cached file Kite gave nothing new for
+    (ADR-041). A source that asks nobody takes the keyword and ignores it.
+    """
+
+    def get(self, token: int, days: int, *, must_answer: bool = False) -> pd.DataFrame: ...
 
 
 def window(days: int, end_d: date) -> tuple[date, date]:
@@ -89,6 +103,13 @@ class CandleStore:
       and compare the first overlapping close; a mismatch means a split or bonus
       rewrote history, so the file is deleted and the full window fetched again.
       Otherwise merge.
+    - Cache from an earlier date, and Kite answers that re-fetch with no rows:
+      the cached candles are served, stale by as long as the file is old, and
+      the token goes on the checklist. The re-fetch reaches 30 days behind the
+      last cached candle, so a healthy answer always has rows. With
+      ``must_answer`` the store raises ``NoAnswerError`` instead, serves
+      nothing and leaves the token off the checklist, so the next read asks
+      again. The regime's index is read that way (ADR-041); the stocks are not.
     """
 
     def __init__(
@@ -174,7 +195,7 @@ class CandleStore:
         self._mark_checked(token, today)
         return df
 
-    def get(self, token: int, days: int) -> pd.DataFrame:
+    def get(self, token: int, days: int, *, must_answer: bool = False) -> pd.DataFrame:
         today = self._today()
         start_d, end_d = window(days, today - timedelta(days=1))
         self._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -210,6 +231,14 @@ class CandleStore:
         df_recent = self._fetch(token, validation_start_d, end_d, today)
 
         if df_recent.empty:
+            if must_answer:
+                # Nobody vouched for this file today, so it is not served, and the token stays off the
+                # checklist: the next read asks Kite again (ADR-041).
+                raise NoAnswerError(
+                    f"Kite returned no candles for token {token} between {validation_start_d} and {end_d}; "
+                    f"the cache holds {len(slice_by_date(df_cached, start_d, end_d))} candles in the window, "
+                    f"the last dated {last_cached_date}, and none is served"
+                )
             # No new data from the API, return what we have in the cache.
             self._mark_checked(token, today)
             return slice_by_date(df_cached, start_d, end_d)

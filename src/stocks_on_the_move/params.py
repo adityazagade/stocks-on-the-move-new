@@ -84,6 +84,15 @@ class StrategyParams:
         return max(self.trend_ma_period, self.lookback_long + 1, self.reg_lookback + 1)
 
     @property
+    def regime_history_days(self) -> int:
+        """Candles the regime's index read asks for: the average's period and 60 more (ADR-041).
+
+        The store turns a count of candles into a calendar window. The window for the period alone has held
+        fewer sessions than the period in a year of many holidays; with 60 more it never has since 2008.
+        """
+        return self.regime_ma_period + 60
+
+    @property
     def score_history(self) -> int:
         """Closes the composite score needs."""
         return max(self.lookback_long, self.reg_lookback) + 1

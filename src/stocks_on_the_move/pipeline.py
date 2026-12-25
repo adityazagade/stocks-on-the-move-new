@@ -16,10 +16,11 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from stocks_on_the_move.broker import Instrument
+from stocks_on_the_move.candles import NoAnswerError, last_day
 from stocks_on_the_move.context import (
     Fill,
     RunContext,
@@ -60,9 +61,12 @@ from stocks_on_the_move.reporting import (
 from stocks_on_the_move.rules import (
     ExitCheck,
     RankItem,
+    Regime,
+    RegimeReadError,
     Sizing,
     evaluate,
     exit_check,
+    missing_closes,
     rank,
     regime,
     size,
@@ -110,12 +114,61 @@ def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None
             ctx.snapshots[sym] = Snapshot.failed(sym, tok or 0, exc)
 
 
-def index_snapshot(ctx: RunContext) -> Snapshot:
-    """The regime index's snapshot, over its own, longer window."""
+# ── the regime's index read: believed only when it passes four checks (ADR-041) ──
+# The last index candle may be dated this many days before the run's date. The longest gap between two
+# NSE sessions since 2008 is 6 days; a file left from the week before is at least 8 behind.
+REGIME_MAX_AGE_DAYS = 7
+
+
+@dataclass(frozen=True)
+class IndexRead:
+    """What step 5 decided the regime on: ``run.json`` records the regime with the frame's size and last date."""
+
+    trend: Regime
+    rows: int
+    last_candle: date
+
+
+def index_snapshot(ctx: RunContext) -> tuple[Snapshot, date | None]:
+    """The regime index's snapshot over its own, longer window, and the date of its last candle (ADR-041).
+
+    The read asks for more candles than the average needs, so that a year's holidays cannot leave the
+    frame short. And it must be answered: a cached file Kite gave nothing new for is refused here, where
+    a stock's would be served.
+    """
     params = strategy_params(ctx)
     tok = token_of(ctx)
-    frame = ctx.candles.get(tok, params.regime_ma_period)
-    return Snapshot.from_candles(ctx.settings.index_symbol, tok, frame, params)
+    try:
+        frame = ctx.candles.get(tok, params.regime_history_days, must_answer=True)
+    except NoAnswerError as exc:
+        raise RegimeReadError("answered", str(exc)) from exc
+    return Snapshot.from_candles(ctx.settings.index_symbol, tok, frame, params), last_day(frame)
+
+
+def index_regime(ctx: RunContext) -> IndexRead:
+    """Step 5: the regime, from an index read that is answered, enough, complete and recent (ADR-041).
+
+    A read that fails a check raises ``RegimeReadError`` after one ERROR line that names the check and
+    says what was read, and the run ends there. Nothing has been ranked yet, so nothing is bought or sold
+    on a regime nobody can vouch for. A fetch that raises is the broker's own error and passes through.
+    """
+    params = strategy_params(ctx)
+    read = ""  # what the read held, for the line that refuses it; stays empty when nothing was served
+    try:
+        snapshot, last = index_snapshot(ctx)
+        read = f" (candles: {snapshot.rows}, last candle: {last}, closes missing: {missing_closes(snapshot, params)})"
+        trend = regime(snapshot, params)
+        run_date = ctx.now().date()
+        if last is None or (run_date - last).days > REGIME_MAX_AGE_DAYS:
+            raise RegimeReadError(
+                "recent",
+                f"the last index candle is dated {last}, "
+                f"more than {REGIME_MAX_AGE_DAYS} days before the run's date, {run_date}",
+            )
+        return IndexRead(trend, snapshot.rows, last)
+    except RegimeReadError as exc:
+        logger.error("Index read refused on the '%s' check: %s%s", exc.check, exc, read)
+        raise
 
 
 def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
@@ -535,11 +588,19 @@ def run(ctx: RunContext) -> None:
         _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)
         return
 
-    # 5) Determine index regime (bull/bear)
-    trend = regime(index_snapshot(ctx), strategy_params(ctx))
-    bull = trend.bull
+    # 5) Determine index regime (bull/bear), on a read that passes its checks or ends the run here (ADR-041)
+    index = index_regime(ctx)
+    trend, bull = index.trend, index.trend.bull
     logger.info("Index %.2f vs 200-day MA %.2f → %s", trend.last, trend.ma200, "BULL" if bull else "BEAR")
-    art.record(regime={"index_close": trend.last, "ma200": trend.ma200, "bull": bull})
+    art.record(
+        regime={
+            "index_close": trend.last,
+            "ma200": trend.ma200,
+            "bull": bull,
+            "rows": index.rows,
+            "last_candle": index.last_candle.isoformat(),
+        }
+    )
 
     # 6) The price bands (ADR-034): the context's, else NSE's list with its last-good copy, resolved once
     if ctx.bands is None:

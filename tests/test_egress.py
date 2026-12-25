@@ -11,18 +11,20 @@ import json
 import logging
 import urllib.error
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from ipaddress import ip_address
 
 import pytest
 
-from stocks_on_the_move import egress, momentum
+from fakes import FULL_HISTORY, LAST_SESSION, FakeBroker, make_candles, trending_closes
+from stocks_on_the_move import egress, momentum, pipeline
 from stocks_on_the_move import logging_setup as ls
-from stocks_on_the_move.broker import KiteBroker
+from stocks_on_the_move.broker import Instrument, KiteBroker
 from stocks_on_the_move.candles import CandleStore
 from stocks_on_the_move.context import IST, RunContext
 from stocks_on_the_move.egress import ABORT_MISMATCH, ABORT_UNKNOWN, EgressCheck, check_egress, gate, report
 from stocks_on_the_move.settings import Settings
+from stocks_on_the_move.universe import NO_BANDS, StaticUniverse
 
 LOG = "stocks_on_the_move.egress"
 REGISTERED = ip_address("203.0.113.10")
@@ -437,3 +439,41 @@ def test_refresh_candles_reaches_the_candle_store(entry, raw, expected):
     entry.during_run = lambda ctx: seen.append(ctx.candles._refresh)
     momentum.main()
     assert seen == [expected]
+
+
+# ── an index read the run will not decide on (ADR-041) ───────────────────
+
+
+def test_an_index_refresh_kite_answers_with_nothing_fails_the_run_with_exit_status_one(entry, tmp_path):
+    """The real pipeline under the real entry point; only the broker, the universe and the bands are stand-ins."""
+    index = Instrument(256265, "NIFTY 50", "NSE", "INDICES", "EQ")
+    broker = FakeBroker(instruments=[index])
+    broker.candles[index.token] = make_candles(trending_closes(260, start=20_000.0, daily=0.001), end=LAST_SESSION)
+    broker.add_equity("AAA", 1, trending_closes(FULL_HISTORY), end=LAST_SESSION)
+    cache, yesterday = tmp_path / "cache", WEDNESDAY.date() - timedelta(days=1)
+    left = CandleStore(broker, cache, today=lambda: yesterday).get(index.token, 260)  # yesterday's run left the file
+    assert len(left) >= 200  # enough for a regime, and two days old today: only the missing answer gives it away
+    broker.candles[index.token] = []  # today Kite answers the refresh with no rows
+    broker.calls.clear()
+
+    def the_real_run(ctx: RunContext) -> None:
+        assert isinstance(ctx.candles, CandleStore) and ctx.candles.cache_dir == cache
+        ctx.broker = broker
+        ctx.candles = CandleStore(broker, cache, today=ctx.candles._today)
+        ctx.universe = StaticUniverse(["AAA"])
+        ctx.bands = NO_BANDS
+        pipeline.run(ctx)
+
+    entry.during_run = the_real_run
+    with pytest.raises(SystemExit) as stop:
+        momentum.main()
+
+    assert stop.value.code == 1
+    meta = entry.run_json()
+    assert meta["status"] == "failed:RegimeReadError" and "regime" not in meta
+    (run_dir,) = (p.parent for p in (tmp_path / "runs").glob("*/*/run.json"))
+    assert not (run_dir / "universe.csv").exists() and not (run_dir / "ranking.csv").exists()
+    assert "Index read refused on the 'answered' check" in (run_dir / "run.log").read_text()
+    assert broker.orders == []
+    assert [c[1][0] for c in broker.calls if c[0] == "historical_data"] == [index.token]  # no stock was read
+    assert not (cache / f"checked-{WEDNESDAY.date().isoformat()}.txt").exists()  # so the next run asks again

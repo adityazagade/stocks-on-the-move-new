@@ -133,6 +133,41 @@ def test_a_replay_over_the_fixtures_trades_carries_state_and_writes_its_files(re
     assert not (tmp_path / "trades_ledger.csv").exists() and not (tmp_path / "next_portfolio.csv").exists()
 
 
+def test_a_replay_crosses_a_stretch_the_narrower_index_window_fell_short_on(replay, tmp_path):
+    """ADR-041: a year of many holidays left under 200 index candles in the 300 days a run used to ask for."""
+    settings, instruments, universe, _, index_token = replay
+    run_day = date(2026, 9, 16)
+    # a hand-built index that loses every other Friday to a holiday: thin, with no gap longer than four days
+    days = [
+        d.date()
+        for d in pd.bdate_range(end="2026-09-23", periods=310)
+        if not (d.weekday() == 4 and d.isocalendar().week % 2)
+    ]
+    closes = trending_closes(len(days), start=20_000.0, daily=0.001)
+    cache = Path(settings.cache_dir)
+    pd.DataFrame(
+        {
+            "date": [f"{d.isoformat()} 00:00:00+05:30" for d in days],
+            "open": closes,
+            "high": closes,
+            "low": closes,
+            "close": closes,
+            "volume": 0,
+        }
+    ).to_csv(cache / f"{index_token}.csv", index=False)
+    wanted = bt.universe_instruments(instruments, universe, settings)
+    candles = bt.ReplayCandles.load(cache, [i.token for i in wanted])
+    candles.as_of = run_day
+    assert len(candles.get(index_token, 200)) < 200 <= len(candles.get(index_token, 260))  # the thin stretch
+
+    run = build((settings, instruments, universe, candles, index_token), run_day, run_day)
+    summary = bt.simulate(run, tmp_path / "out")  # raised "not enough index candles" before the wider request
+
+    (week,) = read_table(tmp_path / "out" / "weekly.csv")
+    assert (week["date"], week["bull"]) == (run_day.isoformat(), "true") and int(week["ranked"]) > 0
+    assert summary["weeks"] == 1
+
+
 def test_a_replay_is_deterministic(replay, tmp_path):
     a = bt.simulate(build(replay, date(2026, 8, 5), date(2026, 9, 9)), tmp_path / "a")
     b = bt.simulate(build(replay, date(2026, 8, 5), date(2026, 9, 9)), tmp_path / "b")

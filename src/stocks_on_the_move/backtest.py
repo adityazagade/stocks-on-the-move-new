@@ -184,7 +184,8 @@ class ReplayCandles:
     def tokens(self) -> set[int]:
         return set(self._frames)
 
-    def get(self, token: int, days: int) -> pd.DataFrame:
+    def get(self, token: int, days: int, *, must_answer: bool = False) -> pd.DataFrame:
+        """``must_answer`` means nothing here: a replay asks nobody, so there is no answer to be missing (ADR-041)."""
         frame = self._frames.get(token)
         if frame is None or self.as_of is None:
             return _empty_frame()
