@@ -52,6 +52,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-045](ADR-045-separate-cut-offs-for-entry-and-for-holding.md) | Separate cut-offs for entry and for holding | Proposed | 2026-12-24 |
 | [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Proposed | 2026-12-24 |
 | [ADR-047](ADR-047-no-size-increase-in-a-holding-the-run-tried-to-exit.md) | No size increase in a holding the run tried to exit | Accepted | 2026-12-25 |
+| [ADR-048](ADR-048-no-buy-of-a-name-sold-the-same-day.md) | No buy of a name sold the same day | Proposed | 2026-12-25 |
 
 ## Writing a new ADR
 
