@@ -35,8 +35,10 @@ The figures are from a replay engine kept outside the repository
 (References). In the harness's own mode it reproduces the harness to the
 rupee on four of the owner's saved runs (final equity 212,718 in both,
 over 2,143 trades); the realistic columns are the same engine with the
-conventions changed. Each figure is the mean of five replays, one per
-weekday. What moves them, largest first:
+conventions changed. All four of those runs were on today's NIFTY 500
+list. None was on the whole exchange, which is the first row of the
+table. Each figure is the mean of five replays, one per weekday. What
+moves them, largest first:
 
 - **Fills on locked days.** A stock locked at its upper band all day has
   buyers and no sellers, and a buy order does not fill. The harness fills
@@ -62,6 +64,13 @@ weekday. What moves them, largest first:
 - **No largest holding.** With the size rebalance switched off in the
   replay, one holding reached 25% of the account against a `MAX_WEIGHT`
   of 10%, and no number in the summary showed it (ADR-043).
+
+The realistic columns carry a fault the engine shares with the live
+pipeline (ADR-047): after a sale refused on a locked day, the size
+rebalance of the same run could add to the holding it had just tried to
+leave. What that did to the ten-year figures was not measured. Over one
+year in the harness it happened once and moved the result by Rs 56
+(Notes).
 
 Read against the owner's saved replays, the harness has two faults that
 the table does not show:
@@ -108,14 +117,34 @@ so its size can be measured inside the harness.
   checks, then refuses a fill on a **locked day**: a run date whose high
   equals its low. A BUY is refused when that price is above the previous
   close, a SELL when it is below. The refusal reason is `locked`, the
-  tables read `SKIP:locked`, the holding or the cash stays, and the next
-  run decides again. `--locked fill` switches the rule off.
-- **A decision reads one number of the run date's candle, its open**,
-  where the live run reads the last price: in the equity behind a size
-  and in the cash test. The locked-day rule reads the high and the low to
-  say whether an order would have filled, not what to order. A test
-  asserts that changing the run date's close or volume changes no
-  decision and no fill of that date.
+  order is written to `refusals.csv` (Report), the holding or the cash
+  stays, and the next run decides again. `--locked fill` switches the
+  rule off.
+- **What the rule stands for.** The order went out at the open, met a
+  book with nobody on the other side, and did not fill. A live run
+  learns that from the empty book or within `FILL_TIMEOUT_SECONDS`, and
+  carries on. The replay does the same: after a refused buy it considers
+  the next candidate, and after a refused sale it has less cash for the
+  buys that follow. A refusal therefore changes the orders after it in
+  the same run, as an unfilled order changes a live run's, and none
+  before it.
+- **What the rule cannot see is the time.** A daily candle does not say
+  when a lock held. The rule reads one price all day as locked when the
+  order went, and a day that opened locked and traded freely later as a
+  fill at the open. Consequences has what each reading costs, and Notes
+  the counts.
+- **A sale refused this way leaves a holding the run wanted out of.**
+  ADR-047 keeps the size rebalance of the same run from adding to it,
+  and is implemented before this rule.
+- **A decision reads the run date's open**, where the live run reads the
+  last price: in the equity behind a size and in the cash test. The
+  locked-day rule reads the high and the low as well, and through a
+  refusal they reach the orders after it. Two tests hold the replay to
+  that. Changing the run date's close or volume changes no decision and
+  no fill of that date. Changing only one name's high and low, so that
+  its day reads as locked, leaves every order before that name's as it
+  was, refuses that one, and changes after it only what the refusal
+  frees or withholds.
 
 **Costs.**
 
@@ -160,24 +189,49 @@ so its size can be measured inside the harness.
   candle that day keeps its last close.
 - **The weekly files keep the close.** `equity.csv` and `weekly.csv` hold
   the values of `equity_daily.csv` on the run dates, whatever the fill.
-  CAGR, volatility and `max_drawdown` are computed from them as today.
+  CAGR, volatility and `max_drawdown` are computed from them.
+- **Return and falls are measured from the cash the replay started
+  with**, where today they are measured from the first weekly mark. That
+  mark is the close of the first run date. It already holds the first
+  day's charges and, with fills at the open, the move from the open to
+  the close of everything bought that morning, so today's figures leave
+  the first day out. `start_equity` becomes the starting cash, and `cagr`
+  the growth from it to the last mark over the same dates as today.
+  `max_drawdown` and `max_drawdown_daily` take the starting cash as their
+  first peak, dated the first run date. `annual_volatility` keeps its
+  definition: it is computed from the changes between weekly marks, and
+  the first day is not a week. `return_over_volatility` moves with
+  `cagr`.
+- `refusals.csv`: one row for every order the run formed and the replay
+  did not fill, with `date`, `side`, `symbol`, `qty`, the intent's
+  `reason`, the `refusal` (`locked`, `no_price`, `no_cash` or another of
+  the live reasons), `price` and `prev_close`. The price is the one the
+  order was tested at, the run date's quote; for `no_price` it is the
+  last close the name is marked at. A buy the pipeline itself passed
+  over for cash never became an order and is not in the file: the
+  replay keeps none of a run's decision tables.
 - `summary.json` gains `max_drawdown_daily`, with a `_peak` and a
   `_trough` date as `max_drawdown` has; `largest_position`, the highest
   share of equity one holding reached at any daily mark, with
-  `largest_position_symbol` and `largest_position_date`; and
-  `cost_per_year`, charges and slippage as a fraction of mean equity.
-  Each field holds one plain value, because the console prints a field
-  as it finds it. Existing fields keep their names and their
-  definitions. Their values change where a holding had no candle on a
-  run date, because the mark does.
+  `largest_position_symbol` and `largest_position_date`;
+  `cost_per_year`, charges and slippage as a fraction of mean equity;
+  and four counts of the rows of `refusals.csv`: `refused_locked_buys`,
+  `refused_locked_sells`, `refused_no_price` and `refused_no_cash`. Each
+  field holds one plain value, because the console prints a field as it
+  finds it. Existing fields keep their names. `start_equity`, `cagr`,
+  `return_over_volatility` and `max_drawdown` change their definition as
+  above. The rest keep theirs: under the old-conventions flags their
+  values change only where a holding had no candle on a run date,
+  because the mark does.
 - **The summary says how it was made.** `fill`, `locked`, `slippage`,
-  `slippage_scale`, `charges` and `weekday` are fields of
-  `summary.json`. `compare` and the console's research page print them
-  as rows, and the console shows the note of each run selected, where
-  today it shows the first one's. A summary without them was written
-  before this ADR and is read as close fills, locked days filled, flat
-  slippage and flat charges. `compare` says so in a line of its own when
-  the summaries it prints were made differently.
+  `slippage_scale`, `charges`, `weekday` and `measured_from` are fields
+  of `summary.json`. `compare` and the console's research page print
+  them as rows, and the console shows the note of each run selected,
+  where today it shows the first one's. A summary without them was
+  written before this ADR and is read as close fills, locked days
+  filled, flat slippage, flat charges, and return measured from the
+  first mark. `compare` says so in a line of its own when the summaries
+  it prints were made differently.
 - `run --weekdays 0,1,2,3,4` replays each weekday into a result directory
   of its own: an ordinary one, under the label with `-mon` to `-fri`
   added, which `compare` and the console open like any other. One more
@@ -211,6 +265,8 @@ of Kite's list.
   measure it and need not take this ADR's table on trust.
 - Two results made differently cannot be read side by side without the
   difference on the page.
+- Every order the replay refuses is in a file with its reason, so what a
+  fill assumption costs can be counted and not only believed.
 - A gap in Kite's history no longer takes a holding out of the account
   for the weeks it lasts.
 - The engine outside the repository becomes a cross-check, not the place
@@ -220,13 +276,21 @@ of Kite's list.
 
 - Summaries written before this change are not comparable with new ones.
   `--fill close --locked fill --slippage flat` reproduces the old
-  conventions, and an old result exactly only where no holding lacked a
-  candle on a run date. Three of the owner's four saved 4.5-year replays
-  held FORCEMOT through its gap and will differ by the mark. Baselines
-  are run again.
-- The locked-day rule is an assumption. Some one-price days do trade, and
-  a daily candle cannot say how much. The rule errs against the strategy
-  when it wants to buy at an upper band or sell at a lower one. The
+  conventions. It reproduces an old result's weekly files and trades
+  exactly only where no holding lacked a candle on a run date, and never
+  the four summary fields that are now measured from the starting cash.
+  Three of the owner's four saved 4.5-year replays held FORCEMOT through
+  its gap and will differ by the mark. Baselines are run again.
+- The locked-day rule is an assumption, and it is wrong in two ways. On
+  a one-price day some shares do trade, a daily candle cannot say how
+  many, and the rule refuses the whole order: that errs against the
+  strategy. On a day that opens locked and trades away from the band
+  later, the replay fills at the open an order that may have waited past
+  `FILL_TIMEOUT_SECONDS`. Which way that errs is not known: the fill is
+  at the day's worst price for the order, and a live run that missed it
+  would have moved on or held another week. In the saved replays such a
+  day is at most 2 of 149 buys and none of 151 sales on the whole
+  exchange, and 7 of 1,081 and 1 of 1,062 on NIFTY 500 (Notes). The
   summary's note says so.
 - The slippage table is a guess with no fill of the owner's behind it.
   `orders.csv` (ADR-019) is where the real figure will come from.
@@ -234,13 +298,25 @@ of Kite's list.
   the flat `SLIPPAGE_PCT`, as in a live run, and tested by the executor
   with the table's rate. In a name the table charges more for, it is
   refused whole as `no_cash` where an order a few shares smaller would
-  have filled.
+  have filled. `refused_no_cash` counts these, together with the new
+  buys an open above the previous close made too dear: the pipeline
+  sizes a new buy at the previous close and the executor tests it at the
+  quote. The one-year measurement in Notes, with close fills and flat
+  slippage, had none.
 - The table cannot be checked trade for trade against the outside
   engine. That engine applies it only with the broker's schedule, and
   sizes such a buy with the table's rate, so it buys the fewer shares.
   ADR-040 keeps the flat cushion in the sizing, so this stays true after
   it. The table has unit tests, and step 6 cross-checks everything else
   with flat slippage.
+- The outside engine is a cross-check only where its conventions are the
+  harness's. It fills a missing close forward for up to ten sessions
+  before it computes an indicator, where the harness computes from the
+  candles a name has, so on a cache with gaps the two can differ with
+  neither at fault. It has been matched to the harness on NIFTY 500
+  only, and its rebalance lacks ADR-047's guard. Step 6 asks for the
+  same trades where every name has complete history, and elsewhere for
+  the cause of each difference.
 - Five weekdays are five replays. The harness runs the whole pipeline for
   every run date: about 1.6 seconds each over the 2,663 names of the
   whole exchange, measured while the machine was also making a plan run.
@@ -338,6 +414,10 @@ by the slippage, as a live fill's average price is (ADR-019).
 
 ## Implementation Plan
 
+ADR-047 is implemented first. The locked-day rule lets a replay refuse a
+sale, and without that guard the rebalance of the same run can add to
+the holding.
+
 1. **Pin today's output first**, one commit, before anything else
    changes: a replay over a hand-built cache in which every holding has
    a candle on every run date, with its `equity.csv`, `weekly.csv`,
@@ -345,42 +425,64 @@ by the slippage, as a live fill's average price is (ADR-019).
    fixture.
 2. **Fills, costs and the account**, one commit: the quote by `--fill`
    and the last close for a name with no candle, `ReplayExecutor` with
-   the locked-day rule, the rate on the fill and the cash test on it,
-   `--cash`, the flags in `params.json` and in `summary.json`. Tests:
-   the open is quoted; a holding with no candle is valued at its last
-   close and an order in it refused; a day locked up refuses the buy and
-   fills the sell, and the mirror image; each edge of the slippage
-   table; a buy the cash covers before slippage and not after is
-   refused, and no rate is booked twice; the run date's close and volume
-   change nothing; a replay with no cash stops; and
-   `--fill close --locked fill --slippage flat` reproduces the pinned
-   files, and the pinned fields of the summary, byte for byte.
-3. **Daily marks and the new summary fields**, one commit, with tests on
-   a hand-built series that includes a holding with a missing day, and
-   one that the weekly rows are the daily rows of the run dates.
+   the locked-day rule, `refusals.csv` and its counts, the rate on the
+   fill and the cash test on it, `--cash`, the flags in `params.json`
+   and in `summary.json`. Tests: the open is quoted; a holding with no
+   candle is valued at its last close and an order in it refused; a day
+   locked up refuses the buy and fills the sell, and the mirror image; a
+   holding whose exit is refused on a day locked down, on a rebalance
+   date, is not added to; each edge of the slippage table; a buy the
+   cash covers before slippage and not after is refused, and no rate is
+   booked twice; the run date's close and volume change nothing; one
+   name's high and low change that name's order and, after it, only what
+   the refusal frees or withholds; every refused order is a row of
+   `refusals.csv` and the counts agree with the rows; a replay with no
+   cash stops; and `--fill close --locked fill --slippage flat`
+   reproduces the pinned files, and the pinned fields of the summary,
+   byte for byte.
+3. **Daily marks, the starting cash and the new summary fields**, one
+   commit, with tests on a hand-built series that includes a holding
+   with a missing day, one that the weekly rows are the daily rows of
+   the run dates, and one that a fall on the first day is in `cagr` and
+   in both falls. The pinned summary is regenerated in this commit. Of
+   the fields it had, only `start_equity`, `cagr`,
+   `return_over_volatility`, `max_drawdown` and the dates of its peak
+   and its trough may differ in the diff.
 4. **Weekdays, benchmarks, `compare` and the console**, one commit, with
    tests that a five-weekday result opens in `compare` and in the
    console, and that both show two summaries made differently as such.
 5. **Docs**: the backtest section of `ONBOARDING.md`, the paragraph in
    `README.md`, the module docstring.
 6. **Validation before Implemented.** Suite green, `uv run ty check`
-   clean. Then three replays on the owner's warm cache, with `RUNS_DIR`
-   pointed at a scratch directory so that nothing of the account is read
-   or written, and their results put to the owner:
+   clean. Then four comparisons on the owner's warm cache, with
+   `RUNS_DIR` pointed at a scratch directory so that nothing of the
+   account is read or written, and their results put to the owner:
    - A configuration in which no holding lacked a candle (the saved
      NIFTY 500 one-year run, or the 4.5-year NIFTY 500 run with 12
      positions), on the code before this ADR and on the code after it
-     with the old-conventions flags: the weekly files, the trades and
-     the old summary fields are identical.
+     with the old-conventions flags: the weekly files and the trades
+     are identical, and so is every old summary field once the four
+     measured from the start are recomputed from the first mark by the
+     code before this ADR.
    - The same pair for a configuration that held FORCEMOT through its
      gap. The difference is the mark's, in those 15 weeks and in what
      follows from them. It is reported, and not expected to be nothing.
-   - One variant with open fills, the locked-day rule and
-     `--slippage flat`, over a range the cache holds (the saved runs
-     start on 2022-07-06), against the outside engine run the same way
-     over the same dates with its last-close mark on: the same trades,
-     and the same final equity to the rupee. A difference is a bug in
-     one of them and is found before this ADR closes.
+   - **Against the outside engine, where the two can agree.** One
+     variant with open fills, the locked-day rule and `--slippage flat`,
+     over a range the cache holds (the saved runs start on 2022-07-06),
+     on a copy of the cache without the 193 names that lack a session,
+     so that every name has complete history. Most of the whole
+     exchange's locked days remain: of the 14 orders the rule refused in
+     the one-year measurement in Notes, 11 were in such names. The
+     engine is brought to the same rules first, outside this repository:
+     its last-close mark on, and ADR-047's guard in its rebalance. The
+     same trades, and the same final equity to the rupee. A difference
+     here is a bug in one of them or a convention this ADR has not
+     named, and it is found and written down before the ADR closes.
+   - **The same variant on the whole cache.** The two are expected to
+     differ where a name has a gap. Each difference is traced to its
+     first differing trade and given a cause in this ADR's
+     Implementation Status. One without a cause blocks the ADR.
 
    An earlier start needs a longer `warm`. ADR-041, which a replay needs
    to cross the thin dates of 2019-2020, is in.
@@ -390,7 +492,8 @@ by the slippage, as a live fill's average price is (ADR-019).
 - ADR-023 (the harness), ADR-019 (`orders.csv`), ADR-037 (the live run
   decides on the day before, as the replay does), ADR-039 (the companies
   Kite no longer lists), ADR-040 (the charge schedule), ADR-041 (the
-  index read a long replay needs)
+  index read a long replay needs), ADR-047 (no size increase in a
+  holding the run tried to exit, a prerequisite of the locked-day rule)
 - `src/stocks_on_the_move/backtest.py` (`ReplayBroker.ltp`, `simulate`,
   `metrics`, `find_summary`, `compare_table`, `SUMMARY_NOTE`),
   `execution.py` (`Executor`, `PlanExecutor`, `_sendable`, `live_value`,
@@ -399,10 +502,11 @@ by the slippage, as a live fill's average price is (ADR-019).
 - The research kit beside this checkout,
   `../stocks-on-the-move-research/`: `REPORT.md` sections 4 and 12.1 for
   the tables, `research/rs_sim.py` for the engine and its locked-day,
-  slippage and last-close rules, `research/validate_vs_harness.py` for
-  the comparison with this harness
-- The counts in Context: the saved replays under `runs/backtests/` and
-  the candle cache, as they stood on 2026-12-25
+  slippage and last-close rules, `research/rs_data.py`
+  (`compute_indicators`) for its forward fill of a missing close,
+  `research/validate_vs_harness.py` for the comparison with this harness
+- The counts in Context and in Notes: the saved replays under
+  `runs/backtests/` and the candle cache, as they stood on 2026-12-25
 
 ## Notes
 
@@ -434,10 +538,75 @@ against the code and the owner's saved replays. What changed:
 - **The DP charge waits for ADR-040**, and with it the realistic columns
   of Context. The draft did not say so.
 
+Revised again on 2026-12-25, still before acceptance, after an outside
+review of that revision. Each of its five findings was checked against
+the code and holds. What changed:
+
+- **What the locked-day rule assumes is written down**, with both ways
+  it can be wrong and their counts. The revision said the rule decides
+  whether an order fills and not what to order. That was false: a
+  refusal changes the orders after it in the same run.
+- **ADR-047 is a prerequisite.** A refused exit could be followed, in
+  the same run, by a rebalance buy of the same holding. The reviewer
+  showed it and a second reproduction confirmed it. The fault is the
+  live pipeline's, so the fix has an ADR of its own.
+- **Return and falls are measured from the starting cash.** The
+  revision kept the first weekly mark, which leaves the first day out.
+- **`refusals.csv` and four counts in the summary.** The revision
+  recorded fills only, so a refused order left no trace.
+- **The engine cross-check asks for the same trades only where every
+  name has complete history**, and for a cause for each difference
+  elsewhere. The revision asked for the same trades on the whole cache,
+  where the engine's forward fill of a missing close makes them differ.
+- **Context says what the engine was matched on**, NIFTY 500 only, and
+  that its realistic columns carry the fault of ADR-047.
+
+The locked-day rule's timing, counted on the run-date candles of the
+fills of two saved replays. Those replays filled at the close, so the
+table counts days of each shape and not fills this ADR would make:
+
+| | Every NSE equity, one year | NIFTY 500, 2022-2026 |
+| --- | --- | --- |
+| Buys | 149 | 1,081 |
+| ... one price all day, above the previous close | 4 | 0 |
+| ... opened at the day's high above the previous close, lower later | 8 | 52 |
+| ... of those, opened at a band | 2 | 7 |
+| Sales | 151 | 1,062 |
+| ... one price all day, below the previous close | 5 | 0 |
+| ... opened at the day's low below the previous close, higher later | 6 | 17 |
+| ... of those, opened at a band | 0 | 1 |
+
+The rule refuses the second and the sixth row. "At a band" is an open
+within 0.06 of a percentage point, plus one tick of Rs 0.05, of 2, 5, 10
+or 20% from the previous close. A name's band on a past date is not in
+the candles, so the fourth and the eighth row are an upper limit on the
+opening locks the rule lets through.
+
+The rule in the harness as it stands, measured in a scratch copy of the
+process with nothing in the repository changed: one year of every NSE
+equity, 2025-12-17 to 2026-12-16, with close fills. Without the rule the
+process reproduced the saved replay's 300 trades exactly.
+
+| | Trades | Final equity |
+| --- | --- | --- |
+| The harness as it is | 300 | Rs 97,266 |
+| With the locked-day rule | 296 | Rs 95,810 |
+| With the rule and ADR-047's guard | 295 | Rs 95,866 |
+
+The rule refused 14 orders: 6 new buys, 6 exits and 2 rebalance sales.
+One refused exit was followed by a rebalance buy of the same holding,
+which the guard stops. Context counts fewer, 4 buys and 5 sales, because
+it counts the trades the saved replay made. A replay with the rule
+refuses more: a refused order is decided again at the next run, and
+four names were refused on two run dates.
+
 What we do not know:
 
 - **How much of a locked day trades.** The rule treats all of it as
   untradable in the direction of the lock.
+- **What the engine's top-up of a refused exit did to the realistic
+  columns of Context.** Over one year in the harness it was one trade
+  and Rs 56. The ten-year replays were not run again.
 - **What the owner's orders slip by.** No live fill exists yet: the
   trades ledger is empty.
 - **Whether a gap in Kite's history is days without a trade or days
@@ -457,3 +626,8 @@ Put to the owner:
 2. **Five weekdays as an option, not the default.** It keeps a plain
    `run` as quick as it is today; a strategy ADR that cites the harness
    would be expected to cite the five.
+3. **No stricter locked-day mode.** A third value of `--locked` could
+   also refuse an order whose day opened at a band against it. The
+   Decision leaves it out: the counts above are small, and without the
+   bands of the day the test would also refuse an ordinary gap that
+   happens to be 5%.
