@@ -1,8 +1,8 @@
 # ADR-048: No buy of a name sold the same day
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-25
-- **Last Updated**: 2026-12-25
+- **Last Updated**: 2026-12-27
 - **Author**: Aditya Zagade
 
 ## Context
@@ -215,6 +215,10 @@ Sell for a withdrawal only what the rebalance would trim.
   <https://support.zerodha.com/category/account-opening/resident-individual/ri-charges/articles/brokerage-charged-for-partial-delivery>
   (read 2026-12-25)
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-27, as written. Not yet built.
+
 ## Notes
 
 - Found by an outside review of ADR-040 on 2026-12-25, which reproduced
@@ -231,9 +235,11 @@ What we do not know:
 - **Whether a second run of a day has ever bought back.** Not looked
   for; the trades ledger holds no row yet.
 
-Put to the owner:
+The questions put to the owner, and how acceptance left them:
 
-1. **The ledger's rows, or this run's alone.** The Decision reads the
-   ledger, so that a second run of the day is covered. Reading only the
-   run's own rows is smaller and leaves that case open.
-2. **A switch or not.** The Decision has none, as ADR-047 has none.
+1. **The ledger's rows, or this run's alone.** Reading only the run's
+   own rows was smaller and left a second run of the day open.
+   Accepted as the Decision has it: the ledger's rows of the date and
+   the run's own.
+2. **A switch or not.** The Decision has none, as ADR-047 has none, and
+   the owner accepted it without one.
