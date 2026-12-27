@@ -818,7 +818,67 @@ after that morning's orders.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, after three reviews and the
-owner's answers to the twelve questions in Notes. Not yet built.
+owner's answers to the twelve questions in Notes. Steps 1 and 2 of
+eight are done. The ADR stays Accepted until step 8.
+
+**Step 1.** ADR-038 is Implemented.
+
+**Step 2, fetch and coverage.** `nse_history.py` with its `fetch`
+command, the setting `NSE_FILES_DIR`, the ignore rule for `.cache_nse/`
+and `tests/test_nse_history.py`. Files are kept as
+`prices/YYYYMMDD_old.zip`, `prices/YYYYMMDD_new.zip` and
+`bundles/YYYYMMDD.zip`, each written under a temporary name and renamed
+once every member of the zip reads.
+
+What the build settled that the Decision left open:
+
+- **The day's state is a rule here; what a file holds comes with step
+  3.** `day_state` takes what was found of the price file and of the
+  bundle and gives one of the four states, tested for all thirty
+  pairs. Whether a price file holds a kept row, and how many index
+  rows a bundle holds, need the readers of step 3. So `coverage.csv`
+  has its writer and no `build` to call it yet.
+- **A bundle with more than one index row is `unreadable`.**
+- **A "no such file" stands only for a day seven days old when asked.**
+  For a younger day it is asked again on the next fetch: a file
+  published late must not become a holiday, which `build` would not
+  refuse. `--to` defaults to yesterday and refuses today.
+- **Both price paths are asked for the 187 days they share**,
+  2024-01-01 to 2024-07-05, so that the two formats can be compared
+  on real days. The old path is never asked for a later day: it hangs
+  there. The first fetch is 12,595 requests, not the 12,400 of
+  Consequences.
+- **The fetch has its own log**, `fetch_log.csv`, beside the files and
+  outside `store/`. When a file came is kept out of `coverage.csv`,
+  which the manifest digests.
+- **Ten files failing in a row end the fetch**, each after three
+  attempts. The same command picks up where it stopped.
+- **`fetch --again`** asks once more for every file of its range that
+  is not in hand, whatever the archive said before. It is for a day
+  whose two files do not agree.
+- **The command loads the settings as the others do**, so it is run
+  with `--env-file .env`. It reads `NSE_FILES_DIR` and the log level.
+  A test holds that the module imports neither the broker nor Kite,
+  and that nothing else in the package imports the module.
+
+Checked against the archive on 2026-12-27, in twenty-five requests
+over ten days, into a scratch directory:
+
+- A day with no session answers 404 on all three paths, at once.
+- The two days on which only gold funds traded, 2010-05-16 and
+  2012-11-11, have a price file of 7 and of 14 rows and a bundle with
+  no index row. With no kept row the rule calls each a `holiday`.
+- Five of six files kept are, byte for byte, the copies the research
+  kit holds. The sixth, the old-format price file of 2024-07-05, is a
+  different zip of the same CSV: the member's digest is equal and its
+  timestamp is two seconds apart. The archive serves more than one
+  zip of a file. Nothing may take the digest of a zip; the manifest
+  takes it of the store's own files.
+
+Suite: 642 pass, 40 of them new. Twelve faults put into the module one
+at a time each fail a test.
+
+Not done: the fetch itself, which is the owner's to run.
 
 ## Notes
 

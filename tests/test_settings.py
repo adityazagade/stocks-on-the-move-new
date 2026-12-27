@@ -63,6 +63,7 @@ def test_defaults_match_the_former_module_constants():
     assert (s.cash_ledger_file, s.trades_ledger_file) == ("runs/cash_ledger.csv", "runs/trades_ledger.csv")
     assert (s.state_file, s.runs_dir) == ("runs/strategy_state.json", Path("runs"))
     assert s.cache_dir == Path(".cache_candles")
+    assert s.nse_files_dir == Path(".cache_nse")  # ADR-039
     assert (s.kite_redirect_port, s.kite_open_browser, s.kite_forget_session) == (8765, True, False)
     assert s.kite_session_file == Path.home() / ".config" / "stocks-on-the-move" / "kite_session.json"
 
@@ -115,7 +116,8 @@ def test_candles_and_quotes_have_their_own_intervals():
 
 
 def test_paths_expand_the_home_directory(tmp_path):
-    s = build(kite_session_file="~/x/kite.json", cache_dir="~/y")
+    s = build(kite_session_file="~/x/kite.json", cache_dir="~/y", nse_files_dir="~/z")
+    assert s.nse_files_dir == Path.home() / "z"
     assert s.kite_session_file == Path.home() / "x" / "kite.json"
     assert s.cache_dir == Path.home() / "y"
 

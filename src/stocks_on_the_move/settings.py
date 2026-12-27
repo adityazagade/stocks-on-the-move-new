@@ -266,6 +266,13 @@ class Settings(BaseSettings):
         "strategy_state.json", "The run's own state (ADR-027): the date of the last size rebalance."
     )
     cache_dir: Path = Field(Path(".cache_candles"), description="Per-instrument daily-candle cache; regenerable.")
+    nse_files_dir: Path = Field(
+        Path(".cache_nse"),
+        description=(
+            "NSE's daily price files and PR bundles, and the backtest store built from them (ADR-039): "
+            "about 2 GB, ignored by git, regenerable. No run reads it."
+        ),
+    )
 
     @field_validator("*", mode="before")
     @classmethod
@@ -278,7 +285,7 @@ class Settings(BaseSettings):
     def _upper_level(cls, value: Any) -> Any:
         return value.upper() if isinstance(value, str) else value
 
-    @field_validator("kite_session_file", "cache_dir", "runs_dir")
+    @field_validator("kite_session_file", "cache_dir", "nse_files_dir", "runs_dir")
     @classmethod
     def _expand_user(cls, value: Path) -> Path:
         return value.expanduser()
@@ -400,7 +407,16 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Logging", ("log_level",)),
     (
         "Files",
-        ("runs_dir", "portfolio_file", "out_file", "cash_ledger_file", "trades_ledger_file", "state_file", "cache_dir"),
+        (
+            "runs_dir",
+            "portfolio_file",
+            "out_file",
+            "cash_ledger_file",
+            "trades_ledger_file",
+            "state_file",
+            "cache_dir",
+            "nse_files_dir",
+        ),
     ),
 )
 
