@@ -912,7 +912,7 @@ def same_issuer(one: str, other: str) -> bool:
 
 @dataclass(frozen=True)
 class Overrides:
-    """What ``docs/nse-overrides.csv`` settles: links, pairs never to link, an index row, a price paid."""
+    """What ``docs/nse-overrides.csv`` settles: links, pairs never to link, an index row, a price, a record."""
 
     links: tuple[SymbolChange, ...] = ()
     unlinked: frozenset[tuple[str, str]] = frozenset()
@@ -920,6 +920,8 @@ class Overrides:
     index: Mapping[date, IndexRow] = field(default_factory=dict)
     # the rupees paid for one rights share, by the symbol and the ex-date of the rights record
     paid: Mapping[tuple[str, date], Fraction] = field(default_factory=dict)
+    # the owner's records: an action NSE's records miss, a record that came late, the true date of one
+    records: tuple[Record, ...] = ()
 
 
 def _owner_index(when: str, name: str, other: str, value: str, where: str) -> tuple[date, IndexRow]:
@@ -953,6 +955,23 @@ def _owner_paid(when: str, symbol: str, other: str, value: str, where: str) -> t
     return (symbol, ex), Fraction(value)
 
 
+def _owner_record(when: str, symbol: str, other: str, value: str, where: str) -> Record:
+    """A ``record`` row of the owner's table: what NSE's record would say, and the date it is true of."""
+    try:
+        ex = date.fromisoformat(when)
+    except ValueError:
+        raise Unreadable(f"{where}: a record needs the ex-date it takes effect from, as YYYY-MM-DD") from None
+    if not symbol or other:
+        raise Unreadable(f"{where}: a record names its symbol, and nothing under other")
+    terms = parse_purpose(value, printed=False)
+    if not terms.capital or terms.unread:
+        raise Unreadable(
+            f"{where}: a record says under value what NSE's would, and all of it must read: BONUS 1:1, "
+            "FV SPLIT RS 10 TO RS 2, RIGHTS 1:5 @ PREMIUM RS 90, DEMERGER"
+        )
+    return Record(date.min, symbol, ex, " ".join(value.upper().split()), terms, owner=True)
+
+
 def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
     """The owner's rows: ``link`` makes ``other`` the company ``symbol`` goes on as, from the row's date.
 
@@ -960,14 +979,17 @@ def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
     NIFTY 50's open, high, low and close, under ``value``, for a session
     whose bundle the archive lacks. ``paid`` gives the rupees paid for one
     share of the rights issue that ``symbol`` has a record of for that
-    ex-date. Nothing in this file is passed over: a row of a kind not known
-    here, one with no source or a date that does not read is an error, and
-    nothing is built.
+    ex-date. ``record`` is a record of the owner's, with under ``value`` the
+    wording NSE's would carry: an action NSE's records miss, one whose
+    record came late, or the true date of one. Nothing in this file is
+    passed over: a row of a kind not known here, one with no source or a
+    date that does not read is an error, and nothing is built.
     """
     links: list[SymbolChange] = []
     unlinked: set[tuple[str, str]] = set()
     index: dict[date, IndexRow] = {}
     paid: dict[tuple[str, date], Fraction] = {}
+    records: list[Record] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
         rows = list(csv.reader(handle))
     if not rows or tuple(cell.strip() for cell in rows[0]) != OVERRIDE_COLUMNS:
@@ -994,6 +1016,17 @@ def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
                 raise Unreadable(f"{where}: a second price paid for {key[0]} on {key[1]}")
             paid[key] = price
             continue
+        if kind == "record":
+            record = _owner_record(when, symbol, other, value, where)
+            for other_record in records:
+                near = abs((record.ex - other_record.ex).days) <= REDATED_WITHIN
+                if near and (record.symbol, record.said) == (other_record.symbol, other_record.said):
+                    raise Unreadable(
+                        f"{where}: a second record of {record.symbol} that says what the one of {other_record.ex} "
+                        f"says, within {REDATED_WITHIN} days of it: one record has one date"
+                    )
+            records.append(record)
+            continue
         if not symbol or not other or symbol == other:
             raise Unreadable(f"{where}: a {kind or 'row'} names the new symbol and, under other, the old one")
         if kind == "no_link":
@@ -1005,7 +1038,7 @@ def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
                 raise Unreadable(f"{where}: a link needs the date it holds from, as YYYY-MM-DD") from None
         else:
             raise Unreadable(f"{where}: this build does not know the kind {kind!r}")
-    return Overrides(tuple(links), frozenset(unlinked), index, paid)
+    return Overrides(tuple(links), frozenset(unlinked), index, paid, tuple(records))
 
 
 class Identity:
@@ -1270,15 +1303,16 @@ class Terms:
         return self.split is not None or self.bonus is not None or self.rights is not None or self.scheme
 
 
-def parse_purpose(text: str) -> Terms:
+def parse_purpose(text: str, *, printed: bool = True) -> Terms:
     """Read a record's wording in any of the ways NSE has written it.
 
     NSE prints 25 characters and cuts the rest. A ratio cut short is caught
     at the open, where the count factor is tested. A premium has no test:
     one that ends where the field ends is not taken, as "PREM  RS 4" was
-    printed for a premium of Rs 45.
+    printed for a premium of Rs 45. ``printed`` is false for a wording the
+    owner wrote: nothing cut it.
     """
-    filled = len(text.strip()) >= PURPOSE_WIDTH
+    filled = printed and len(text.strip()) >= PURPOSE_WIDTH
     text = " ".join(text.upper().split())
     unread: list[str] = []
     split = bonus = None
@@ -1433,24 +1467,43 @@ def count_test(ratio: float, factor: float, *, scheme: bool = False) -> bool:
 ActionStatus = Literal[
     "ok", "wording", "conflict", "count_test", "no_premium", "premium_cut", "no_face_value", "no_open"
 ]
-NoteKind = Literal["unread", "no_ex_date", "late", "repeat", "withdrawn", "first_session", "no_records"]
+NoteKind = Literal[
+    "unread", "no_ex_date", "late", "repeat", "withdrawn", "overridden", "not_traded", "first_session", "no_records"
+]
+# What a wording that did not read looked like, by the kind of change the owner's record would settle.
+_UNREAD_KIND = {"split": "split", "consolidation": "split", "face value": "split", "bonus": "bonus", "rights": "rights"}
 Said = tuple[Fraction | None, Fraction | None, tuple[int, int, Fraction | None] | None, bool, str]
 
 
 @dataclass(frozen=True)
 class Record:
-    """A record with the date of the first bundle that carried it."""
+    """A record with the date of the first bundle that carried it.
+
+    ``owner`` marks a row of the owner's table. It is held from the first
+    session, so it is never late, and it stands over NSE's records: over
+    another ratio of its kind on its session, and over a record that says
+    the same, for its date or another. It takes effect on its date and on
+    no later session, and is put to the count test as any other.
+    """
 
     published: date
     symbol: str
     ex: date
     purpose: str
     terms: Terms
+    owner: bool = False
 
     @property
     def said(self) -> Said:
         """What it says, apart from its date: two records that say the same are one, whatever the wording."""
         return (self.terms.split, self.terms.bonus, self.terms.rights, self.terms.scheme, self.terms.unread)
+
+
+def _said[T](records: Iterable[Record], of: Callable[[Terms], T | None]) -> set[T]:
+    """What records say of one kind of change: the owner's word alone, where the owner has given one."""
+    given = [(of(record.terms), record.owner) for record in records]
+    owned = {value for value, owner in given if owner and value is not None}
+    return owned or {value for value, _ in given if value is not None}
 
 
 @dataclass(frozen=True)
@@ -1512,10 +1565,16 @@ class Actions:
     A record names a symbol. Which company that is, is asked on each session
     and not when the record is published: by its ex-date the company may
     trade under another symbol, or the symbol may not have traded yet.
+
+    ``owned`` are the owner's records, held from the first session. One
+    takes effect at the open of the session of its date, where its company
+    trades that day, and is tested there. The owner has checked the date:
+    a row whose company does not trade on it makes no action on a later
+    session, where nothing would test a rights issue or a scheme.
     """
 
-    def __init__(self, paid: Mapping[tuple[str, date], Fraction] | None = None) -> None:
-        self._held: list[_Held] = []
+    def __init__(self, paid: Mapping[tuple[str, date], Fraction] | None = None, owned: Iterable[Record] = ()) -> None:
+        self._held: list[_Held] = [_Held(record) for record in owned]
         self._seen: set[tuple[str, date | None, str]] = set()  # each record as NSE worded it
         self._told: set[tuple[str, date, Said]] = set()  # and by what it says: another wording counts once
         self._last: dict[int, tuple[date, float]] = {}  # each company's last session and its close
@@ -1529,6 +1588,12 @@ class Actions:
         """The records whose company has not traded on or after the ex-date, as far as the files go."""
         held = [held.record for held in self._held if held.state == "waiting"]
         return sorted(held, key=lambda record: (record.ex, record.symbol, record.purpose))
+
+    def idle(self) -> list[Record]:
+        """The owner's records that have made no action: the company did not trade on the date, or first traded then."""
+        acted = {record for action in self.actions for record in action.records if record.owner}
+        idle = [held.record for held in self._held if held.record.owner and held.record not in acted]
+        return sorted(idle, key=lambda record: (record.ex, record.symbol, record.purpose))
 
     def unpriced(self) -> list[tuple[str, date]]:
         """The owner's prices that have met no rights record: none of that ex-date has taken effect for the company."""
@@ -1561,8 +1626,15 @@ class Actions:
         """Establish at the open each action whose company trades today, then keep each company's close."""
         due: dict[int, list[_Held]] = {}
         for held in self._held:
-            company = company_of(held.record.symbol) if held.state == "waiting" else None
-            if company is not None and company in rows and held.record.ex <= day:
+            if held.state != "waiting":
+                continue
+            record = held.record
+            if record.owner and record.ex < day:  # its date has passed, and its company did not trade on it
+                held.state = "unresolved"
+                self.notes.append(RecordNote(day, "not_traded", record.symbol, record.ex, record.purpose))
+                continue
+            company = company_of(record.symbol)
+            if company is not None and company in rows and record.ex <= day:  # the owner's: on its date alone
                 due.setdefault(company, []).append(held)
         for company in sorted(due):
             records = sorted((held.record for held in due[company]), key=lambda r: (r.ex, r.published, r.purpose))
@@ -1589,9 +1661,22 @@ class Actions:
         records: list[Record],
         price: Fraction | None = None,
     ) -> Action:
-        splits = {record.terms.split for record in records if record.terms.split is not None}
-        bonuses = {record.terms.bonus for record in records if record.terms.bonus is not None}
-        rights = {record.terms.rights for record in records if record.terms.rights is not None}
+        splits = _said(records, lambda terms: terms.split)
+        bonuses = _said(records, lambda terms: terms.bonus)
+        rights = _said(records, lambda terms: terms.rights)
+        # A wording of NSE's that did not read holds the action open, unless the owner's record says that kind.
+        settled = {
+            kind
+            for record in records
+            if record.owner
+            for kind, value in (
+                ("split", record.terms.split),
+                ("bonus", record.terms.bonus),
+                ("rights", record.terms.rights),
+            )
+            if value is not None
+        }
+        unread = {_UNREAD_KIND[part] for record in records for part in record.terms.unread.split("+") if part}
         # With the owner's price paid, two records that differ in their premium alone are one offer.
         offers = {(new, held) for new, held, _ in rights} if price is not None else rights
         scheme = any(record.terms.scheme for record in records)
@@ -1603,7 +1688,7 @@ class Actions:
         status: ActionStatus = "ok"
         if row.open <= 0:
             status = "no_open"
-        elif any(record.terms.unread for record in records):
+        elif unread - settled:
             status = "wording"
         elif len(splits) > 1 or len(bonuses) > 1 or len(offers) > 1:
             status = "conflict"
@@ -1682,6 +1767,20 @@ class Actions:
         def same_company(symbol: str) -> bool:
             return symbol == record.symbol or (company is not None and company_of(symbol) == company)
 
+        mine = [
+            held.record
+            for held in self._held
+            if held.record.owner
+            and held.record.said == record.said
+            and abs((held.record.ex - record.ex).days) <= REDATED_WITHIN
+            and same_company(held.record.symbol)
+        ]
+        if mine:  # the owner's record says the same: it stands, and this one makes no action of its own
+            true = str(min(owned.ex for owned in mine))
+            self.notes.append(
+                RecordNote(record.published, "overridden", record.symbol, record.ex, record.purpose, true)
+            )
+            return
         twins = [
             held
             for held in self._held
@@ -1730,6 +1829,8 @@ class Built:
     candles: int = 0  # the rows of the candle files: one for each company on each session it traded
     # the owner's prices paid, dated in the range, that met no rights record: its symbol and its ex-date
     unused_paid: tuple[tuple[str, date], ...] = ()
+    # the owner's records, dated in the range, that made no action: no trade that day, or the company's first
+    unused_records: tuple[Record, ...] = ()
     manifest: str = ""  # the digest of the manifest of the store it wrote: what a result names its store by
 
     @property
@@ -1872,13 +1973,18 @@ def _decimal(value: float | None) -> str:
     return "" if value is None else f"{value:.10g}"
 
 
+def _first_in(record: Record) -> str:
+    """The date of the first bundle that carried a record; ``owner`` for a row of the owner's table."""
+    return "owner" if record.owner else record.published.isoformat()
+
+
 def _read_from(action: Action) -> list[str]:
     """What an action was read from: each record with its ex-date and the date of the first bundle that had it.
 
     The owner's price paid is written after them, in the same form, with
     ``owner`` where a record's first bundle goes.
     """
-    said = [f"{record.ex} {record.purpose} ({record.published})" for record in action.records]
+    said = [f"{record.ex} {record.purpose} ({_first_in(record)})" for record in action.records]
     if action.owner_paid and action.paid is not None:
         ex = min(record.ex for record in action.records if record.terms.rights is not None)
         said.append(f"{ex} PRICE PAID {_decimal(float(action.paid))} (owner)")
@@ -1933,7 +2039,7 @@ def write_waiting(path: Path, records: Iterable[Record]) -> None:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(WAITING_COLUMNS)
         for record in records:
-            writer.writerow([record.ex.isoformat(), record.symbol, record.purpose, record.published.isoformat()])
+            writer.writerow([record.ex.isoformat(), record.symbol, record.purpose, _first_in(record)])
 
 
 def build(
@@ -1962,7 +2068,7 @@ def build(
     log = read_log(files_dir / LOG_FILE)
     settled = overrides or Overrides()
     identity = Identity([*changes, *settled.links], settled.unlinked)
-    actions = Actions(settled.paid)
+    actions = Actions(settled.paid, settled.records)
     candles = Candles()
     coverage: list[CoverageRow] = []
     index: list[tuple[date, IndexRow]] = []
@@ -2004,6 +2110,7 @@ def build(
         waiting=tuple(actions.waiting()),
         candles=candles.rows,
         unused_paid=tuple(key for key in actions.unpriced() if start <= key[1] <= end),
+        unused_records=tuple(record for record in actions.idle() if start <= record.ex <= end),
     )
     if refused and not allow_gaps:
         write_coverage(files_dir / REFUSED_FILE, coverage)
@@ -2247,6 +2354,26 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
             row.price,
             row.bundle,
         )
+    for record in built.unused_records:
+        logger.warning(
+            "The record of %s on %s in %s (%s) makes no action: its company does not trade that day under a symbol "
+            "known by then, or that is its first session in the files",
+            record.symbol,
+            record.ex,
+            OVERRIDES_TABLE,
+            record.purpose,
+        )
+    for action in built.actions:
+        if action.status != "ok" and any(record.owner for record in action.records):
+            logger.warning(
+                "The owner's record of %s on %s in %s is not established: %s, at an open of %s after a close of %s",
+                action.symbol,
+                action.session,
+                OVERRIDES_TABLE,
+                action.status,
+                _decimal(action.open),
+                _decimal(action.last_close),
+            )
     for symbol, ex in built.unused_paid:
         logger.warning(
             "The price paid for %s on %s in %s is not used: no rights record of that ex-date has taken effect "

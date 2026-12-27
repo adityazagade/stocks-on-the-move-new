@@ -1572,6 +1572,28 @@ def test_an_override_row_gives_the_index_of_a_day_under_any_of_its_three_names(t
     assert len(read.links) == 1 and read.unlinked == frozenset() and read.paid == {}
 
 
+def test_an_override_row_gives_a_record_of_the_owners_in_the_wording_nse_would_print(tmp_path):
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "record,2023-09-28,HAL,,FV SPLIT RS 10 TO RS 5,the exchange's circular\n"
+        "record, 2012-02-15 , SYMPHONY ,,  fv split rs 10   to rs 2 ,the same\n"
+        "record,2022-04-12,AURUM,,RIGHTS 10:21 @ PREMIUM RS 45,a wording of 28 characters: nothing cut it\n"
+        "record,2023-11-28,HAL,,FV SPLIT RS 10 TO RS 5,sixty-one days on: another record\n"
+        "record,2023-09-28,HAL,,BONUS 1:1,another thing said of the same day\n"
+        "record,2023-09-28,MARSHALL,,FV SPLIT RS 10 TO RS 5,another symbol\n"
+    )
+    read = nh.read_overrides(path)
+    assert [(r.symbol, r.ex, r.purpose, r.owner, r.published) for r in read.records[:3]] == [
+        ("HAL", date(2023, 9, 28), "FV SPLIT RS 10 TO RS 5", True, date.min),
+        ("SYMPHONY", date(2012, 2, 15), "FV SPLIT RS 10 TO RS 2", True, date.min),
+        ("AURUM", date(2022, 4, 12), "RIGHTS 10:21 @ PREMIUM RS 45", True, date.min),
+    ]
+    assert [r.terms.split for r in read.records[:2]] == [F(1, 2), F(1, 5)]
+    assert read.records[2].terms.rights == (10, 21, F(45)) and not read.records[2].terms.cut
+    assert len(read.records) == 6 and read.paid == {} and read.links == ()
+
+
 def test_an_override_row_gives_the_price_paid_for_a_rights_share_by_the_records_symbol_and_ex_date(tmp_path):
     path = tmp_path / "overrides.csv"
     path.write_text(
@@ -1639,6 +1661,27 @@ def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
             "line 3: a second index row",
         ),
         ("HEAD\npaid,2010-01-15,RELIGARE,,355,\n", "line 2: a row names its source"),
+        ("HEAD\nrecord,2023-09-28,HAL,,BONUS 1:1,\n", "line 2: a row names its source"),
+        ("HEAD\nrecord,28-09-2023,HAL,,BONUS 1:1,a\n", "line 2: a record needs the ex-date it takes effect from"),
+        ("HEAD\nrecord,,HAL,,BONUS 1:1,a\n", "line 2: a record needs the ex-date"),
+        ("HEAD\nrecord,2023-09-28,,,BONUS 1:1,a\n", "line 2: a record names its symbol, and nothing under other"),
+        ("HEAD\nrecord,2023-09-28,HAL,HAL,BONUS 1:1,a\n", "line 2: a record names its symbol, and nothing under other"),
+        ("HEAD\nrecord,2023-09-28,HAL,,,a\n", "line 2: a record says under value what NSE's would"),
+        ("HEAD\nrecord,2023-09-28,HAL,,DIVIDEND RS 2,a\n", "a record says under value what NSE's would"),
+        ("HEAD\nrecord,2023-09-28,HAL,,0.5,a\n", "a record says under value what NSE's would"),
+        ("HEAD\nrecord,2023-09-28,HAL,,BONUS 1;1,a\n", "and all of it must read"),
+        ("HEAD\nrecord,2023-09-28,HAL,,BONUS 0:1,a\n", "and all of it must read"),
+        ("HEAD\nrecord,2023-09-28,HAL,,FV SPLIT RS 10 TO RS 5 AND BONUS,a\n", "and all of it must read"),
+        ("HEAD\nrecord,2023-09-28,HAL,,FV SPLIT RS 5 TO RS 10,a\n", "and all of it must read"),
+        (
+            "HEAD\nrecord,2023-09-28,HAL,,BONUS 1:1,a\nrecord,2023-09-28,HAL,,bonus 1 : 1,b\n",
+            "line 3: a second record of HAL that says what the one of 2023-09-28 says, within 60 days of it",
+        ),
+        (
+            "HEAD\nrecord,2023-09-28,HAL,,BONUS 1:1,a\nrecord,2023-09-29,MARSHALL,,BONUS 1:1,b\n"
+            "record,2023-07-30,HAL,,BONUS 1:1,c\n",
+            "line 4: a second record of HAL that says what the one of 2023-09-28 says, within 60 days of it",
+        ),
         (
             "HEAD\npaid,15-01-2010,RELIGARE,,355,a source\n",
             "line 2: a price paid needs the ex-date of its rights record",
@@ -2192,8 +2235,8 @@ def D(n: int) -> date:
 class Market:
     """The companies and their records, a session at a time, in the order ``build`` feeds them."""
 
-    def __init__(self, changes: Iterable[nh.SymbolChange] = (), paid=None) -> None:
-        self.identity, self.actions = nh.Identity(changes), nh.Actions(paid)
+    def __init__(self, changes: Iterable[nh.SymbolChange] = (), paid=None, owned=()) -> None:
+        self.identity, self.actions = nh.Identity(changes), nh.Actions(paid, owned)
 
     def session(self, n: int, prices, *records, faces=None, isins=None, empty: bool = False) -> None:
         """Session ``n``: each symbol's open and close, then the day's bundle as (symbol, ex-date, wording)."""
@@ -2477,6 +2520,243 @@ def test_two_rows_that_give_one_company_two_prices_for_one_date_give_none(second
     (action,) = market.actions.actions
     assert (action.status, action.paid, action.owner_paid) == (status, paid, paid is not None)
     assert market.actions.unpriced() == ([] if paid else [("NEW", D(2)), ("OLD", D(2))])
+
+
+def owned(symbol: str, ex: int | date, wording: str) -> nh.Record:
+    """A ``record`` row of the owner's table, as the reader hands it on."""
+    when = D(ex) if isinstance(ex, int) else ex
+    return nh.Record(date.min, symbol, when, wording, nh.parse_purpose(wording, printed=False), owner=True)
+
+
+def test_the_owners_record_makes_the_action_nse_has_no_record_of():
+    row = owned("ACME", 2, "BONUS 1:1")
+    market = Market(owned=[row])
+    market.session(0, {"ACME": (200, 200)})
+    market.session(1, {"ACME": (200, 200)})
+    assert market.actions.actions == [] and market.waiting() == [("ACME", "BONUS 1:1")]
+
+    market.session(2, {"ACME": (100, 101)})
+    (action,) = market.actions.actions
+    assert (action.session, action.ex, action.status, action.count) == (D(2), D(2), "ok", F(1, 2))
+    assert action.records == (row,) and (action.open, action.last_close) == (100, 200)
+    assert market.waiting() == [] and market.noted() == [] and market.actions.idle() == []
+
+
+@pytest.mark.parametrize("with_row", [True, False])
+def test_the_owners_record_makes_the_action_of_a_record_that_came_on_its_ex_date(with_row):
+    """HAL, 2023-09-28: the bundle of the day itself was the first to carry the split."""
+    market = Market(owned=[owned("HAL", 2, "FV SPLIT RS 10 TO RS 5")] if with_row else [])
+    market.session(0, {"HAL": (3900, 3900)})
+    market.session(1, {"HAL": (3900, 3900)})
+    market.session(2, {"HAL": (1950, 1960)}, ("HAL", 2, "FV SPLIT RS.10 TO RS.5"))
+    market.session(3, {"HAL": (1960, 1960)})
+    if with_row:
+        assert market.acted() == [(2, "HAL", "ok", F(1, 2))]
+        assert market.noted() == [(2, "overridden", "HAL", "FV SPLIT RS.10 TO RS.5", str(D(2)))]
+    else:
+        assert market.acted() == [] and market.noted() == [(2, "late", "HAL", "FV SPLIT RS.10 TO RS.5", "")]
+
+
+@pytest.mark.parametrize(
+    ("said_for", "published", "true"),
+    [(2, 0, 4), (4, 0, 2), (5, 3, 2), (4, 4, 2)],  # NSE's date before the true one, after it, and published after it
+)
+def test_the_owners_record_gives_the_true_date_and_nses_record_of_the_same_makes_no_action(said_for, published, true):
+    market = Market(owned=[owned("ACME", true, "BONUS 1:1")])
+    for n in range(7):
+        price = (200, 200) if n < true else (100, 100)
+        market.session(n, {"ACME": price}, *([("ACME", said_for, "BONUS 1 : 1")] if n == published else []))
+    assert market.acted() == [(true, "ACME", "ok", F(1, 2))]  # and none on the date NSE gave
+    assert market.noted() == [(published, "overridden", "ACME", "BONUS 1 : 1", str(D(true)))]
+    assert market.waiting() == []
+
+
+@pytest.mark.parametrize(("apart", "stands_alone"), [(60, False), (61, True)])
+def test_the_owners_record_stands_for_nses_within_sixty_days_and_not_beyond(apart, stands_alone):
+    market = Market(owned=[owned("ACME", 1, "BONUS 1:1")])
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1 + apart, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)})
+    market.session(1 + apart, {"ACME": (100, 100)})
+    if stands_alone:  # another record: it makes its own action, and its test fails
+        assert market.acted() == [(1, "ACME", "ok", F(1, 2)), (62, "ACME", "count_test", F(1, 2))]
+        assert market.noted() == []
+    else:
+        assert market.acted() == [(1, "ACME", "ok", F(1, 2))]
+        assert market.noted() == [(0, "overridden", "ACME", "BONUS 1:1", str(D(1)))]
+
+
+def test_nses_record_in_two_wordings_is_set_aside_once():
+    market = Market(owned=[owned("ACME", 2, "BONUS 1:1")])
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 2, "BONUS 1:1"), ("ACME", 2, "BONUS 1 : 1"))
+    market.session(1, {"ACME": (200, 200)}, ("ACME", 2, "BONUS  1:1"), ("ACME", 3, "BONUS 1:1"))
+    market.session(2, {"ACME": (100, 100)})
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(2, "ACME", "ok", F(1, 2))]
+    assert market.noted() == [
+        (0, "overridden", "ACME", "BONUS 1:1", str(D(2))),
+        (1, "overridden", "ACME", "BONUS 1:1", str(D(2))),  # the same for another date
+    ]
+
+
+@pytest.mark.parametrize(("open_", "status"), [(100, "ok"), (119, "ok"), (121, "count_test"), (200, "count_test")])
+def test_the_owners_record_is_put_to_the_count_test_as_any_other(open_, status):
+    market = Market(owned=[owned("ACME", 1, "BONUS 1:1")])
+    market.session(0, {"ACME": (200, 200)})
+    market.session(1, {"ACME": (open_, open_)})
+    assert market.acted() == [(1, "ACME", status, F(1, 2))]
+    assert market.actions.idle() == []  # it made its action: what the action came to is the action's to say
+
+
+@pytest.mark.parametrize(
+    ("symbol", "records", "row", "open_", "count"),
+    [
+        ("CUB", [("CUB", 2, "BONUS 1:1"), ("CUB", 2, "BONUS 1:10")], "BONUS 1:10", 182, F(10, 11)),
+        (
+            "GRUH",
+            [("GRUH", 2, "FV SPLIT RS.10 TO RS.5"), ("GRUH", 2, "FV SPLIT RS.10 TO RS.2")],
+            "FV SPLIT RS 10 TO RS 2",
+            40,
+            F(1, 5),
+        ),
+        ("ACME", [("ACME", 2, "BONUS 1:1"), ("ACME", 2, "BONUS 1:10")], "BONUS 3:1", 50, F(1, 4)),  # neither
+    ],
+)
+def test_the_owners_record_stands_over_two_ratios_of_its_kind_on_its_session(symbol, records, row, open_, count):
+    for table in ([owned(symbol, 2, row)], []):
+        market = Market(owned=table)
+        market.session(0, {symbol: (200, 200)}, *records)
+        market.session(1, {symbol: (200, 200)})
+        market.session(2, {symbol: (open_, open_)})
+        (action,) = market.actions.actions
+        if table:
+            assert (action.status, action.count) == ("ok", count)
+            assert action.records[0] is table[0] and len(action.records) == 3 - len(market.noted())
+        else:
+            assert (action.status, action.count) == ("conflict", None)
+
+
+def test_two_records_of_the_owners_that_give_two_ratios_for_one_session_are_a_conflict():
+    market = Market(owned=[owned("ACME", 1, "BONUS 1:1"), owned("ACME", 1, "BONUS 1:10")])
+    market.session(0, {"ACME": (200, 200)})
+    market.session(1, {"ACME": (100, 100)})
+    assert market.acted() == [(1, "ACME", "conflict", None)]
+
+
+@pytest.mark.parametrize(
+    ("row", "open_", "status", "count"),
+    [
+        ("BONUS 1:1", 50, "ok", F(1, 4)),  # the kind NSE's wording did not give
+        ("FV SPLIT RS 10 TO RS 5", 100, "wording", F(1, 2)),  # another kind: the bonus is still not read
+        ("DEMERGER", 100, "wording", F(1, 2)),
+    ],
+)
+def test_the_owners_record_settles_a_wording_that_did_not_read_where_it_says_that_kind(row, open_, status, count):
+    market = Market(owned=[owned("ACME", 1, row)])
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, "FV SPLIT RS.10 TO RS.5 BON"))
+    market.session(1, {"ACME": (open_, open_)})
+    assert market.acted() == [(1, "ACME", status, count)]
+
+
+def test_nses_own_record_of_a_kind_does_not_settle_a_wording_of_nses_that_did_not_read():
+    market = Market()
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, "FV SPLIT RS.10 TO RS.5 BON"), ("ACME", 1, "BONUS 1:1"))
+    market.session(1, {"ACME": (50, 50)})
+    assert market.acted() == [(1, "ACME", "wording", F(1, 4))]
+
+
+def test_the_owners_record_and_nses_of_another_kind_make_one_action():
+    market = Market(owned=[owned("ACME", 1, "BONUS 1:1")])
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, "FV SPLIT RS.10 TO RS.5"))
+    market.session(1, {"ACME": (50, 50)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count) == ("ok", F(1, 4))
+    assert [(r.owner, r.purpose) for r in action.records] == [(True, "BONUS 1:1"), (False, "FV SPLIT RS.10 TO RS.5")]
+
+
+@pytest.mark.parametrize(
+    ("row", "faces", "paid", "status", "price"),
+    [
+        ("RIGHTS 1:1", None, {("ACME", D(1)): F(50)}, "ok", F(50)),  # the owner's record and the owner's price
+        ("RIGHTS 1:1 @ PREMIUM RS 40", {"ACME": F(10)}, None, "ok", F(50)),  # its premium and the bundle's face value
+        ("RIGHTS 1:1 @ PREMIUM RS 40", None, None, "no_face_value", None),
+        ("RIGHTS 1:1", {"ACME": F(10)}, None, "no_premium", None),
+    ],
+)
+def test_the_owners_rights_record_needs_its_price_as_nses_does(row, faces, paid, status, price):
+    market = Market(paid=paid, owned=[owned("ACME", 1, row)])
+    market.session(0, {"ACME": (200, 200)}, faces=faces)
+    market.session(1, {"ACME": (125, 125)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid) == (status, price)
+    assert action.rights == (pytest.approx(0.625) if price else None)
+
+
+@pytest.mark.parametrize("wording", ["BONUS 1:1", "RIGHTS 1:1 @ PREMIUM RS 40", "DEMERGER"])
+def test_the_owners_record_takes_effect_on_its_date_and_on_no_later_session(wording):
+    """NSE's record waits for its company to trade. The owner's names the session: nothing tests a later one."""
+    row = owned("ACME", 1, wording)
+    market = Market(owned=[row])
+    market.session(0, {"ACME": (200, 200), "BETA": (10, 10)}, faces={"ACME": F(10)})
+    market.session(1, {"BETA": (10, 10)})  # ACME does not trade on the row's date
+    assert market.noted() == [] and market.waiting() == [("ACME", wording)]
+    market.session(2, {"ACME": (100, 100), "BETA": (10, 10)})
+    market.session(3, {"ACME": (100, 100), "BETA": (10, 10)})
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [(2, "not_traded", "ACME", wording, "")]
+    assert market.actions.idle() == [row]
+
+
+def test_the_owners_record_dated_before_the_first_session_makes_no_action():
+    row = owned("ACME", -1, "BONUS 1:1")
+    market = Market(owned=[row])
+    market.session(0, {"ACME": (100, 100)})
+    market.session(1, {"ACME": (100, 100)})
+    assert market.actions.actions == [] and market.noted() == [(0, "not_traded", "ACME", "BONUS 1:1", "")]
+
+
+def test_the_owners_record_under_a_symbol_not_known_by_its_date_makes_no_action():
+    row = owned("NEW", 1, "DEMERGER")
+    market = Market(owned=[row])
+    market.session(0, {"OLD": (200, 200)}, isins={"OLD": ACME})
+    market.session(1, {"OLD": (150, 150)}, isins={"OLD": ACME})
+    market.session(2, {"NEW": (150, 150)}, isins={"NEW": ACME})  # the company goes on as NEW a day late for the row
+    assert market.actions.actions == [] and market.noted() == [(2, "not_traded", "NEW", "DEMERGER", "")]
+    assert market.actions.idle() == [row]
+
+
+def test_the_owners_record_is_matched_by_its_company_under_the_symbol_before_a_rename():
+    market = Market(owned=[owned("OLD", 2, "BONUS 1:1")])
+    market.session(0, {"OLD": (200, 200)}, isins={"OLD": ACME})
+    market.session(1, {"NEW": (200, 200)}, ("NEW", 3, "BONUS 1:1"), isins={"NEW": ACME})
+    market.session(2, {"NEW": (100, 100)}, isins={"NEW": ACME})
+    market.session(3, {"NEW": (100, 100)}, isins={"NEW": ACME})
+    assert market.acted() == [(2, "NEW", "ok", F(1, 2))]
+    assert market.noted() == [(1, "overridden", "NEW", "BONUS 1:1", str(D(2)))]
+
+
+def test_the_owners_record_on_its_companys_first_session_has_no_earlier_candle_to_change():
+    row = owned("ACME", 1, "BONUS 1:1")
+    market = Market(owned=[row])
+    market.session(0, {"BETA": (10, 10)})
+    market.session(1, {"ACME": (100, 100), "BETA": (10, 10)})
+    market.session(2, {"ACME": (100, 100), "BETA": (10, 10)})
+    assert market.actions.actions == [] and market.noted() == [(1, "first_session", "ACME", "BONUS 1:1", "")]
+    assert market.actions.idle() == [row] and market.waiting() == []
+
+
+def test_the_owners_records_that_made_no_action_are_listed_by_date_then_symbol():
+    rows = [
+        owned("BETA", 9, "DEMERGER"),
+        owned("ACME", 9, "BONUS 1:1"),
+        owned("ACME", 1, "BONUS 1:1"),
+        owned("NOSUCH", 1, "DEMERGER"),
+    ]
+    market = Market(owned=rows)
+    market.session(0, {"ACME": (200, 200), "BETA": (10, 10)})
+    market.session(1, {"ACME": (100, 100), "BETA": (10, 10)})
+    market.session(2, {"ACME": (100, 100), "BETA": (10, 10)})
+    assert market.actions.idle() == [rows[3], rows[1], rows[0]]
+    assert market.waiting() == [("ACME", "BONUS 1:1"), ("BETA", "DEMERGER")]  # their date is still to come
 
 
 @pytest.mark.parametrize(("open_", "ratio"), [(60, 0.6), (95, 0.95), (100, 1.0), (130, 1.3)])
@@ -3091,6 +3371,74 @@ def test_a_store_cut_at_any_session_holds_the_owners_prices_of_a_longer_one_up_t
         assert built.unused_paid == ()
 
 
+def owners_table(days: list[date]) -> nh.Overrides:
+    """Rows for the nine days of March 2022: one of each use, and three that make no action."""
+    return nh.Overrides(
+        records=(
+            owned("INFY", days[7], "BONUS 1:1"),  # the record that came on its ex-date: the open does not show it
+            owned("BETA", days[6], "BONUS 1:1"),  # the true date of a record NSE gave two dates
+            owned("GAMMA", days[3], "DEMERGER"),  # a date that is no session
+            owned("ACME", date(2022, 4, 8), "BONUS 1:1"),  # a date the files do not reach
+            owned("ACME", days[2], "FV SPLIT RS 10 TO RS 2"),  # what NSE's record says, for its date
+            owned("INFY", days[0] - timedelta(days=1), "DEMERGER"),  # the day before the files begin
+        )
+    )
+
+
+def test_the_store_marks_the_owners_records_and_notes_each_record_they_stand_for(capital):
+    files_dir, days = capital
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, overrides=owners_table(days))
+
+    assert store_rows(files_dir, "factors.csv") == [
+        "session,ex_date,company,symbol,status,count,rights,scheme,open,last_close,last_session,paid,records",
+        "2022-03-03,2022-03-03,1,ACME,ok,1/5,,,20,100,2022-03-02,,2022-03-03 FV SPLIT RS 10 TO RS 2 (owner)",
+        "2022-03-05,2022-03-05,5,UGROCAP,ok,,0.960251046,,190,200,2022-03-03,162,"
+        "2022-03-05 RIGHTS 50:189 @PRM RS152 (2022-03-02)",
+        "2022-03-07,2022-03-07,2,BETA,ok,1/2,,,101,200,2022-03-05,,2022-03-07 BONUS 1:1 (owner)",
+        "2022-03-08,2022-03-08,4,INFY,count_test,1/2,,,1500,1500,2022-03-07,,2022-03-08 BONUS 1:1 (owner)",
+    ]
+    assert store_rows(files_dir, "record-notes.csv") == [
+        "date,what,symbol,ex_date,purpose,other",
+        "2022-03-01,not_traded,INFY,2022-02-28,DEMERGER,",
+        "2022-03-01,overridden,ACME,2022-03-03,FV SPLT FRM RS 10 TO RS 2,2022-03-03",
+        "2022-03-01,overridden,BETA,2022-03-04,BONUS 1:1,2022-03-07",
+        "2022-03-02,overridden,BETA,2022-03-06,BONUS 1 : 1,2022-03-07",
+        "2022-03-02,overridden,GAMMA,2022-03-07,DEMERGER,2022-03-04",
+        "2022-03-05,not_traded,GAMMA,2022-03-04,DEMERGER,",
+        "2022-03-06,no_records,,,,",
+        "2022-03-08,no_ex_date,ACME,,DEMERGER,2022-03-20",
+        "2022-03-08,overridden,ACME,2022-04-08,BONUS 1:1,2022-04-08",
+        "2022-03-08,overridden,INFY,2022-03-08,BONUS 1:1,2022-03-08",
+    ]
+    assert store_rows(files_dir, "records-waiting.csv") == [
+        "ex_date,symbol,purpose,published",
+        "2022-04-08,ACME,BONUS 1:1,owner",
+    ]
+    # the row for a day that is no session made no action; those outside the range are not this build's to name
+    assert [(record.symbol, record.ex) for record in built.unused_records] == [("GAMMA", days[3])]
+
+
+def test_a_store_cut_at_any_session_holds_the_owners_records_of_a_longer_one_up_to_its_cut(capital):
+    files_dir, days = capital
+    table = nh.Overrides(records=owners_table(days).records, paid={("UGROCAP", days[4]): F("165.5")})
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, overrides=table)
+    whole = {name: store_rows(files_dir, name) for name in ("factors.csv", "record-notes.csv")}
+    whole_candles = candles(files_dir)
+    assert sum("owner" in row for row in whole["factors.csv"]) == 4
+
+    for cut in days:
+        built = nh.build(files_dir, days[0], cut, funds_before_isin=FUNDS, overrides=table)
+        for name, rows in whole.items():
+            assert store_rows(files_dir, name) == [rows[0], *(row for row in rows[1:] if row[:10] <= cut.isoformat())]
+        kept = {c: [row for row in rows if row[:10] <= cut.isoformat()] for c, rows in whole_candles.items()}
+        assert candles(files_dir) == {company: rows for company, rows in kept.items() if rows}
+        # a row is named once its date is in the range, until it makes its action
+        named = [(record.symbol, record.ex) for record in built.unused_records]
+        assert named == [("GAMMA", days[3])] * (cut >= days[3])
+        waits = [row for row in store_rows(files_dir, "records-waiting.csv")[1:] if row.endswith(",owner")]
+        assert len(waits) == sum(record.ex > cut or record.ex == days[3] == cut for record in table.records)
+
+
 def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_one_up_to_its_cut(capital):
     """Between a record and its ex-date, between an ex-date and the next trade, between a record's two dates."""
     files_dir, days = capital
@@ -3441,3 +3789,54 @@ def test_the_build_command_reads_the_owners_prices_paid_and_names_one_that_met_n
     assert f"The price paid for ACME on 2022-03-01 in {table} is not used" in caplog.text
     assert "1 actions in factors.csv: 1 established, 0 unresolved" in caplog.text
     assert caplog.text.count("is not used") == 1 and "2022-03-09" not in caplog.text
+
+
+def test_the_build_command_reads_the_owners_records_and_names_each_that_is_not_established(
+    command, archive, monkeypatch, tmp_path, caplog
+):
+    start = date(2022, 3, 1)
+    days = serve_market(
+        archive,
+        command,
+        start,
+        (
+            [priced("ACME", 200, 200, ACME), priced("BETA", 100, 100, OTHER), priced("DELTA", 50, 50, THIRD)],
+            record_file(("DELTA", start + timedelta(days=1), "BONUS 1:1")),  # NSE's own, and its test fails
+            None,
+        ),
+        (
+            [priced("ACME", 100, 100, ACME), priced("BETA", 100, 100, OTHER), priced("DELTA", 50, 50, THIRD)],
+            record_file(),
+            None,
+        ),
+    )
+    archive.serve(nh.SYMBOL_CHANGES_URL, (200, the_list(1100)))
+    assert nh.main(["fetch", "--from", start.isoformat(), "--to", days[-1].isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "record,2022-03-02,ACME,,bonus  1:1,the exchange's circular\n"
+        "record,2022-03-02,BETA,,FV SPLIT RS 10 TO RS 5,a source\n"
+        "record,2022-03-02,GAMMA,,DEMERGER,a symbol that never trades\n"
+        "record,2022-03-09,ACME,,DEMERGER,a day outside the range\n"
+    )
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    assert store_rows(command, "factors.csv")[1:] == [
+        "2022-03-02,2022-03-02,1,ACME,ok,1/2,,,100,200,2022-03-01,,2022-03-02 BONUS 1:1 (owner)",
+        "2022-03-02,2022-03-02,2,BETA,count_test,1/2,,,100,100,2022-03-01,,2022-03-02 FV SPLIT RS 10 TO RS 5 (owner)",
+        "2022-03-02,2022-03-02,3,DELTA,count_test,1/2,,,50,50,2022-03-01,,2022-03-02 BONUS 1:1 (2022-03-01)",
+    ]
+    assert store_rows(command, "records-waiting.csv")[1:] == [
+        "2022-03-02,GAMMA,DEMERGER,owner",
+        "2022-03-09,ACME,DEMERGER,owner",
+    ]
+    assert "3 actions in factors.csv: 1 established, 2 unresolved (2 count_test)" in caplog.text
+    assert f"The record of GAMMA on 2022-03-02 in {table} (DEMERGER) makes no action" in caplog.text
+    assert (
+        f"The owner's record of BETA on 2022-03-02 in {table} is not established: count_test, "
+        "at an open of 100 after a close of 100"
+    ) in caplog.text
+    assert caplog.text.count("makes no action") == 1 and caplog.text.count("is not established") == 1

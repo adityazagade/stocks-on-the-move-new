@@ -1607,6 +1607,83 @@ Suite: 1,000 pass, 41 of them new. Thirty-nine faults put into the
 price paid one at a time each fail a test, and the 82 of the third
 part still do.
 
+**Step 3, ninth part: the owner's record.** The three kinds of row
+that were still owed are one kind here: a factor NSE's records miss,
+a record that came late, and the true date of one that failed its
+test. Each is a record of the owner's. The layout and the rules
+below are this build's; the Decision names the uses and no more.
+
+- **The row**: `record`, the ex-date, the symbol, nothing under
+  `other`, and under `value` the wording NSE's record would carry:
+  `BONUS 1:1`, `FV SPLIT RS 10 TO RS 2`, `RIGHTS 1:5 @ PREMIUM
+  RS 90`, `DEMERGER`. All of it must read, or nothing is built. It
+  is not cut at 25 characters: the owner wrote it.
+- **It makes its action as a record does**, at the open of its
+  date, and is put to the count test there. The test is not waived.
+  A row that fails it stays unresolved, and `build` names it.
+- **It is never late.** It is held from the first session, so the
+  record that came on its own ex-date has its action.
+- **It takes effect on its date and on no later session.** NSE's
+  record waits for its company to trade. The owner's does not: no
+  test stands over a rights issue or a scheme on a later day. A row
+  whose company does not trade on its date, under a symbol known by
+  then, makes no action. It is noted as `not_traded` and named.
+- **It stands for NSE's record of the same.** A record of NSE's
+  that says what the owner's says, for the same company and within
+  60 days, for that date or another, makes no action. It is noted
+  as `overridden`, with the owner's date. This is the true date.
+- **It stands over NSE's ratios on its session.** Where the owner's
+  record gives a split, a bonus or a rights ratio, NSE's ratios of
+  that kind are not counted, and a wording of NSE's that did not
+  read for that kind does not hold the action open.
+- **One record has one date.** Two rows for one symbol that say the
+  same within 60 days are an error.
+- **A rights record of the owner's needs its price as NSE's does**:
+  its premium and a face value from an earlier bundle, or a `paid`
+  row.
+- **The store marks it** with `owner` where a record's first bundle
+  goes, in `factors.csv` and in `records-waiting.csv`.
+  `record-notes.csv` has the two new kinds of note. No column is
+  added. A store built with no such row has the bytes it had, and
+  the builder's version stays at 1.
+- **Every row is held, whatever the range.** One dated after the
+  range waits. `build` names a row of the range that made no action,
+  and passes over one outside it.
+
+On the owner's files, in scratch, on 2026-12-27:
+
+- **A plain build gives the store of the seventh part**, by its
+  name. The repository's table holds no such row.
+- **Trial rows in a scratch table**, their terms taken from NSE's
+  own records and from no other source. SYMPHONY of 2012-02-15 and
+  HAL of 2023-09-28, whose records came on the day, each have one
+  action on that day and none the day after: an open of 265 after
+  1,326.80, and of 1,934.80 after 3,837.70. GRUH of 2012-07-24 and
+  CUB of 2017-07-13 are no longer conflicts.
+- **A true date**: NSE dated KRITIKA's split 2022-08-29, and the
+  open of 2022-08-30 shows it, 29.50 after 140.50. With a row for
+  the 30th the action is established there, and none is made on the
+  29th.
+- **Two rows meant to fail**: a bonus for HAL on 2023-09-29 fails
+  its test, and a demerger dated a Saturday makes no action. `build`
+  names both.
+- **What the trial showed of the seven late records**: SHRENIK's two
+  were a second wording of a record that had come in time and was
+  applied. LITL's is of the files' first day, with no earlier candle
+  to change. SYMPHONY, HAL, AURUM and MARSHALL are left for the
+  owner to check against a source.
+
+Whether a row of the owner's may waive the count test is left for
+the owner. Many of the 39 failures look like small bonuses whose
+open moved less than the factor.
+
+Suite: 1,053 pass, 53 of them new. Fifty-five faults put into the
+owner's record one at a time each fail a test, and the 39 of the
+price paid and the 82 of the third part still do.
+
+With this part every table of the store is built. Step 4, the
+reader of candles as of a date, is next.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the
