@@ -5,15 +5,17 @@ published them: the price file on its old path and on its new one, and the
 "PR" bundle that holds the corporate-action records and the NIFTY 50's own
 row. ``fetch`` asks for every calendar day of a range, one request at a time,
 and keeps what comes under ``NSE_FILES_DIR``, beside a log of what the archive
-answered. The store a replay reads is built from these files by a later step;
-what a day's files amount to, a session or a holiday or a gap, is decided
-here by ``day_state``.
+answered. ``build`` reads them into the store a replay will use: so far the
+calendar, ``coverage.csv``, which says for each day whether it was a session,
+a holiday or a gap, and ``index.csv``, the NIFTY 50 as the exchange printed
+it. The candles, the companies and the factors come with later steps.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
 and writes a cache that can be fetched again.
 
     python -m stocks_on_the_move.nse_history fetch --from 2010-01-01
+    python -m stocks_on_the_move.nse_history build
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ import argparse
 import csv
 import io
 import logging
+import re
+import shutil
 import time
 import urllib.error
 import urllib.request
@@ -71,6 +75,22 @@ LOG_FILE = "fetch_log.csv"
 LOG_COLUMNS = ("day", "kind", "answer", "asked_on", "detail")
 SYMBOL_CHANGES_FILE = "symbol-changes.csv"
 COVERAGE_COLUMNS = ("day", "state", "price", "bundle")
+INDEX_COLUMNS = ("date", "open", "high", "low", "close", "name")
+STORE_DIR = "store"
+BUILDING_DIR = "store.building"  # a build is written here and renamed, so the store is one build's files or another's
+REFUSED_FILE = "coverage-refused.csv"  # the calendar of a build that refused, beside the store and never in it
+COVERAGE_FILE = "coverage.csv"
+INDEX_FILE = "index.csv"
+
+# The main board's equity series. Funds trade in EQ too, and are told apart row by row.
+KEPT_SERIES = frozenset({"EQ", "BE", "BZ"})
+# The first price file that carries an ISIN. Before it a fund is known by the table in docs/.
+FIRST_ISIN_DAY = date(2011, 6, 22)
+FUNDS_TABLE = Path("docs/nse-funds-before-isin.csv")
+# A rights entitlement trades under its company's symbol with -RE after it, and -RE1, -RE2 for a second and third.
+RIGHTS_ENTITLEMENT = re.compile(r"-RE\d*$")
+# The names the NIFTY 50 has carried in the bundle's price file, compared whole and without regard to case.
+INDEX_NAMES = frozenset({"s&p cnx nifty", "cnx nifty", "nifty 50"})
 LISTED = 20  # days named in the closing report before it says how many more
 
 Kind = Literal["old", "new", "bundle"]
@@ -80,8 +100,9 @@ Get = Callable[[str], tuple[int, bytes]]
 Sleep = Callable[[float], None]
 
 # What a day's price file and its bundle were found to hold. The first two of each need the file read.
-PriceFound = Literal["kept", "none_kept", "absent", "failed", "unreadable"]
-BundleFound = Literal["index", "no_index", "many_index", "absent", "failed", "unreadable"]
+# ``too_recent``: the archive said it has no such file, too soon after the day for that to stand.
+PriceFound = Literal["kept", "none_kept", "absent", "too_recent", "failed", "unreadable"]
+BundleFound = Literal["index", "no_index", "many_index", "absent", "too_recent", "failed", "unreadable"]
 State = Literal["session", "holiday", "missing", "unreadable"]
 
 # Each value by its own spelling, to read one back from a file as the type it is.
@@ -426,12 +447,12 @@ def day_state(price: PriceFound, bundle: BundleFound) -> State:
     A session has both: a price file with a row the store keeps, and a bundle
     with exactly one NIFTY 50 row. A holiday has neither. A file in hand that
     cannot be read, a bundle with more than one such row among them, is
-    ``unreadable``. Everything else is ``missing``: a request that failed, or
-    one of the two without the other.
+    ``unreadable``. Everything else is ``missing``: a request that failed, a
+    "no such file" too recent to stand, or one of the two without the other.
     """
     if price == "unreadable" or bundle in ("unreadable", "many_index"):
         return "unreadable"
-    if price == "failed" or bundle == "failed":
+    if price in ("failed", "too_recent") or bundle in ("failed", "too_recent"):
         return "missing"
     if price == "kept" and bundle == "index":
         return "session"
@@ -468,6 +489,315 @@ def read_coverage(path: Path) -> list[CoverageRow]:
         ]
 
 
+# ── what a file holds ────────────────────────────────────────────────────────
+
+
+class Unreadable(Exception):
+    """A file in hand that cannot be read as what it is. The day is ``unreadable``, never guessed at."""
+
+
+@dataclass(frozen=True)
+class PriceRow:
+    """One row of a price file in a kept series, as the exchange printed it."""
+
+    symbol: str
+    series: str
+    isin: str  # empty where the file carries none
+    open: float
+    high: float
+    low: float
+    close: float
+    prev_close: float
+    volume: int  # shares
+    turnover: float  # rupees
+
+
+@dataclass(frozen=True)
+class IndexRow:
+    """The NIFTY 50's row of one bundle, with the name it carried that day."""
+
+    name: str
+    open: float
+    high: float
+    low: float
+    close: float
+
+
+# A price file's columns by what they hold, in the old format and in the new.
+_OLD_COLUMNS = {
+    "symbol": "SYMBOL",
+    "series": "SERIES",
+    "open": "OPEN",
+    "high": "HIGH",
+    "low": "LOW",
+    "close": "CLOSE",
+    "prev_close": "PREVCLOSE",
+    "volume": "TOTTRDQTY",
+    "turnover": "TOTTRDVAL",
+}
+_NEW_COLUMNS = {
+    "symbol": "TckrSymb",
+    "series": "SctySrs",
+    "open": "OpnPric",
+    "high": "HghPric",
+    "low": "LwPric",
+    "close": "ClsPric",
+    "prev_close": "PrvsClsgPric",
+    "volume": "TtlTradgVol",
+    "turnover": "TtlTrfVal",
+}
+_INDEX_COLUMNS = ("SERIES", "SYMBOL", "SECURITY", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE")
+
+
+def _member(path: Path, prefix: str = "") -> list[list[str]] | None:
+    """The rows of the zip's CSV whose name begins with ``prefix``, whatever its case; ``None`` when it has none."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                name
+                for name in archive.namelist()
+                if name.rsplit("/", 1)[-1].lower().startswith(prefix) and name.lower().endswith(".csv")
+            ]
+            if not names:
+                return None
+            if len(names) > 1:
+                raise Unreadable(f"{path.name} holds {len(names)} files where one was expected")
+            text = archive.read(names[0]).decode("utf-8-sig", "replace")
+    except (zipfile.BadZipFile, OSError, EOFError) as exc:
+        raise Unreadable(f"{path.name}: {brief(exc)}") from None
+    return list(csv.reader(io.StringIO(text)))
+
+
+def _number(text: str, what: str, where: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise Unreadable(f"{where}: {what} is {text.strip()[:20]!r}") from None
+
+
+def read_price_rows(path: Path) -> list[PriceRow]:
+    """The rows of a price file, old format or new, that are in a kept series and closed above zero.
+
+    The other rows, of debt, of the SME platform and of the rest, are passed
+    over unread. A file whose header is neither format's, or whose kept row
+    holds a price that is not a number, is ``Unreadable``.
+    """
+    rows = _member(path)
+    if not rows:
+        raise Unreadable(f"{path.name} holds no CSV")
+    header = [cell.strip() for cell in rows[0]]
+    columns = _OLD_COLUMNS if "SYMBOL" in header else _NEW_COLUMNS
+    if any(name not in header for name in columns.values()):
+        raise Unreadable(f"{path.name}: the header is not a price file's")
+    at = {field: header.index(name) for field, name in columns.items()}
+    isin_at = header.index("ISIN") if "ISIN" in header else None
+    segment_at = header.index("Sgmt") if "Sgmt" in header else None
+    width = max(at.values())
+    out: list[PriceRow] = []
+    for row in rows[1:]:
+        if len(row) <= width:
+            if any(cell.strip() for cell in row):
+                raise Unreadable(f"{path.name}: a row of {len(row)} cells")
+            continue
+        series = row[at["series"]].strip()
+        if series not in KEPT_SERIES or (segment_at is not None and row[segment_at].strip() != "CM"):
+            continue
+        symbol = row[at["symbol"]].strip()
+        where = f"{path.name} {symbol}"
+        close = _number(row[at["close"]], "the close", where)
+        if close <= 0:
+            continue
+        out.append(
+            PriceRow(
+                symbol=symbol,
+                series=series,
+                isin=row[isin_at].strip() if isin_at is not None and len(row) > isin_at else "",
+                open=_number(row[at["open"]], "the open", where),
+                high=_number(row[at["high"]], "the high", where),
+                low=_number(row[at["low"]], "the low", where),
+                close=close,
+                prev_close=_number(row[at["prev_close"]], "the previous close", where),
+                volume=int(_number(row[at["volume"]], "the volume", where)),
+                turnover=_number(row[at["turnover"]], "the turnover", where),
+            )
+        )
+    return out
+
+
+def read_funds_table(path: Path = FUNDS_TABLE) -> frozenset[str]:
+    """The symbols that were a fund's before the files carried an ISIN, from the table in the repository."""
+    try:
+        with path.open(newline="") as handle:
+            return frozenset(row["symbol"].strip() for row in csv.DictReader(handle) if row.get("symbol"))
+    except OSError as exc:
+        raise FileNotFoundError(f"no funds table at {path}: run from the checkout ({brief(exc)})") from None
+
+
+def is_company(row: PriceRow, day: date, funds_before_isin: frozenset[str]) -> bool:
+    """Whether a row of a kept series is a company's share: each row is classed by itself (ADR-039).
+
+    Not a fund's unit, which its own ISIN says, beginning ``INF``, or the
+    table says for a day before the files carried one. Not a rights
+    entitlement, whose symbol ends in ``-RE`` or in ``-RE`` and a number. A
+    row with no ISIN is kept.
+    """
+    if RIGHTS_ENTITLEMENT.search(row.symbol) or row.isin.startswith("INF"):
+        return False
+    return not (day < FIRST_ISIN_DAY and row.symbol in funds_before_isin)
+
+
+def read_index_rows(path: Path) -> list[IndexRow]:
+    """The NIFTY 50's rows in a bundle's price file: one on a session, none where the index was not computed."""
+    rows = _member(path, "pd")
+    if not rows:
+        return []
+    header = [cell.strip() for cell in rows[0]]
+    if any(name not in header for name in _INDEX_COLUMNS):
+        raise Unreadable(f"{path.name}: the header of its price file is not one")
+    series, symbol, security, *prices = (header.index(name) for name in _INDEX_COLUMNS)
+    out: list[IndexRow] = []
+    for row in rows[1:]:
+        if len(row) <= max(prices) or row[series].strip() or row[symbol].strip():
+            continue
+        name = " ".join(row[security].split())
+        if name.lower() not in INDEX_NAMES:
+            continue
+        open_, high, low, close = (_number(row[at], "an index price", f"{path.name} {name}") for at in prices)
+        out.append(IndexRow(name, open_, high, low, close))
+    return out
+
+
+def price_file(files_dir: Path, day: date) -> Path | None:
+    """The day's price file in hand: the old format where both are held, as the research build read them."""
+    held = [want.path for want in wanted(files_dir, day) if want.kind != "bundle" and want.path.exists()]
+    return held[0] if held else None
+
+
+def _unheld(state: InHand) -> Literal["absent", "too_recent", "failed"]:
+    return "absent" if state == "absent" else "too_recent" if state == "unsettled" else "failed"
+
+
+def survey_day(
+    files_dir: Path, day: date, log: Mapping[tuple[date, Kind], Asked], funds_before_isin: frozenset[str]
+) -> tuple[CoverageRow, IndexRow | None]:
+    """What the day's two files hold, its state, and its index row where it has exactly one."""
+    price_state, bundle_state = files_of(files_dir, day, log)
+    price: PriceFound
+    bundle: BundleFound
+    index: IndexRow | None = None
+    path = price_file(files_dir, day)
+    if price_state != "held" or path is None:
+        price = _unheld(price_state)
+    else:
+        try:
+            rows = read_price_rows(path)
+        except Unreadable as exc:
+            logger.warning("%s", exc)
+            price = "unreadable"
+        else:
+            price = "kept" if any(is_company(row, day, funds_before_isin) for row in rows) else "none_kept"
+    if bundle_state != "held":
+        bundle = _unheld(bundle_state)
+    else:
+        try:
+            found = read_index_rows(wanted(files_dir, day)[-1].path)
+        except Unreadable as exc:
+            logger.warning("%s", exc)
+            bundle = "unreadable"
+        else:
+            bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
+            index = found[0] if len(found) == 1 else None
+    return coverage_row(day, price, bundle), index
+
+
+# ── the store ────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Built:
+    """What ``build`` found: the calendar, and whether it wrote the store or refused the range."""
+
+    coverage: list[CoverageRow]
+    refused: list[CoverageRow]  # the days that are neither a session nor a holiday
+    written: bool
+
+    @property
+    def sessions(self) -> int:
+        return sum(1 for row in self.coverage if row.state == "session")
+
+    @property
+    def whole_to(self) -> date | None:
+        """The last day before the first gap: a range ending here is not refused. ``None`` when the first day is one."""
+        if not self.refused:
+            return self.coverage[-1].day if self.coverage else None
+        first = self.refused[0].day
+        return first - timedelta(days=1) if first > self.coverage[0].day else None
+
+
+def write_index(path: Path, rows: Iterable[tuple[date, IndexRow]]) -> None:
+    """``index.csv``: the NIFTY 50's four prices for each session as the bundle printed them, and its name that day."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(INDEX_COLUMNS)
+        for day, row in sorted(rows, key=lambda pair: pair[0]):
+            writer.writerow(
+                [day.isoformat(), *(f"{value:.2f}" for value in (row.open, row.high, row.low, row.close)), row.name]
+            )
+
+
+def build(
+    files_dir: Path,
+    start: date,
+    end: date,
+    *,
+    funds_before_isin: frozenset[str],
+    allow_gaps: bool = False,
+) -> Built:
+    """Read the files of ``start`` to ``end`` into the store under ``files_dir``.
+
+    The store is written only when every day is a session or a holiday, or
+    ``allow_gaps`` says to go ahead. It is written whole to a directory of its
+    own and renamed, so no file of an earlier build stays among a later one's.
+    A build that refuses leaves the store as it was and writes its calendar
+    beside it, as ``coverage-refused.csv``, so that the refusal can be read.
+    """
+    log = read_log(files_dir / LOG_FILE)
+    coverage: list[CoverageRow] = []
+    index: list[tuple[date, IndexRow]] = []
+    for day in days_between(start, end):
+        row, found = survey_day(files_dir, day, log, funds_before_isin)
+        coverage.append(row)
+        if row.state == "session" and found is not None:
+            index.append((day, found))
+    refused = gaps(coverage)
+    if refused and not allow_gaps:
+        write_coverage(files_dir / REFUSED_FILE, coverage)
+        return Built(coverage, refused, written=False)
+    fresh, store = files_dir / BUILDING_DIR, files_dir / STORE_DIR
+    if fresh.exists():  # a build that was cut short
+        shutil.rmtree(fresh)
+    write_coverage(fresh / COVERAGE_FILE, coverage)
+    write_index(fresh / INDEX_FILE, index)
+    if store.exists():
+        shutil.rmtree(store)
+    fresh.replace(store)
+    (files_dir / REFUSED_FILE).unlink(missing_ok=True)
+    return Built(coverage, refused, written=True)
+
+
+def too_recent(files_dir: Path, start: date, end: date) -> list[date]:
+    """The days of the range for which the archive's "no such file" came too soon after the day to stand."""
+    log = read_log(files_dir / LOG_FILE)
+    return [day for day in days_between(start, end) if "unsettled" in files_of(files_dir, day, log)]
+
+
+def fetched_range(files_dir: Path) -> tuple[date, date] | None:
+    """The first and the last day the fetch log holds an answer for; ``None`` when nothing was fetched."""
+    days = [day for day, _ in read_log(files_dir / LOG_FILE)]
+    return (min(days), max(days)) if days else None
+
+
 # ── the command ──────────────────────────────────────────────────────────────
 
 
@@ -493,6 +823,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="ask once more for every file of the range that is not in hand, whatever the archive said before",
     )
+    building = sub.add_parser("build", help="read the files in NSE_FILES_DIR into the store a replay uses")
+    building.add_argument(
+        "--from", dest="start", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD", help="default: the first"
+    )
+    building.add_argument(
+        "--to", dest="end", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD", help="default: the last"
+    )
+    building.add_argument(
+        "--allow-gaps", action="store_true", help="build over days that are neither a session nor a holiday"
+    )
     args = parser.parse_args(argv)
 
     configure_logging("INFO")
@@ -502,6 +842,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("%s", exc)
         return 2
     configure_logging(settings.log_level)
+    files_dir = Path(settings.nse_files_dir)
+    if args.command == "build":
+        return _build_command(files_dir, args.start, args.end, allow_gaps=args.allow_gaps)
 
     today = datetime.now(IST).date()
     end = args.end or today - timedelta(days=1)
@@ -515,7 +858,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("--pause %s: the archive is asked no faster than every %s seconds", args.pause, MIN_PAUSE)
         return 2
 
-    files_dir = Path(settings.nse_files_dir)
     refused = fetch_symbol_changes(files_dir, get=http_get)
     if refused is None:
         logger.info("Symbol-change list saved to %s", files_dir / SYMBOL_CHANGES_FILE)
@@ -533,6 +875,66 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     settled = report(files_dir, args.start, end)
     return 0 if settled and refused is None and not counts.stopped else 1
+
+
+def _build_command(files_dir: Path, start: date | None, end: date | None, *, allow_gaps: bool) -> int:
+    fetched = fetched_range(files_dir)
+    if fetched is None:
+        logger.error("Nothing has been fetched into %s: run `fetch` first", files_dir)
+        return 1
+    start = start or fetched[0]
+    if end is None:  # the days fetched, as far as the archive's answers stand
+        end = fetched[1]
+        recent = too_recent(files_dir, start, end)
+        if recent:
+            end = recent[0] - timedelta(days=1)
+            logger.info(
+                "Ending at %s: %d later days were asked for too soon for a 'no such file' to stand. "
+                "A fetch on or after %s settles them",
+                end,
+                (fetched[1] - end).days,
+                recent[-1] + timedelta(days=SETTLE_DAYS),
+            )
+            if end < start:
+                logger.error("Nothing to build yet: every day fetched from %s is too recent", start)
+                return 1
+    if start > end:
+        logger.error("--from %s is after --to %s", start, end)
+        return 2
+    try:
+        funds = read_funds_table()
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        return 1
+    built = build(files_dir, start, end, funds_before_isin=funds, allow_gaps=allow_gaps)
+    states = {state: sum(1 for row in built.coverage if row.state == state) for state in get_args(State)}
+    logger.info(
+        "%s to %s: %d sessions, %d holidays, %d missing, %d unreadable",
+        start,
+        end,
+        states["session"],
+        states["holiday"],
+        states["missing"],
+        states["unreadable"],
+    )
+    if built.refused:
+        named = ", ".join(f"{row.day} ({row.state}: {row.price}, {row.bundle})" for row in built.refused[:LISTED])
+        more = f" and {len(built.refused) - LISTED} more" if len(built.refused) > LISTED else ""
+        logger.warning("%d days are neither a session nor a holiday: %s%s", len(built.refused), named, more)
+    if not built.written:
+        whole = (
+            f"The range is whole to {built.whole_to}: pass --to {built.whole_to}, "
+            if built.whole_to
+            else "Fetch again, "
+        )
+        logger.error(
+            "Not built, and the store is as it was. %sor --allow-gaps. Every day is in %s",
+            whole,
+            files_dir / REFUSED_FILE,
+        )
+        return 1
+    logger.info("Built %s and %s in %s", COVERAGE_FILE, INDEX_FILE, files_dir / STORE_DIR)
+    return 0
 
 
 if __name__ == "__main__":

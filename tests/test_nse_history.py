@@ -385,12 +385,25 @@ STATES = {
     ("unreadable", "absent"): "unreadable",
     ("unreadable", "failed"): "unreadable",
     ("unreadable", "unreadable"): "unreadable",
+    # a "no such file" that came too soon after the day to stand is not yet an answer
+    ("too_recent", "index"): "missing",
+    ("too_recent", "no_index"): "missing",
+    ("too_recent", "many_index"): "unreadable",
+    ("too_recent", "absent"): "missing",
+    ("too_recent", "too_recent"): "missing",
+    ("too_recent", "failed"): "missing",
+    ("too_recent", "unreadable"): "unreadable",
+    ("kept", "too_recent"): "missing",
+    ("none_kept", "too_recent"): "missing",
+    ("absent", "too_recent"): "missing",
+    ("failed", "too_recent"): "missing",
+    ("unreadable", "too_recent"): "unreadable",
 }
 
 
 def test_the_state_of_a_day_for_every_pair_of_findings():
     pairs = set(itertools.product(get_args(nh.PriceFound), get_args(nh.BundleFound)))
-    assert set(STATES) == pairs and len(pairs) == 30
+    assert set(STATES) == pairs and len(pairs) == 42
     assert {pair: nh.day_state(*pair) for pair in pairs} == STATES
     assert set(STATES.values()) == set(get_args(nh.State))
 
@@ -568,3 +581,403 @@ def test_nothing_else_in_the_package_imports_the_module():
     others = [py for py in sorted(SRC.rglob("*.py")) if py.name != "nse_history.py"]
     assert len(others) > 15
     assert [py.name for py in others if "nse_history" in package_imports(py)] == []
+
+
+# ── what a file holds (step 3) ───────────────────────────────────────────────
+
+OLD_HEAD_2010 = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,"
+OLD_HEAD = OLD_HEAD_2010 + "TOTALTRADES,ISIN,"
+NEW_HEAD = (
+    "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,"
+    "FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,"
+    "ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4"
+)
+PD_HEAD = (
+    "MKT,SERIES,SYMBOL,SECURITY,PREV_CL_PR,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,CLOSE_PRICE,NET_TRDVAL,NET_TRDQTY,"
+    "IND_SEC,CORP_IND,TRADES,HI_52_WK,LO_52_WK"
+)
+# symbol, series, open, high, low, close, previous close, volume, turnover, ISIN
+INFY = ("INFY", "EQ", "2610", "2648.9", "2600.5", "2640.15", "2606.1", "1123456", "2954321987.6", "INE009A01021")
+SUZLON = ("SUZLON", "BE", "88.5", "90", "88.05", "89.6", "88.4", "5567", "498034.2", "INE040H01021")
+GOLDBEES = ("GOLDBEES", "EQ", "1650", "1658", "1645", "1652.3", "1649", "9000", "14870700", "INF732E01102")
+BOND = ("NHAI", "N1", "n/a", "n/a", "n/a", "1051", "1050", "12", "12612", "INE906B07CB9")  # debt: never read
+
+
+def old_price_file(*rows, isin: bool = True) -> bytes:
+    lines = [OLD_HEAD if isin else OLD_HEAD_2010]
+    for sym, series, o, h, low, c, prev, qty, val, code in rows:
+        tail = f"4-JAN-2010,{'107,' + code + ',' if isin else ''}"
+        lines.append(f"{sym},{series},{o},{h},{low},{c},{c},{prev},{qty},{val},{tail}")
+    return zipped("cm04JAN2010bhav.csv", "\n".join(lines) + "\n")
+
+
+def new_price_file(*rows, segment: str = "CM") -> bytes:
+    lines = [NEW_HEAD]
+    for sym, series, o, h, low, c, prev, qty, val, code in rows:
+        lines.append(
+            f"2026-12-22,2026-12-22,{segment},NSE,STK,19277,{code},{sym},{series},,,,,NAME,{o},{h},{low},{c},{c},{prev},"
+            f",{c},,,{qty},{val},1297,F1,1,,,,,"
+        )
+    return zipped("BhavCopy_NSE_CM_0_0_0_20261222_F_0000.csv", "\n".join(lines) + "\n")
+
+
+def bundle(*index_rows, member: str = "Pd040110.csv", head: str = PD_HEAD) -> bytes:
+    """A PR bundle: its price file with the index rows given, two other indices, a security, and files beside it."""
+    lines = [head]
+    for name, o, h, low, c in index_rows:
+        lines.append(
+            f"Y, , ,{name},5201.05,{o},{h},{low},{c},149785471057.22,903330835.00,Y, ,6399108.00,5238.45,2539.45"
+        )
+    lines.append(
+        "Y, , ,NIFTY50 EQL Wgt,     20229.15,     20271.30,     20307.85,     20133.40,     20180.45,0,0,Y, ,0,.00,.00"
+    )
+    lines.append("Y, , ,CNX Nifty Junior,10382.7,10372.4,10525.2,10372.4,10508,0.00,0.00,Y, ,0.00,10525.20,3587.60")
+    # a security is never the index, whatever its name
+    lines.append(" ,EQ,NIFTY50,Nifty 50,2606.1,2610,2648.9,2600.5,2640.15,2954321987.6,1123456,N, ,52311,2648.9,1102.3")
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("Readme.txt", "what the files are")
+        archive.writestr("Pr040110.csv", "MKT,SERIES,SYMBOL\nY, , \n")  # another file whose name begins with P
+        archive.writestr(member, "\n".join(lines) + "\n")
+    return body.getvalue()
+
+
+NIFTY_2010 = ("S&P CNX Nifty", "5200.9", "5238.45", "5167.1", "5232.2")
+NIFTY_2026 = ("Nifty 50", "     25570.90", "     25609.55", "     25247.85", "     25465.20")
+
+
+def on_disk(tmp_path: Path, body: bytes, name: str = "file.zip") -> Path:
+    path = tmp_path / name
+    path.write_bytes(body)
+    return path
+
+
+def test_the_old_format_reads_with_and_without_an_isin_and_passes_over_what_is_not_equity(tmp_path):
+    early = nh.read_price_rows(on_disk(tmp_path, old_price_file(INFY, SUZLON, BOND, isin=False)))
+    later = nh.read_price_rows(on_disk(tmp_path, old_price_file(INFY, SUZLON, BOND)))
+
+    assert [(row.symbol, row.series, row.isin) for row in early] == [("INFY", "EQ", ""), ("SUZLON", "BE", "")]
+    assert [(row.symbol, row.isin) for row in later] == [("INFY", "INE009A01021"), ("SUZLON", "INE040H01021")]
+    assert later[0] == nh.PriceRow(
+        "INFY", "EQ", "INE009A01021", 2610.0, 2648.9, 2600.5, 2640.15, 2606.1, 1123456, 2954321987.6
+    )
+
+
+def test_the_new_format_gives_the_rows_the_old_one_gives_for_the_same_day(tmp_path):
+    old = nh.read_price_rows(on_disk(tmp_path, old_price_file(INFY, SUZLON, GOLDBEES, BOND), "old.zip"))
+    new = nh.read_price_rows(on_disk(tmp_path, new_price_file(INFY, SUZLON, GOLDBEES, BOND), "new.zip"))
+    assert old == new and len(new) == 3
+    assert nh.read_price_rows(on_disk(tmp_path, new_price_file(INFY, segment="FO"))) == []
+
+
+def test_a_row_that_closed_at_zero_is_not_a_candle(tmp_path):
+    untraded = ("IDLE", "EQ", "0", "0", "0", "0", "12.5", "0", "0", "INE000A01010")
+    assert [row.symbol for row in nh.read_price_rows(on_disk(tmp_path, old_price_file(untraded, INFY)))] == ["INFY"]
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        (zipped("cm.csv", "NAME,VALUE\nx,1\n"), "the header is not a price file's"),
+        (zipped("readme.txt", "no csv here"), "holds no CSV"),
+        (b"<html>Access Denied</html>", "BadZipFile"),
+        (
+            old_price_file(("INFY", "EQ", "2610", "n/a", "2600.5", "2640.15", "2606.1", "1", "2", "INE009A01021")),
+            "the high",
+        ),
+        (zipped("cm.csv", OLD_HEAD + "\nINFY,EQ,2610\n"), "a row of 3 cells"),
+    ],
+)
+def test_a_price_file_that_does_not_read_is_unreadable_and_never_guessed_at(tmp_path, body, said):
+    with pytest.raises(nh.Unreadable, match=said):
+        nh.read_price_rows(on_disk(tmp_path, body))
+
+
+def row_of(symbol: str, isin: str = "") -> nh.PriceRow:
+    return nh.PriceRow(symbol, "EQ", isin, 10.0, 10.0, 10.0, 10.0, 10.0, 1, 10.0)
+
+
+def test_each_row_is_classed_by_itself_a_fund_by_its_isin_an_entitlement_by_its_symbol():
+    day, no_table = date(2020, 6, 1), frozenset[str]()
+    assert nh.is_company(row_of("INFY", "INE009A01021"), day, no_table)
+    assert nh.is_company(row_of("PARTLY", "IN9155A01020"), day, no_table)  # partly paid shares
+    assert nh.is_company(row_of("NOISIN"), day, no_table)  # a row with no ISIN is kept
+    assert not nh.is_company(row_of("GOLDBEES", "INF732E01102"), day, no_table)
+    for entitlement in ("RELIANCE-RE", "SEPC-RE1", "SEPC-RE3", "M&MFIN-RE1"):
+        assert not nh.is_company(row_of(entitlement, "INE002A20018"), day, no_table)
+    for company in ("BAJAJ-AUTO", "MCDOWELL-N", "MRO-TEK", "RELIANCE", "CORE", "SHREERAMA"):
+        assert nh.is_company(row_of(company, "INE917I01010"), day, no_table)
+
+
+def test_before_the_files_carry_an_isin_a_fund_is_known_by_the_table_and_only_then():
+    table = frozenset({"GOLDBEES"})
+    last_without, first_with = nh.FIRST_ISIN_DAY - timedelta(days=1), nh.FIRST_ISIN_DAY
+    assert not nh.is_company(row_of("GOLDBEES"), last_without, table)
+    assert nh.is_company(row_of("INFY"), last_without, table)
+    assert nh.is_company(row_of("GOLDBEES"), first_with, table)  # from here each row's own ISIN speaks
+    assert not nh.is_company(row_of("GOLDBEES", "INF732E01102"), first_with, table)
+
+
+def test_the_table_in_the_repository_names_32_funds_each_with_the_file_that_shows_it():
+    with nh.FUNDS_TABLE.open() as handle:
+        lines = handle.read().splitlines()
+    assert lines[0] == "symbol,isin,first_file"
+    rows = [line.split(",") for line in lines[1:]]
+    assert len(rows) == 32 and [row[0] for row in rows] == sorted(row[0] for row in rows)
+    assert all(isin.startswith("INF") and date.fromisoformat(day) >= nh.FIRST_ISIN_DAY for _, isin, day in rows)
+    assert nh.read_funds_table() == frozenset(row[0] for row in rows)
+    with pytest.raises(FileNotFoundError, match="run from the checkout"):
+        nh.read_funds_table(Path("no/such/table.csv"))
+
+
+@pytest.mark.parametrize(
+    ("row", "member"),
+    [
+        (NIFTY_2010, "Pd040110.csv"),
+        (("CNX Nifty", "8284.5", "8326.45", "8269.15", "8295.45"), "Pd020415.csv"),
+        (NIFTY_2026, "pd22122026.csv"),
+        (("NIFTY 50", "7788.05", "7800.95", "7721.20", "7741.00"), "PD060116.CSV"),
+        (("Nifty  50 ", "7788.05", "7800.95", "7721.20", "7741.00"), "Pd060116.csv"),
+    ],
+)
+def test_the_index_row_is_found_under_each_of_its_three_names_and_no_other(tmp_path, row, member):
+    found = nh.read_index_rows(on_disk(tmp_path, bundle(row, member=member)))
+    assert len(found) == 1
+    assert found[0].name == " ".join(row[0].split())
+    assert (found[0].open, found[0].high, found[0].low, found[0].close) == tuple(float(text) for text in row[1:])
+
+
+def test_a_bundle_with_no_index_row_gives_none_and_one_with_two_gives_both(tmp_path):
+    assert nh.read_index_rows(on_disk(tmp_path, bundle())) == []  # the equal-weight and the junior index are not it
+    assert len(nh.read_index_rows(on_disk(tmp_path, bundle(NIFTY_2010, ("Nifty 50", "1", "2", "0.5", "1.5"))))) == 2
+    assert nh.read_index_rows(on_disk(tmp_path, zipped("Readme.txt", "no price file"))) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        (bundle(("Nifty 50", "25570.90", "-", "25247.85", "25465.20")), "an index price"),
+        (bundle(NIFTY_2026, head="MKT,SERIES,SYMBOL,SECURITY,PREV_CL_PR"), "the header of its price file"),
+        (b"PK\x03\x04 cut short", "BadZipFile"),
+    ],
+)
+def test_a_bundle_whose_price_file_does_not_read_is_unreadable(tmp_path, body, said):
+    with pytest.raises(nh.Unreadable, match=said):
+        nh.read_index_rows(on_disk(tmp_path, body))
+
+
+# ── the calendar and the index, built ────────────────────────────────────────
+
+FUNDS = frozenset({"GOLDBEES"})
+
+
+def serve_day(archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None) -> None:
+    """What the archive holds for one day: a price file on every price path asked, a bundle, either, or neither."""
+    for want in nh.wanted(files_dir, day):
+        body = pr if want.kind == "bundle" else price
+        if body is not None:
+            archive.serve(want.url, (200, body))
+
+
+@pytest.fixture
+def week(tmp_path, archive, sleeps):
+    """Seven days of 2010 fetched from the fake archive: every state a day can have, and two plain holidays."""
+    days = {
+        "session": date(2010, 5, 10),
+        "second": date(2010, 5, 11),
+        "price_only": date(2010, 5, 12),
+        "damaged": date(2010, 5, 13),
+        "two_rows": date(2010, 5, 14),
+        "saturday": date(2010, 5, 15),
+        "gold_only": date(2010, 5, 16),  # a Sunday on which only gold funds traded
+    }
+    gold = ("GOLDBEES", "EQ", "1650", "1658", "1645", "1652.3", "1649", "9000", "14870700", "")
+    serve_day(archive, tmp_path, days["session"], old_price_file(INFY, SUZLON, gold, isin=False), bundle(NIFTY_2010))
+    serve_day(
+        archive,
+        tmp_path,
+        days["second"],
+        old_price_file(INFY, isin=False),
+        bundle(("S&P CNX Nifty", "5232", "5260.5", "5221", "5250.1")),
+    )
+    serve_day(archive, tmp_path, days["price_only"], old_price_file(INFY, isin=False), None)
+    serve_day(archive, tmp_path, days["damaged"], zipped("cm.csv", "NAME,VALUE\nx,1\n"), bundle(NIFTY_2010))
+    serve_day(archive, tmp_path, days["two_rows"], old_price_file(INFY, isin=False), bundle(NIFTY_2010, NIFTY_2010))
+    serve_day(archive, tmp_path, days["gold_only"], old_price_file(gold, isin=False), bundle())
+    run(tmp_path, archive, sleeps, days["session"], days["gold_only"])
+    return tmp_path, days
+
+
+def test_each_day_of_the_week_gets_its_state_from_what_its_files_hold(week):
+    files_dir, days = week
+    built = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS)
+
+    assert (files_dir / nh.REFUSED_FILE).read_text() == (
+        "day,state,price,bundle\n"
+        "2010-05-10,session,kept,index\n"
+        "2010-05-11,session,kept,index\n"
+        "2010-05-12,missing,kept,absent\n"
+        "2010-05-13,unreadable,unreadable,index\n"
+        "2010-05-14,unreadable,kept,many_index\n"
+        "2010-05-15,holiday,absent,absent\n"
+        "2010-05-16,holiday,none_kept,no_index\n"
+    )
+    assert built.sessions == 2 and [row.day.day for row in built.refused] == [12, 13, 14]
+
+
+def test_an_incomplete_range_is_refused_and_says_how_far_it_is_whole(week):
+    files_dir, days = week
+    built = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS)
+
+    assert built.written is False and built.whole_to == days["second"]
+    assert (files_dir / nh.REFUSED_FILE).exists()  # the refusal can be read
+    assert not (files_dir / "store").exists()
+    first_is_a_gap = nh.build(files_dir, days["price_only"], days["gold_only"], funds_before_isin=FUNDS)
+    assert first_is_a_gap.written is False and first_is_a_gap.whole_to is None
+
+
+def test_a_whole_range_is_built_with_the_index_as_the_bundles_printed_it(week):
+    files_dir, days = week
+    built = nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+
+    assert built.written and built.refused == [] and built.whole_to == days["second"]
+    assert (files_dir / "store" / "index.csv").read_text() == (
+        "date,open,high,low,close,name\n"
+        "2010-05-10,5200.90,5238.45,5167.10,5232.20,S&P CNX Nifty\n"
+        "2010-05-11,5232.00,5260.50,5221.00,5250.10,S&P CNX Nifty\n"
+    )
+    weekend = nh.build(files_dir, days["saturday"], days["gold_only"], funds_before_isin=FUNDS)
+    assert weekend.written and weekend.sessions == 0  # two holidays are a whole range, with no session in it
+
+
+def test_allow_gaps_builds_over_the_days_it_names_and_leaves_them_out_of_the_index(week):
+    files_dir, days = week
+    built = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS, allow_gaps=True)
+
+    assert built.written and len(built.refused) == 3
+    assert (files_dir / "store" / "index.csv").read_text().count("\n") == 3  # the header and the two sessions
+
+
+def test_a_build_that_refuses_leaves_the_store_of_the_last_good_build_as_it_was(week):
+    files_dir, days = week
+    store = files_dir / "store"
+    nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+    good = {path.name: path.read_bytes() for path in sorted(store.iterdir())}
+
+    refused = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS)
+
+    assert refused.written is False
+    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == good
+    assert (files_dir / nh.REFUSED_FILE).read_text().count("\n") == 8  # the header and the seven days it looked at
+
+    nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+    assert not (files_dir / nh.REFUSED_FILE).exists()  # a good build takes the last refusal away
+
+
+def test_a_build_replaces_the_store_whole_so_no_file_of_an_earlier_one_stays(week):
+    files_dir, days = week
+    store = files_dir / "store"
+    nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+    (store / "left-by-an-earlier-build.csv").write_text("stale\n")
+    (files_dir / nh.BUILDING_DIR).mkdir()  # and a build that was cut short
+    (files_dir / nh.BUILDING_DIR / "half.csv").write_text("half\n")
+
+    nh.build(files_dir, days["session"], days["session"], funds_before_isin=FUNDS)
+
+    assert sorted(path.name for path in store.iterdir()) == ["coverage.csv", "index.csv"]
+    assert (store / "coverage.csv").read_text().count("\n") == 2 and not (files_dir / nh.BUILDING_DIR).exists()
+
+
+def test_the_same_files_build_the_same_bytes(week):
+    files_dir, days = week
+    store = files_dir / "store"
+    nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+    first = {path.name: path.read_bytes() for path in sorted(store.iterdir())}
+    (files_dir / nh.LOG_FILE).write_text((files_dir / nh.LOG_FILE).read_text().replace(TODAY.isoformat(), "2027-03-01"))
+    nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
+    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == first and set(first) == {
+        "coverage.csv",
+        "index.csv",
+    }
+
+
+def test_without_the_table_a_fund_of_2010_would_make_a_session_of_a_day_no_company_traded(week):
+    files_dir, days = week
+    with_table = nh.build(files_dir, days["gold_only"], days["gold_only"], funds_before_isin=FUNDS)
+    without = nh.build(files_dir, days["gold_only"], days["gold_only"], funds_before_isin=frozenset())
+    assert with_table.coverage[0].price == "none_kept" and without.coverage[0].price == "kept"
+    assert (with_table.coverage[0].state, without.coverage[0].state) == ("holiday", "missing")
+
+
+def test_a_day_never_asked_for_and_a_no_too_recent_to_stand_are_both_missing(tmp_path, archive, sleeps):
+    recent = TODAY - timedelta(days=2)
+    run(tmp_path, archive, sleeps, recent, recent)
+    built = nh.build(tmp_path, recent - timedelta(days=1), recent, funds_before_isin=FUNDS)
+    assert [(row.state, row.price, row.bundle) for row in built.coverage] == [
+        ("missing", "failed", "failed"),
+        ("missing", "too_recent", "too_recent"),
+    ]
+
+
+def test_where_both_formats_are_held_the_old_one_is_read_and_the_new_one_when_it_is_alone(tmp_path, archive, sleeps):
+    day = date(2024, 7, 5)
+    old, new, pr = nh.wanted(tmp_path, day)
+    archive.serve(old.url, (200, old_price_file(INFY)))
+    archive.serve(new.url, (200, new_price_file(SUZLON)))
+    archive.serve(pr.url, (200, bundle(NIFTY_2026)))
+    run(tmp_path, archive, sleeps, day, day)
+
+    assert nh.price_file(tmp_path, day) == old.path
+    old.path.unlink()
+    assert nh.price_file(tmp_path, day) == new.path
+    assert nh.build(tmp_path, day, day, funds_before_isin=FUNDS).sessions == 1
+    new.path.unlink()
+    assert nh.price_file(tmp_path, day) is None
+
+
+def test_the_build_command_takes_its_range_from_what_was_fetched_and_says_why_it_refuses(command, archive, caplog):
+    serve_day(archive, command, date(2010, 1, 4), old_price_file(INFY, isin=False), bundle(NIFTY_2010))
+    serve_day(archive, command, date(2010, 1, 5), old_price_file(INFY, isin=False), None)
+    assert nh.main(["build"]) == 1  # nothing fetched yet
+    assert nh.main(["fetch", "--from", "2010-01-02", "--to", "2010-01-05"]) == 0
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 1
+    assert "2010-01-02 to 2010-01-05: 1 sessions, 2 holidays, 1 missing, 0 unreadable" in caplog.text
+    assert "1 days are neither a session nor a holiday: 2010-01-05 (missing: kept, absent)" in caplog.text
+    assert "The range is whole to 2010-01-04: pass --to 2010-01-04, or --allow-gaps" in caplog.text
+    assert not (command / "store").exists()
+
+    assert nh.main(["build", "--to", "2010-01-04"]) == 0
+    assert (command / "store" / "index.csv").read_text().splitlines()[1] == (
+        "2010-01-04,5200.90,5238.45,5167.10,5232.20,S&P CNX Nifty"
+    )
+    assert nh.main(["build", "--allow-gaps"]) == 0
+    assert nh.main(["build", "--from", "2010-01-05", "--to", "2010-01-04"]) == 2
+
+
+def test_the_build_command_ends_before_the_days_too_recent_to_call_and_says_when_they_settle(command, archive, caplog):
+    today = nh.datetime.now(nh.IST).date()
+    session = today - timedelta(days=9)
+    serve_day(archive, command, session, new_price_file(INFY), bundle(NIFTY_2026))
+    assert nh.main(["fetch", "--from", session.isoformat()]) == 0  # eight days of "no such file" follow it
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+
+    whole_to, first_open = today - timedelta(days=nh.SETTLE_DAYS), today - timedelta(days=nh.SETTLE_DAYS - 1)
+    assert f"Ending at {whole_to}: 6 later days were asked for too soon" in caplog.text
+    assert (
+        f"A fetch on or after {today - timedelta(days=1) + timedelta(days=nh.SETTLE_DAYS)} settles them" in caplog.text
+    )
+    assert f"{session} to {whole_to}: 1 sessions, 2 holidays, 0 missing, 0 unreadable" in caplog.text
+    assert (command / "store" / "coverage.csv").read_text().count("\n") == 4
+
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert nh.main(["build", "--to", first_open.isoformat()]) == 1  # asked for by name, it is refused by name
+    assert f"{first_open} (missing: too_recent, too_recent)" in caplog.text
+    assert (command / "store" / "coverage.csv").read_text().count("\n") == 4  # and the store is as it was
+
+    assert nh.main(["build", "--from", first_open.isoformat()]) == 1
+    assert f"Nothing to build yet: every day fetched from {first_open} is too recent" in caplog.text

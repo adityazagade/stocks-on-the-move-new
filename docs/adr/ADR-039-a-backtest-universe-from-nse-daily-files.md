@@ -199,7 +199,7 @@ imports the module.
   out: funds and ETFs, the SME platform, debt, rights entitlements.
 - **Each row is classed by itself.** A fund's unit by its own ISIN,
   which begins `INF`. A rights entitlement by its symbol, which ends
-  in `-RE`. A row with no ISIN is kept.
+  in `-RE`, or in `-RE` and a number. A row with no ISIN is kept.
 - **Before 2011-06-22 the files carry no ISIN**, and a symbol is a
   fund's when `docs/nse-funds-before-isin.csv` names it, each row
   with its source: for 32 symbols the first file that shows it under
@@ -819,7 +819,8 @@ after that morning's orders.
 
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 and 2 of
-eight are done. The ADR stays Accepted until step 8.
+eight are done, and the first part of step 3. The ADR stays Accepted
+until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -879,6 +880,68 @@ Suite: 642 pass, 40 of them new. Twelve faults put into the module one
 at a time each fail a test.
 
 Not done: the fetch itself, which is the owner's to run.
+
+**Step 3, first part: the files, read.** The reader of a price file in
+either format, the test of whether a row is a company's share, the
+reader of the index row, and a `build` command that so far writes two
+of the store's files: `coverage.csv` and `index.csv`. The table
+`docs/nse-funds-before-isin.csv` is in the repository: 32 symbols,
+each with the fund's ISIN and the date of the first file that shows it
+under one.
+
+Still to come in step 3: the companies and their links, the candles,
+the actions and their factors, `docs/nse-overrides.csv` and the
+manifest.
+
+What the build settled:
+
+- **A rights entitlement ends in `-RE` or in `-RE` and a number.** The
+  Decision said `-RE` alone. Of the 236 symbols it counted, 45 end in
+  `-RE1`, `-RE2` or `-RE3`; with `-RE` alone the store would hold 3,748
+  symbols and not the 3,703 of Validation. The sentence in the
+  Decision is corrected.
+- **Where both formats are held the old one is read**, as the research
+  build read them, and the new one where it is alone.
+- **A row that closed at zero is passed over**, as in the research
+  build.
+- **A build that refuses leaves the store as it was.** Its calendar
+  goes beside the store, as `coverage-refused.csv`, so that the refusal
+  can be read, and it says how far the range is whole.
+- **A build is written to a directory of its own and renamed.** No
+  file of an earlier build stays among a later one's.
+- **`build` takes its range from the fetch log** unless `--from` and
+  `--to` say otherwise. With no `--to` it ends the day before the
+  first one whose "no such file" came too soon to stand, and says when
+  a fetch will settle those days. There is always such a day in the
+  week before a fetch.
+- **That finding has its own name, `too_recent`**, so the calendar
+  says why such a day is missing. The rule of step 2 is now tested for
+  all forty-two pairs.
+
+Checked on the research kit's files on 2026-12-27:
+
+- **The reader, over 4,342 price files of 4,214 days.** None is
+  unreadable. Its rows are the research parser's rows, 7,022,310 of
+  them with entitlements left out by `-RE` alone on both sides, and
+  equal in all nine columns. By the corrected rule there are 7,022,020
+  rows of 3,703 symbols.
+- **What is left out**: 408,884 rows of funds by their ISIN, 8,520 by
+  the table, 1,632 of rights entitlements.
+- **No symbol shows in two kept series on one day.**
+- **Two days hold a price file and no company's row**: 2010-05-16 and
+  2012-11-11.
+- **The two formats, on the 128 days held in both.** The same rows on
+  125. On three days one row differs, in its ISIN alone: CUPID on
+  2024-04-04, BDL on 2024-05-24 and KAMOPAINTS on 2024-06-14, each the
+  day of a split. The new format carries the new ISIN that day and
+  the old format the old one. A symbol that goes on trading is the
+  same company whatever its ISIN becomes, so no link moves.
+- **`build` over the ten days fetched in step 2**: four sessions and
+  six holidays, the two gold-fund days among them, and the four index
+  closes equal Kite's.
+
+Suite: 674 pass, 32 of them new. Sixteen more faults put into the
+module one at a time each fail a test.
 
 ## Notes
 
