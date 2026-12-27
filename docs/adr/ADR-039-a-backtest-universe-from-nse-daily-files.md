@@ -1765,9 +1765,16 @@ On the owner's files, in scratch, on 2026-12-27:
   the splits and bonuses since 2025-01-15 with no other factor,
   140 are of a name in the owner's Kite cache. On the days before
   the action, 134 agree with Kite's candles within 0.5% on every
-  close. Five differ by 2 to 7.5%: Kite has a further small step
-  the store has no count for, TECHM's each July among them, as
-  INFY's dividends showed in the sixth part.
+  close. Six differ.
+- **Four of the six differ by 2 to 4.5%.** Kite has a further
+  small step the store has no count for. TECHM's comes each July,
+  as INFY's dividends showed in the sixth part. HDFCAMC, LICI and
+  SHARDAMOTR show steps of the same kind and were not traced.
+- **DELPHIFX is a fault of step 3's reading, not yet fixed.** NSE
+  words its rights issue of 2025-10-14 as `RGHTS 23:49@PRM RS
+  181/-`. The build reads `RGHTS` and `RGTS` as no change of
+  capital, so the record makes no action and no note. Thirty
+  records in the owner's files are worded so, ten of them in 2026.
 - **The sixth is AGIIL.** Its price halves on 2025-02-07, from a
   close of 1,785.55 to an open of 905.00. Kite scales it. No
   bundle from 2025-01-10 to 2025-02-12 carries a record of it, and
