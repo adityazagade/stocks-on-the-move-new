@@ -306,9 +306,11 @@ to make it, and none unmakes it.
   rights issue or a scheme with no ex-date makes no action, alone
   or beside a ratio: nothing at the open tests it. Nor does a record
   with a book closure and no record date. NSE's own record of the
-  same under an ex-date within 60 days stands in its place,
-  whichever was published first: the one with no ex-date is then
-  noted and makes no action.
+  same under an ex-date within 60 days stands in its place while
+  it waits, whichever was published first: the one with no ex-date
+  is then noted and makes no action. Once either has taken effect
+  the other makes none. After NSE's ex-date has failed its test, a
+  record date published later is tried.
 - **A record is not dropped for leaving the bundles.** The bundles
   carry a record for some days and then stop, whether or not it holds.
 - **Nothing else.** A large move with no record stays in the price,
@@ -1927,10 +1929,15 @@ for the cases to be measured first.
 - **A book closure's first day is not a record date.** The owner
   said the record date. Two cases, both waiting on a link.
 - **NSE's record under an ex-date stands over one with none.**
-  Otherwise SEINVEST's record of 2011, ex 4 October and record
-  date 5 October, would lose its action: the one published a day
-  later with no ex-date would withdraw it and fail on the 5th.
-  Where the two give one date they are one record, and NSE's.
+  Eight of the nine repeat a record NSE had dated, with the same
+  record date and the ex-date left out: SEINVEST's of 2011 has
+  ex 4 October and record date 5 October. A share that trades on
+  through its ex-date would fail at the record date, and by the
+  rule for a new date the later record would withdraw the one
+  that holds. None of the eight shows it: each share was
+  suspended over both dates, or the two dates are one. The rule
+  is a guard: a build loses no action it had before. Where the
+  two give one date they are one record, and NSE's.
 - **A scheme on the same session excuses no part of the test.**
   Beside an ex-date an open below the count factor passes. A
   record dated by its record date rests on the open alone.
@@ -1957,10 +1964,12 @@ for the cases to be measured first.
 - **The twelve links** above.
 
 Suite: 1,197 pass, 43 of them new. Forty-three faults put into
-the rule one at a time each fail a test. Ten faults of the
-earlier parts had lost their lines to the rewrite; pointed at
-the new lines, each fails a test, as the other 72 of that part
-do.
+the rule one at a time each fail a test. Fourteen faults of the
+earlier parts had lost their lines to the rewrite. Ten were
+pointed at the new lines and each fails a test; four have their
+like among the forty-three. The other 72 faults of the actions
+part were run again and each fails. The faults of the remaining
+parts were checked for their lines and not run.
 
 ## Notes
 
