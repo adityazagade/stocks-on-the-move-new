@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-25
+- **Last Updated**: 2026-12-27
 - **Author**: Aditya Zagade
 
 ## Context
@@ -84,25 +84,37 @@ Book what the broker charges.
 - **The ledger's columns do not change.** `fees_pct` holds, for each row,
   the charges as a fraction of that row's value. Under `schedule` it is
   written to ten decimals, where six lose Rs 0.41 on a Rs 10 lakh buy,
-  so `cash_delta` follows from the row's own columns to the paisa. Rows
-  already in the ledger are never rewritten.
+  so the charge in rupees is recovered from a row to the paisa.
+  `cash_delta` stays the authority: cash is its sum. The other columns
+  explain it and are not promised to re-derive it to the paisa, because
+  a price is written to four decimals and a live average price can have
+  more. Rows already in the ledger are never rewritten.
 - **Planning uses the same function.** `gross_cost_for_buy` and
   `net_proceeds_for_sell` call it, keeping `SLIPPAGE_PCT` as the cushion
   they have today, so what a step thinks a trade costs is what the ledger
   then books. A buy has no fixed charge, so the quantity that cash
   affords is still a division, at the buy rate.
-- **A withdrawal sale is sized on the whole sale.** It sells the
-  smallest quantity whose proceeds cover what is needed, after the
-  percentage charges, the cushion, and the DP charge where that stock
-  has no sale booked that date. Where no quantity covers it, the whole
-  holding goes and the next is tried, as today. A holding whose whole
-  sale would bring in nothing after its charges is passed over.
+- **A withdrawal sale is sized on the whole sale, at the price the
+  order goes out at.** It sells the smallest quantity whose proceeds
+  cover what is needed, after the percentage charges, the cushion, and
+  the DP charge where that stock has no sale booked that date. The
+  price is the executor's: the best bid for a series without market
+  orders (ADR-034), the last price otherwise. Today the step sizes at
+  the last price whatever the order will be. Where no quantity covers
+  it, the whole holding goes and the next is tried, as today. A holding
+  whose whole sale would bring in nothing after its charges is passed
+  over.
 - **The backtest books the same schedule.** The replay's cash test
   (ADR-038) asks the same function, with the fill's own slippage rate:
-  the tiers stay. A summary's `charges` field holds the run's
-  `CHARGE_MODEL`, and its note says which. `cost_per_year` is taken
-  from each row's `cash_delta` against its value, not rebuilt from
-  `fees_pct`. A replay books today's schedule on every date.
+  the tiers stay. A replay books today's schedule on every date.
+- **A result says which schedule made it.** A summary's `charges` field
+  holds `flat`, or `schedule` with the date the rates were read, as in
+  `schedule 2026-12-25`, and its note says the same. `params.json`
+  holds the rates. A rate change moves the date, so `compare` and the
+  console say when two results differ in it, by the test they already
+  make. A live run's `run.json` records the same two things.
+  `cost_per_year` is calculated as today, from each row's `fees_pct`
+  and `slippage_pct`: ten decimals keep it true.
 - **A same-day round trip is booked as delivery, and the run says so.**
   The schedule knows delivery charges only. When a row is booked for a
   stock that has a row of the other side on the same date,
@@ -124,10 +136,12 @@ Rs 15.34. Quantities can move by a share where cash was the limit.
 
 ### Positive
 
-- The ledger's cash tracks the account's to within the rounding on a
-  contract note, at any account size and trade size.
-- A step that asks whether a buy is affordable gets the answer the
-  broker will give.
+- For an ordinary delivery trade, a buy that is kept and a sale of
+  shares held from an earlier day, the ledger's cash tracks the
+  account's to within the rounding on a contract note, at any account
+  size and trade size. The exceptions are under Negative.
+- A step that asks whether a buy is affordable asks at the broker's
+  own rates.
 - Paper runs and the backtest (ADR-038) book the same schedule through
   the same function, so the cost of small trades shows up where it is
   decided.
@@ -153,6 +167,11 @@ Rs 15.34. Quantities can move by a share where cash was the limit.
 - A same-day round trip is booked wrong: by the brokerage, up to
   Rs 23.60 an order with GST, and by whatever the taxes on it differ.
   Which way the sum falls is not known (Notes), so no sign is claimed.
+- The DP charge is taken twice for one stock on one day in two cases
+  Zerodha names: a sale in the normal market and another in the
+  auction market, and, on a settlement holiday, a sale of settled
+  shares and another of shares not yet settled. The schedule books it
+  once. Neither is a trade this strategy sends on purpose.
 - A replay of 2016 books the charges of 2026.
 
 ### Neutral
@@ -163,7 +182,8 @@ Rs 15.34. Quantities can move by a share where cash was the limit.
 - The trades ledger holds no row today, so nothing is left booked at the
   old rate.
 - The backtest's pinned fixture (ADR-038) runs under `CHARGE_MODEL=flat`
-  and does not move: it pins the replay as it was before that ADR.
+  and does not move, its summary included: it pins the replay as it was
+  before that ADR.
   ADR-038's comparisons with the code before it and with the outside
   engine were made under the flat fee and stand as made.
 - A summary written before this ADR names `charges: flat` or nothing,
@@ -239,18 +259,24 @@ stamp duty and GST.
      below the DP charge is sold when the quantity covers it; a holding
      whose sale nets nothing is passed over; a stock already sold that
      date is sized with no DP charge;
-   - a row under `schedule` reproduces its `cash_delta` to the paisa
-     from its own columns, on a Rs 10 lakh buy and a Rs 2,000 sale;
+   - a holding in a series without market orders, last price Rs 100
+     and best bid Rs 95, sells 11 for a shortfall of Rs 980, not 10;
+   - a row under `schedule` gives back its charge in rupees to the
+     paisa, on a Rs 10 lakh buy and a Rs 2,000 sale, and the sum of
+     `cash_delta` is the cash;
    - a plan books the same figures and writes nothing;
    - `flat` reproduces today's rows byte for byte.
 3. **The backtest**, one commit: the cash test in
    `ReplayExecutor.execute`; `summary_note` and the `charges` field of
-   `made_with`; `cost_per_year`. `BEFORE_ADR_038` and the console's copy
-   keep `flat` as what an older summary is read as. The pinned fixture
-   is given `CHARGE_MODEL=flat` and must not move. Tests: a Rs 1,000 buy
-   with Rs 1,001.80 of cash fills under `schedule` and is refused under
-   `flat`; two sales of one stock on one run date book one DP charge;
-   `compare` says when two summaries differ in `charges`.
+   `made_with`, with the schedule's date; the rates in `params.json`.
+   `cost_per_year` is not touched. `BEFORE_ADR_038` and the console's
+   copy keep `flat` as what an older summary is read as. The pinned
+   fixture is given `CHARGE_MODEL=flat` and must not move, in its four
+   tables or its summary. Tests: a Rs 1,000 buy with Rs 1,001.80 of
+   cash fills under `schedule` and is refused under `flat`; two sales
+   of one stock on one run date book one DP charge; `compare` says when
+   two summaries differ in `charges`, between `flat` and a schedule and
+   between two schedules of different dates.
 4. **The golden files**, regenerated with `--update-golden`, the diff
    reviewed by the owner before it is committed.
 5. **Docs**: `ONBOARDING.md` on friction, the ledger's columns, the
@@ -302,6 +328,25 @@ found the withdrawal sizing, the backtest's own cash test, the same-day
 round trip, the exchange charge of 0.00297% that the page gives as
 0.00307%, and the six decimals of `fees_pct`. The sizing figures in
 Context are its own; the round trip was reproduced for ADR-048.
+
+Revised again on 2026-12-27 after its second review, which found four
+things in the first revision:
+
+- **`cost_per_year` taken from `cash_delta` would have moved the
+  pinned summary**, from 0.009572 to 0.009573, because each row's
+  `cash_delta` is rounded to the paisa. Recomputed here on the pinned
+  trades: Rs 1,055.47 one way and Rs 1,055.48 the other. The
+  calculation is left as it is.
+- **The withdrawal sale was sized at the last price**, and a series
+  without market orders sells at the bid. Its figures, checked here by
+  arithmetic: Rs 980 needed, bid Rs 95, 10 shares bring Rs 933.20.
+- **Ten decimals of `fees_pct` do not make a row re-derive its cash**,
+  with the price at four. The promise is now the charge, not the cash.
+- **Two schedules of different dates read alike** in a summary. The
+  date is now in the field.
+
+It also asked that the claim of accuracy be kept to ordinary delivery
+trades, and pointed to the two cases of a second DP charge.
 
 Put to the owner:
 
