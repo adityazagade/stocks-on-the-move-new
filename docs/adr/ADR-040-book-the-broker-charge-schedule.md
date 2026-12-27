@@ -1,6 +1,6 @@
 # ADR-040: Book the broker's charge schedule, not a flat fee
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-27
 - **Author**: Aditya Zagade
@@ -312,6 +312,11 @@ stamp duty and GST.
   `../stocks-on-the-move-research/`: `REPORT.md` section 12.2,
   `research/check_ledger_drift.py`
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-27, as revised after its two reviews.
+Not yet built.
+
 ## Notes
 
 What we do not know:
@@ -348,12 +353,13 @@ things in the first revision:
 It also asked that the claim of accuracy be kept to ordinary delivery
 trades, and pointed to the two cases of a second DP charge.
 
-Put to the owner:
+The questions put to the owner, and how acceptance left them:
 
-1. **On by default, or opt-in.** The Decision makes the schedule the
-   default, because the flat fee is an error and not a preference. The
-   alternative is `CHARGE_MODEL=flat` as the default and one line in
-   `.env` to switch.
+1. **On by default, or opt-in.** The alternative was `CHARGE_MODEL=flat`
+   as the default and one line in `.env` to switch. Accepted as the
+   Decision has it: the schedule is the default, because the flat fee
+   is an error and not a preference.
 2. **The DP charge.** Rs 15.34 is Rs 3.50 to CDSL, Rs 9.50 to Zerodha and
-   GST. A female first holder pays Rs 15.05. If the owner's account is
-   charged differently, the schedule takes the owner's figure.
+   GST. A female first holder pays Rs 15.05. Accepted at Rs 15.34. If
+   the owner's funds statement shows another figure, the schedule takes
+   it (step 6).
