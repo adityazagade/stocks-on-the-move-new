@@ -1904,12 +1904,13 @@ for the cases to be measured first.
   for a new company: the ten that never trade again, ASHCO and
   NIVINFRA. For eleven a company with a like name starts 10 to
   42 sessions later at about the factor times the last close:
-  LGBBROSLTD, ASHCONIUL, CORAL-HUB, WINSOME, NCOPPER, DSSL, NDL,
-  ARVINDREM, NTL, CNOVAPETRO, SIGIND. NIVINFRA's is not clear.
-  These are names and prices, not sources. Each needs a `link`
-  row of the owner's; its record is then put to the test at the
-  new symbol's first open. ASHCO and NIVINFRA need a `record`
-  row as well.
+  LGBBROSLTD, ASHCONIUL, CORAL-HUB, WINSOME, NCOPPER, DSSL,
+  NANDANEXIM, ARVINDREM, SUJANATWR, CNOVAPETRO, SIGIND.
+  NIVINFRA's is not clear. These are names and prices, not
+  sources. Each needs a `link` row of the owner's; its record is
+  then put to the test at the new symbol's first open. ASHCO and
+  NIVINFRA need a `record` row as well. The eleven have their
+  rows now: *Step 3: eleven links and a record of the owner's*.
 - **The marks.** `factors.csv` writes such a record as
   `2024-01-12 CNSLDATNRS10 TO RS1000 (2024-01-09 record date)`:
   the record date, the wording, the first bundle. The last column
@@ -1945,6 +1946,9 @@ for the cases to be measured first.
   its company has traded past the date, a repeat after the same
   took effect, set aside for the owner's record of the same.
 
+The owner accepted the first three on 2026-12-27. The fourth was
+not put to the owner. It makes no exception for such a record.
+
 **What this does not mend.**
 
 - **A new date given by a record date alone.** While NSE's
@@ -1961,7 +1965,8 @@ for the cases to be measured first.
   trades on its new basis before its record date fails there and
   stays unresolved. None of the four did: each last traded
   before its record date and next traded on its new basis.
-- **The twelve links** above.
+- **The twelve links** above. Eleven are the owner's rows now,
+  below. NIVINFRA's is not.
 
 Suite: 1,197 pass, 43 of them new. Forty-three faults put into
 the rule one at a time each fail a test. Fourteen faults of the
@@ -1970,6 +1975,78 @@ pointed at the new lines and each fails a test; four have their
 like among the forty-three. The other 72 faults of the actions
 part were run again and each fails. The faults of the remaining
 parts were checked for their lines and not run.
+
+**Step 3: eleven links and a record of the owner's.** The owner
+gave the rows on 2026-12-27, for eleven of the twelve, checked
+against NSE's price files. They are in `docs/nse-overrides.csv`,
+after the index row: eleven of kind `link` and one of kind
+`record`. Nothing in the module changed.
+
+- **A correction to the list above.** It named NDL and NTL.
+  Those are later names of the two companies. NANDAN came back
+  as NANDANEXIM and SUJANATOW as SUJANATWR, and the links name
+  those. The list is corrected in place.
+- **What each link rests on.** The old symbol's last price file
+  and the new symbol's first, both named in the row. In all
+  eleven NSE's own previous close for the new symbol is the old
+  symbol's last close times the record's factor, to the paisa:
+  227.50 after 22.75 for LGBBROSLTD, and 20.00 after 10.00 for
+  CNOVAPETRO, whose record says Rs 5 to Rs 10. Neither symbol
+  is in the other's file. Each row was read again here in the
+  owner's download, and each file says what its row says.
+- **Eight also keep the issuer's part of the ISIN**, with the
+  next serial after it: WINSOME, NCOPPER, DSSL, NANDANEXIM,
+  ARVINDREM, SUJANATWR, CNOVAPETRO, SIGIND. They are the eight
+  consolidations of *The link window, by rule*, which ten
+  sessions leave out. LGBBROSLTD, ASHCONIUL and CORAL-HUB date
+  from before the files held an ISIN. They rest on the name and
+  the previous close.
+- **ASHCO's record.** NSE's own record, `AGM/CONSOLDTN
+  RE.1TORS.10`, carries a book closure from 2010-09-23 and no
+  record date, so it stays a note. The owner's row dates the
+  consolidation 2010-10-04, ASHCONIUL's first session, and
+  cites NSE's press release of 2010-09-29. That page did not
+  answer when it was asked for here: the row stands on its
+  source as the owner gave it. The price files agree with the
+  row: 0.75 on 2010-09-20, and a previous close of 7.50 on
+  2010-10-04.
+- **NIVINFRA stays unresolved**, as the owner asked. It last
+  traded on 2014-01-06, three days before its book closure, and
+  the owner's rows name no successor in the files. It has no
+  link and no record.
+- **The store they give.** 1,701 actions, 1,456 established and
+  245 unresolved, 256 notes, 180 records that wait, 428 links
+  and 3,280 companies. Against the build before: eleven actions
+  are new, none changed and none is gone. Each of the eleven
+  passes the count test: its open is between 10.0% below and
+  16.1% above the factor times the last close. Ten records no
+  longer wait, and the eleventh action is the owner's record.
+  No note is new or gone.
+- **The candles.** Twenty-two files became eleven, each the old
+  two end to end. No other file's content changed. Read as of
+  its link's date, each of the eleven is one history on one
+  share basis: LGBBROSLTD's last close before it reads 227.50,
+  and its open 258.00.
+- **An id belongs to its store.** A company gets its id at its
+  first session. Eleven companies fewer move the id of every
+  company that came after the first of the eleven: 1,934 that
+  the links do not touch. `factors.csv` follows the ids within a
+  session, so NDL's row changed places in two sessions. A
+  holding carried from one store to another cannot go by its
+  id. That is step 6's to settle.
+- **The store's name** moves from `033422fc…` to `b750fa22…`,
+  the name the owner's own build of these rows gave. Builder
+  version 3 stands. The cut store was built again, and step 4's
+  check of it against the whole store repeated: equal on all
+  twelve dates.
+- **A test read the repository's table.** The tests that run
+  `build` as a command read `docs/nse-overrides.csv` itself.
+  With the new rows one of them failed: in its store of 2022
+  ASHCO's record is noted `not_traded`, and each link is named
+  as never in force. Those tests now run on a table with no
+  rows, and a test holds them to it.
+
+Suite: 1,198 pass, one of them new.
 
 ## Notes
 
@@ -2207,6 +2284,6 @@ bonuses, subject to the opening-price test; a failed test stays
 unresolved; rights issues and schemes are left out; the cases
 measured first. Implementation Status has the measurement, and
 names the four rules that are the build's and not the owner's
-words. Now in *Adjustments need a record* and *When an action
-takes effect*. Amended in place of a superseding ADR, as
-before.
+words. The owner has since accepted three of them, named there.
+Now in *Adjustments need a record* and *When an action takes
+effect*. Amended in place of a superseding ADR, as before.

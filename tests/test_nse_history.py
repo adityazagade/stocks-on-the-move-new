@@ -509,14 +509,26 @@ def test_the_report_is_settled_when_nothing_failed_even_with_recent_days_open(tm
 
 @pytest.fixture
 def command(monkeypatch, tmp_path, archive):
-    """``main`` over the fake archive, with the settings a run would load and no real waiting."""
+    """``main`` over the fake archive, with the settings a run would load and no real waiting.
+
+    The owner's table is one with no rows: what the owner has added to the
+    repository's is about the real archive, and none of it is this one's.
+    """
     monkeypatch.setenv("KITE_API_KEY", "env-key")
     monkeypatch.setenv("KITE_API_SECRET", "env-secret")
     monkeypatch.setenv("NSE_FILES_DIR", str(tmp_path / "nse"))
+    table = tmp_path / "no-rows.csv"
+    table.write_text(",".join(nh.OVERRIDE_COLUMNS) + "\n")
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
     monkeypatch.setattr(nh, "http_get", archive)
     monkeypatch.setattr(nh.time, "sleep", lambda seconds: None)
     archive.serve(nh.SYMBOL_CHANGES_URL, (200, the_list(1100)))
     return tmp_path / "nse"
+
+
+def test_a_build_run_by_these_tests_reads_none_of_the_rows_the_owner_has_added(command):
+    assert nh.read_overrides(nh.OVERRIDES_TABLE) == nh.Overrides()
+    assert nh.OVERRIDES_TABLE.resolve() != Path("docs/nse-overrides.csv").resolve()
 
 
 def test_the_command_fetches_into_nse_files_dir_and_says_what_it_holds(command, archive, caplog):
