@@ -2175,6 +2175,15 @@ def test_the_corporate_action_file_reads_in_each_of_its_three_date_formats(tmp_p
     closure = "EQ,ACME,A NAME,,21/05/2016,28/05/2016,,,,CONSOLIDATION RE1 TO RS10\n"
     (row,) = nh.read_record_rows(list(csv.reader(io.StringIO(BC_HEAD + "\n" + closure))), "a file")
     assert (row.ex, row.recorded) == (None, date(2016, 5, 21))  # or the first day of the book closure
+    # the record date alone may date a record: a book closure's first day never does
+    assert row.record_date is None
+    assert [row.record_date for row in rows] == [None, date(2016, 5, 20), None, None, None]
+    both = "EQ,ACME,A NAME,20/05/2016,21/05/2016,28/05/2016,,,,BONUS 1:1\n"
+    (row,) = nh.read_record_rows(list(csv.reader(io.StringIO(BC_HEAD + "\n" + both))), "a file")
+    assert (row.ex, row.recorded, row.record_date) == (None, date(2016, 5, 20), date(2016, 5, 20))
+    dated = "EQ,ACME,A NAME,20/05/2016,,,19/05/2016,,,BONUS 1:1\n"
+    (row,) = nh.read_record_rows(list(csv.reader(io.StringIO(BC_HEAD + "\n" + dated))), "a file")
+    assert (row.ex, row.recorded, row.record_date) == (date(2016, 5, 19), None, None)
 
 
 def test_a_record_is_read_once_from_the_rows_of_the_kept_series_and_from_no_other(tmp_path):
@@ -2280,7 +2289,10 @@ class Market:
         self.identity, self.actions = nh.Identity(changes), nh.Actions(paid, owned)
 
     def session(self, n: int, prices, *records, faces=None, isins=None, empty: bool = False) -> None:
-        """Session ``n``: each symbol's open and close, then the day's bundle as (symbol, ex-date, wording)."""
+        """Session ``n``: each symbol's open and close, then the day's bundle as (symbol, ex-date, wording).
+
+        ``undated`` makes a record with a record date and no ex-date.
+        """
         day, isins = D(n), isins or {}
         linked = len(self.identity.links)
         ids = self.identity.session(day, {symbol: isins.get(symbol, "") for symbol in prices})
@@ -2293,8 +2305,8 @@ class Market:
         }
         self.actions.session(day, rows, self.identity.company_of)
         listed = [
-            nh.RecordRow(symbol, D(ex) if isinstance(ex, int) else ex, wording, nh.parse_purpose(wording))
-            for symbol, ex, wording in records
+            nh.RecordRow(symbol, D(ex) if isinstance(ex, int) else ex, wording, nh.parse_purpose(wording), *more)
+            for symbol, ex, wording, *more in records
         ]
         self.actions.publish(day, None if empty else listed, self.identity.company_of, faces)
 
@@ -3078,6 +3090,352 @@ def test_what_has_no_ex_date_or_does_not_read_is_noted_once_and_makes_no_action(
     ]
 
 
+def undated(symbol: str, recorded: int, wording: str, *, closure: bool = False):
+    """A record NSE gave no ex-date: its record date, or the first day of a book closure in its place."""
+    return (symbol, None, wording, D(recorded), None if closure else D(recorded))
+
+
+TENFOLD = "CONSOLIDATION RE1 TO RS10"
+
+
+def test_a_consolidation_with_a_record_date_and_no_ex_date_takes_effect_at_the_first_session_from_that_date():
+    """KAUSHALYA, 2024: suspended before its record date, it traded again 25 days later at a hundred times the price."""
+    market = Market()
+    market.session(0, {"ACME": (10, 10), "INFY": (5, 5)}, undated("ACME", 2, TENFOLD))
+    market.session(1, {"ACME": (10, 9.85), "INFY": (5, 5)})
+    for n in (2, 3, 4):  # the record date, and two sessions more: the company does not trade
+        market.session(n, {"INFY": (5, 5)})
+        assert market.actions.actions == [] and market.waiting() == [("ACME", TENFOLD)]
+    market.session(5, {"ACME": (96.5, 98), "INFY": (5, 5)})
+
+    (action,) = market.actions.actions
+    assert (action.session, action.ex, action.status, action.count) == (D(5), D(2), "ok", F(10))
+    assert (action.open, action.last_close, action.last_session) == (96.5, 9.85, D(1))
+    (record,) = action.records
+    assert (record.published, record.ex, record.by_record_date, record.owner) == (D(0), D(2), True, False)
+    assert market.noted() == [] and market.waiting() == []  # it made its action: it is no note
+
+
+@pytest.mark.parametrize(
+    ("wording", "open_", "count"),
+    [
+        ("BONUS 1:1", 50, F(1, 2)),
+        ("FV SPLIT RS.10 TO RS.2", 21, F(1, 5)),
+        ("CNSLDATNRS10 TO RS1000", 9802, F(100)),
+        ("BON 1:2/SPLIT RS.10TORS.5", 33, F(1, 3)),
+    ],
+)
+def test_a_split_a_consolidation_and_a_bonus_are_dated_by_their_record_date_alike(wording, open_, count):
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, undated("ACME", 1, wording))
+    market.session(1, {"ACME": (open_, open_)})
+    assert market.acted() == [(1, "ACME", "ok", count)] and market.noted() == []
+
+
+def test_a_record_with_no_ex_date_under_two_wordings_is_one_record_and_leaves_no_note():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, undated("ACME", 2, "BONUS 1:1"), undated("ACME", 2, "BON 1:1"))
+    market.session(1, {"ACME": (100, 100)}, undated("ACME", 2, "BONUS 1 : 1"))
+    assert market.noted() == [] and market.waiting() == [("ACME", "BONUS 1:1")]
+    market.session(2, {"ACME": (50, 50)})
+    assert market.acted() == [(2, "ACME", "ok", F(1, 2))] and market.noted() == []
+    assert [r.purpose for r in market.actions.actions[0].records] == ["BONUS 1:1"]
+
+
+@pytest.mark.parametrize("open_", [100, 140, 790, 1210, 5000])
+def test_a_record_dated_by_its_record_date_whose_open_does_not_show_the_factor_stays_unresolved(open_):
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, undated("ACME", 1, TENFOLD))
+    market.session(1, {"ACME": (open_, open_)})
+    market.session(2, {"ACME": (1000, 1000)})  # and it is not tried again on a later session
+    assert market.acted() == [(1, "ACME", "count_test", F(10))] and market.waiting() == [] and market.noted() == []
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "RIGHTS 1:5 @ PREM RS 40",  # nothing at the open tests a rights issue
+        "DEMERGER",
+        "CAPITAL REDUCTION",
+        "CAPTL REDN/SPLT RS4TORS2",  # WINDSOR, 2011: a split beside a scheme
+        "BONUS 1:1/RIGHTS 1:5",
+        "BONUS 1:1/FV SPLT RS10 TO",  # read in part
+        "CONSOLIDATION",
+        "BONUS NCRPS1:10",
+    ],
+)
+def test_a_rights_issue_a_scheme_and_a_wording_read_in_part_are_never_dated_by_a_record_date(wording):
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, undated("ACME", 1, wording))
+    market.session(1, {"ACME": (50, 50)})
+    market.session(2, {"ACME": (50, 50)})
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [(0, "no_ex_date", "ACME", wording, str(D(1)))]
+
+
+def test_the_first_day_of_a_book_closure_is_not_a_record_date():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, undated("ACME", 1, "BONUS 1:1", closure=True))
+    market.session(1, {"ACME": (50, 50)})
+    assert market.actions.actions == [] and market.noted() == [(0, "no_ex_date", "ACME", "BONUS 1:1", str(D(1)))]
+
+
+def test_nses_record_under_an_ex_date_stands_and_the_same_with_no_ex_date_is_noted_as_it_always_was():
+    """SEINVEST, 2011: an ex-date of the 4th, a record date of the 5th, then the record again with no ex-date."""
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, ("ACME", 2, TENFOLD))
+    market.session(1, {"ACME": (10, 10)}, undated("ACME", 3, TENFOLD))
+    assert market.noted() == [(1, "no_ex_date", "ACME", TENFOLD, str(D(3)))]
+    assert [n.ex for n in market.actions.notes] == [None] and market.waiting() == [("ACME", TENFOLD)]
+    market.session(2, {"ACME": (101, 100)})
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(2, "ACME", "ok", F(10))] and market.waiting() == []
+    assert [r.by_record_date for r in market.actions.actions[0].records] == [False]
+
+
+def test_a_record_with_an_ex_date_that_comes_later_takes_the_place_of_one_dated_by_its_record_date():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 3, TENFOLD))
+    assert market.noted() == [] and market.waiting() == [("ACME", TENFOLD)]
+    market.session(1, {"ACME": (10, 10)}, ("ACME", 2, TENFOLD))
+    assert market.noted() == [(1, "no_ex_date", "ACME", TENFOLD, str(D(3)))]
+    assert [n.ex for n in market.actions.notes] == [None] and market.waiting() == [("ACME", TENFOLD)]
+    market.session(2, {"ACME": (101, 100)})
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(2, "ACME", "ok", F(10))]
+    assert [r.by_record_date for r in market.actions.actions[0].records] == [False]
+
+
+@pytest.mark.parametrize("first", ["dated", "undated"])
+def test_in_one_bundle_the_record_with_an_ex_date_stands_whichever_comes_first_in_the_file(first):
+    both = [("ACME", 2, TENFOLD), undated("ACME", 3, TENFOLD)]
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, *(both if first == "dated" else both[::-1]))
+    assert market.noted() == [(0, "no_ex_date", "ACME", TENFOLD, str(D(3)))]
+    market.session(1, {"ACME": (10, 10)})
+    market.session(2, {"ACME": (101, 100)})
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(2, "ACME", "ok", F(10))] and len(market.actions.notes) == 1
+    assert [r.by_record_date for r in market.actions.actions[0].records] == [False]
+
+
+@pytest.mark.parametrize("first", ["dated", "undated"])
+def test_a_record_date_that_is_also_the_ex_date_of_the_same_record_is_one_record_and_nse_dated_it(first):
+    """SHEKHAWATI, 2024: the ex-date and the record date are one day, and the record came with and without the first."""
+    both = [("ACME", 2, TENFOLD), undated("ACME", 2, "CNSLDATN RE 1 TO RS 10")]
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, both[0] if first == "dated" else both[1])
+    market.session(1, {"ACME": (10, 10)}, both[1] if first == "dated" else both[0])
+    assert market.noted() == [(1, "no_ex_date", "ACME", "CNSLDATN RE 1 TO RS 10", str(D(2)))]
+    market.session(2, {"ACME": (101, 100)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, len(market.actions.notes)) == ("ok", F(10), 1)
+    (record,) = action.records
+    assert (record.by_record_date, record.purpose) == (False, TENFOLD)
+    assert record.published == D(0 if first == "dated" else 1)
+
+
+@pytest.mark.parametrize("first", ["dated", "undated"])
+def test_in_one_bundle_a_record_and_the_same_with_no_ex_date_are_told_once_that_they_came_late(first):
+    both = [("ACME", 1, TENFOLD), undated("ACME", 1, TENFOLD)]
+    market = Market()
+    market.session(0, {"ACME": (10, 10)})
+    market.session(1, {"ACME": (101, 100)}, *(both if first == "dated" else both[::-1]))
+    late = (1, "late", "ACME", TENFOLD, "")
+    assert market.noted() == ([late, (1, "no_ex_date", "ACME", TENFOLD, str(D(1)))] if first == "dated" else [late])
+    market.session(2, {"ACME": (100, 100)}, ("ACME", 1, "CONSOLIDATION-RE1 TO RS10"))  # and again, a day later
+    assert market.actions.actions == [] and len(market.actions.notes) == (2 if first == "dated" else 1)
+
+
+def test_a_bonus_nse_dates_again_first_with_no_ex_date_and_then_with_one_takes_effect_on_the_new_date():
+    """POWERMECH, 2024: ex 27 September; then a record date of 8 October alone; then 8 October as the ex-date."""
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 3, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)}, undated("ACME", 5, "BONUS 1:1"))
+    assert market.noted() == [(1, "no_ex_date", "ACME", "BONUS 1:1", str(D(5)))]
+    market.session(2, {"ACME": (100, 100)}, ("ACME", 5, "BONUS 1:1"))
+    assert market.noted()[1:] == [(2, "withdrawn", "ACME", "BONUS 1:1", str(D(5)))]
+    assert market.actions.notes[1].ex == D(3) and market.waiting() == [("ACME", "BONUS 1:1")]
+    market.session(3, {"ACME": (100, 100)})  # the first ex-date: nothing happens, and nothing is tested
+    market.session(5, {"ACME": (50, 51)})
+    (action,) = market.actions.actions
+    assert (action.session, action.status, action.count) == (D(5), "ok", F(1, 2))
+    assert [(r.published, r.by_record_date) for r in action.records] == [(D(2), False)]
+    assert len(market.actions.notes) == 2
+
+
+def test_a_new_record_date_alone_does_not_move_the_ex_date_nse_gave():
+    """What the rule does not mend: NSE's record waits, so it stands, and it fails where nothing happened."""
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 3, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)}, undated("ACME", 5, "BONUS 1:1"))
+    market.session(3, {"ACME": (100, 100)})
+    market.session(5, {"ACME": (50, 51)})
+    assert market.acted() == [(3, "ACME", "count_test", F(1, 2))]
+    assert market.noted() == [(1, "no_ex_date", "ACME", "BONUS 1:1", str(D(5)))]
+
+
+@pytest.mark.parametrize(("open_", "status"), [(101, "ok"), (10, "count_test")])
+def test_a_record_dated_by_its_record_date_that_has_made_its_action_keeps_it_when_nse_gives_the_ex_date(open_, status):
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 1, TENFOLD))
+    market.session(1, {"ACME": (open_, open_)}, ("ACME", 1, TENFOLD))
+    market.session(2, {"ACME": (open_, open_)}, ("ACME", 1, "CONSOLIDATION-RE1 TO RS10"))
+    assert market.acted() == [(1, "ACME", status, F(10))] and market.noted() == []
+    assert [r.by_record_date for r in market.actions.actions[0].records] == [True]
+
+
+def test_an_ex_date_nse_gives_after_the_record_date_moved_on_stands_as_the_record_published_last():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 3, TENFOLD))
+    market.session(1, {"ACME": (10, 10)}, undated("ACME", 5, TENFOLD))
+    assert market.noted() == [(1, "withdrawn", "ACME", TENFOLD, str(D(5)))]
+    market.session(2, {"ACME": (10, 10)}, ("ACME", 3, TENFOLD))
+    assert market.noted()[1:] == [(2, "no_ex_date", "ACME", TENFOLD, str(D(5)))]
+    market.session(3, {"ACME": (101, 100)})
+    market.session(5, {"ACME": (100, 100)})
+    assert market.acted() == [(3, "ACME", "ok", F(10))] and market.waiting() == []
+    assert [r.by_record_date for r in market.actions.actions[0].records] == [False]
+
+
+def test_a_record_dated_by_its_record_date_after_the_same_took_effect_is_a_repeat():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, ("ACME", 1, TENFOLD))
+    market.session(1, {"ACME": (101, 100)}, undated("ACME", 3, TENFOLD))
+    market.session(2, {"ACME": (100, 100)})
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(1, "ACME", "ok", F(10))]
+    assert market.noted() == [(1, "repeat", "ACME", TENFOLD, str(D(1)))]
+
+
+def test_a_record_with_an_ex_date_after_the_one_dated_by_its_record_date_took_effect_is_a_repeat():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 1, TENFOLD))
+    market.session(1, {"ACME": (101, 100)}, ("ACME", 3, TENFOLD))
+    market.session(3, {"ACME": (100, 100)})
+    assert market.acted() == [(1, "ACME", "ok", F(10))]
+    assert market.noted() == [(1, "repeat", "ACME", TENFOLD, str(D(1)))]
+
+
+def test_where_nses_ex_date_has_failed_the_test_the_record_date_of_a_later_record_is_tried():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, ("ACME", 1, TENFOLD))
+    market.session(1, {"ACME": (10, 10)}, undated("ACME", 3, TENFOLD))  # the open of the ex-date showed nothing
+    market.session(2, {"ACME": (10, 10)})
+    market.session(3, {"ACME": (101, 100)})
+    assert market.acted() == [(1, "ACME", "count_test", F(10)), (3, "ACME", "ok", F(10))] and market.noted() == []
+
+
+def test_a_record_date_given_a_new_date_is_withdrawn_for_the_later_one_as_an_ex_date_is():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 2, TENFOLD))
+    market.session(1, {"ACME": (10, 10)}, undated("ACME", 4, TENFOLD))
+    assert market.noted() == [(1, "withdrawn", "ACME", TENFOLD, str(D(4)))]
+    market.session(2, {"ACME": (10, 10)})
+    market.session(4, {"ACME": (101, 100)})
+    assert market.acted() == [(4, "ACME", "ok", F(10))]
+
+
+def test_two_records_dated_more_than_sixty_days_apart_are_two_records_whatever_dates_them():
+    market = Market()
+    market.session(
+        0,
+        {"ACME": (10, 10), "INFY": (10, 10)},
+        ("ACME", 10, TENFOLD),
+        ("INFY", 10, TENFOLD),
+        undated("ACME", 71, TENFOLD),
+        undated("INFY", 70, TENFOLD),
+    )
+    assert market.noted() == [(0, "no_ex_date", "INFY", TENFOLD, str(D(70)))]
+    assert market.waiting() == [("ACME", TENFOLD), ("INFY", TENFOLD), ("ACME", TENFOLD)]
+    assert [r.by_record_date for r in market.actions.waiting()] == [False, False, True]
+
+
+def test_a_scheme_beside_a_record_dated_by_its_record_date_excuses_no_part_of_the_test():
+    """With an ex-date, an open below the count factor passes beside a scheme: the scheme took the rest."""
+    for dated, status in ((True, "ok"), (False, "count_test")):
+        market = Market()
+        bonus = ("ACME", 1, "BONUS 1:1") if dated else undated("ACME", 1, "BONUS 1:1")
+        market.session(0, {"ACME": (100, 100)}, bonus, ("ACME", 1, "DEMERGER"))
+        market.session(1, {"ACME": (30, 30)})
+        assert market.acted() == [(1, "ACME", status, F(1, 2))]
+
+
+def test_the_owners_record_stands_over_one_dated_by_its_record_date():
+    market = Market(owned=[owned("ACME", 2, TENFOLD)])
+    market.session(0, {"ACME": (10, 10)}, undated("ACME", 4, TENFOLD))
+    assert market.noted() == [(0, "overridden", "ACME", TENFOLD, str(D(2)))]
+    market.session(2, {"ACME": (101, 100)})
+    market.session(4, {"ACME": (100, 100)})
+    assert market.acted() == [(2, "ACME", "ok", F(10))]
+
+
+def test_a_record_date_that_its_company_has_traded_past_is_late_and_one_on_its_first_session_changes_nothing():
+    market = Market()
+    market.session(0, {"ACME": (10, 10)})
+    market.session(1, {"ACME": (101, 100)}, undated("ACME", 1, TENFOLD), undated("NEW", 2, "BONUS 1:1"))
+    market.session(2, {"ACME": (100, 100), "NEW": (50, 50)})
+    assert market.actions.actions == []
+    assert market.noted() == [(1, "late", "ACME", TENFOLD, ""), (2, "first_session", "NEW", "BONUS 1:1", "")]
+
+
+def test_a_record_dated_by_its_record_date_follows_its_company_through_a_rename():
+    """LGBROS, 2010: after its consolidation the share was listed again under another symbol."""
+    market = Market([nh.SymbolChange("OLD", "NEW", D(3))])
+    market.session(0, {"OLD": (10, 10)}, undated("OLD", 2, TENFOLD))
+    market.session(1, {"OLD": (10, 10)})
+    market.session(3, {"NEW": (104, 105)})
+    (action,) = market.actions.actions
+    assert (action.session, action.symbol, action.status, action.count) == (D(3), "NEW", "ok", F(10))
+    assert [(r.symbol, r.ex) for r in action.records] == [("OLD", D(2))]
+
+
+def test_a_record_whose_company_never_trades_again_waits_and_says_what_dates_it(tmp_path, archive, sleeps):
+    start = date(2022, 3, 1)
+    acme, infy, gone = share("ACME", ACME), share("INFY", "INE009A01021"), share("GONE", THIRD)
+    tenfold = priced("ACME", 985, 990, ACME)
+    records = record_file(
+        ("ACME", None, "CNSLDATN RE 1 TO RS 10", "EQ", start + timedelta(days=2)),
+        ("GONE", None, TENFOLD, "EQ", start + timedelta(days=3)),
+    )
+    # ASHCO, 2010, and NIVINFRA, 2014: a book closure and no record date. It is noted, and dates nothing.
+    records += "EQ,INFY,A NAME,,03/03/2022,09/03/2022,,,,CONSOLIDATION RE1 TO RS10\n"
+    days = serve_market(
+        archive,
+        tmp_path,
+        start,
+        ([acme, infy, gone], records, None),
+        ([acme, infy, gone], record_file(), None),
+        ([infy], record_file(), None),  # the record dates: neither company trades
+        ([infy], record_file(), None),
+        ([tenfold, infy], record_file(), None),
+        ([tenfold, infy], record_file(), None),
+    )
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    built = nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS)
+
+    assert built.written and store_rows(tmp_path, "factors.csv")[1:] == [
+        "2022-03-05,2022-03-03,1,ACME,ok,10/1,,,985,101,2022-03-02,,"
+        "2022-03-03 CNSLDATN RE 1 TO RS 10 (2022-03-01 record date)"
+    ]
+    assert store_rows(tmp_path, "records-waiting.csv")[1:] == [
+        "2022-03-04,GONE,CONSOLIDATION RE1 TO RS10,2022-03-01 record date"
+    ]
+    assert store_rows(tmp_path, "record-notes.csv")[1:] == [
+        "2022-03-01,no_ex_date,INFY,,CONSOLIDATION RE1 TO RS10,2022-03-03"
+    ]
+    whole = {name: store_rows(tmp_path, name) for name in ("factors.csv", "records-waiting.csv", "record-notes.csv")}
+    assert nh.Store(tmp_path / "store").candles(1, days[-1])[0].close == 1010.0  # 101, on the basis of the last day
+
+    # a store cut before the company trades again knows the record, and makes nothing of it yet
+    for cut in days[:4]:
+        assert nh.build(tmp_path, days[0], cut, funds_before_isin=FUNDS).written
+        assert store_rows(tmp_path, "factors.csv")[1:] == []
+        assert [row.split(",")[1] for row in store_rows(tmp_path, "records-waiting.csv")[1:]] == ["ACME", "GONE"]
+    assert nh.build(tmp_path, days[0], days[4], funds_before_isin=FUNDS).written
+    assert {name: store_rows(tmp_path, name) for name in whole} == whole
+
+
 def test_a_record_read_in_part_makes_its_action_unresolved():
     market = Market()
     market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "DEMERGER/FV SPL/CAP REDTN"))
@@ -3287,7 +3645,7 @@ def test_the_manifest_names_the_builder_the_tables_it_was_given_and_each_file_of
     found = manifest(files_dir)
 
     # the three, and nothing that could differ between two builds of the same files: no time, no path
-    assert sorted(found) == ["builder", "files", "tables"] and found["builder"] == nh.BUILDER_VERSION == 2
+    assert sorted(found) == ["builder", "files", "tables"] and found["builder"] == nh.BUILDER_VERSION == 3
     # the digests are the caller's, of the tables it read; where it gave none the manifest says none
     assert found["tables"] == {"funds_before_isin": "f" * 64, "overrides": None, "symbol_changes": "c" * 64}
     # every file of the store but the manifest itself, each company's candles among them
@@ -3340,8 +3698,8 @@ def test_the_fixture_stores_are_the_stores_this_builder_version_makes(renames):
     files_dir, days = renames
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
     assert (nh.BUILDER_VERSION, built.manifest) == (
-        2,
-        "1b2b4864768b742d6f04060695c4d625353d2c55d45ff1e32a0e7f58e1c22958",
+        3,
+        "49b5a72c400b1ea5e92086e726b5dfd4c52b586a61d6b17cdf2f68970e138d61",
     )
 
 
@@ -3349,8 +3707,8 @@ def test_the_fixture_store_with_actions_is_the_store_this_builder_version_makes(
     files_dir, days = capital
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
     assert (nh.BUILDER_VERSION, built.manifest) == (
-        2,
-        "923a0679687d0acbdddd31fe962c1e9983aca2b2575c293284f9a3ef4fe5d1ba",
+        3,
+        "67ff64553c85bbf6ee2b6c0bfd8c306e8bea86c0ba4b9be10a797d38934c120b",
     )
 
 
@@ -4271,8 +4629,8 @@ def test_the_reader_reads_only_a_store_of_its_builders_version_whose_files_are_t
         nh.Store(store_dir)
     manifest_path.write_text(whole)
     assert nh.Store(store_dir).name == name
-    manifest_path.write_text(manifest_path.read_text().replace('"builder": 2', '"builder": 1'))
-    with pytest.raises(nh.Unreadable, match="was built by builder 1 and this reader reads 2: build again"):
+    manifest_path.write_text(manifest_path.read_text().replace('"builder": 3', '"builder": 2'))
+    with pytest.raises(nh.Unreadable, match="was built by builder 2 and this reader reads 3: build again"):
         nh.Store(store_dir)
     manifest_path.write_text("{}")
     with pytest.raises(nh.Unreadable, match="is not a store's manifest"):

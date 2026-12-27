@@ -297,6 +297,18 @@ to make it, and none unmakes it.
   before the other's session, it withdraws the other. Published after
   the other took effect, it is a repeat: listed, not applied. For a
   scheme the kind alone is compared.
+- **A record with a record date and no ex-date** is dated by its
+  record date, where it gives a split, a consolidation or a bonus
+  and nothing else. It then waits and is tested as any record: it
+  takes effect at the open of its company's first session on or
+  after that date, and one that fails the count test is unresolved.
+  A scheme that shares its session excuses no part of that test. A
+  rights issue or a scheme with no ex-date makes no action, alone
+  or beside a ratio: nothing at the open tests it. Nor does a record
+  with a book closure and no record date. NSE's own record of the
+  same under an ex-date within 60 days stands in its place,
+  whichever was published first: the one with no ex-date is then
+  noted and makes no action.
 - **A record is not dropped for leaving the bundles.** The bundles
   carry a record for some days and then stop, whether or not it holds.
 - **Nothing else.** A large move with no record stays in the price,
@@ -322,7 +334,8 @@ to make it, and none unmakes it.
 ### When an action takes effect
 
 - **On the first session, on or after the ex-date, on which the
-  company trades.** Until then nothing changes: not the count of a
+  company trades.** For a record dated by its record date, on or
+  after that date. Until then nothing changes: not the count of a
   holding, not its mark at the last close, not a candle. A store that
   ends inside that wait holds the record and applies nothing.
 - **At that session's open, before a run of that session.** A
@@ -1859,6 +1872,96 @@ Suite: 1,154 pass, 32 of them new. Fifteen faults put into the
 new reading one at a time each fail a test, and every fault of
 the earlier parts still finds its line.
 
+**Step 3, amended: a record date in place of an ex-date.** The
+owner's rule of 2026-12-27, now in the Decision. It takes the
+place of two lines above: that a record with no ex-date makes no
+action, and that the rule was the owner's to say. The owner asked
+for the cases to be measured first.
+
+- **The measurement.** 202 records carry no ex-date. 180 are
+  rights issues or schemes, and WINDSOR's is a split beside a
+  reduction of capital: all left out. Twenty-one give a split, a
+  consolidation or a bonus alone. The owner was told "about 28":
+  that was a search of the wordings, and wrong.
+- **Four make an action, and each passes the count test.**
+  SEZALGLASS on 2011-11-22, at 27.95 after 2.55. RESURGERE on
+  2012-06-27, at 2.10 after 0.20. KAUSHALYA on 2024-02-06, at
+  965.50 after 9.85, for a hundred to one. CCAVENUE on 2026-10-19,
+  at 135.65 after 13.83. None of the 21 fails the test.
+- **Nine have NSE's own record under an ex-date** within 60 days,
+  and stay notes. For four that record made its action: SEINVEST,
+  PALREDTECH, SHEKHAWATI, POWERMECH. For five it waits, as it
+  did, for a company that never trades again under its symbol:
+  CORALHUB, NANDAN, SUJANATOW, CILNOVA, SIGNET.
+- **Six now wait** in `records-waiting.csv`. MITTAL's date,
+  2026-12-15, is past its last trade. LGBROS, WINSOMYARN, NISSAN,
+  DYNASYS and ARL never trade again under their symbol.
+- **Two carry a book closure and no record date**, and stay
+  notes: ASHCO of 2010 and NIVINFRA of 2014.
+- **Twelve came back under a new symbol**, which the store takes
+  for a new company: the ten that never trade again, ASHCO and
+  NIVINFRA. For eleven a company with a like name starts 10 to
+  42 sessions later at about the factor times the last close:
+  LGBBROSLTD, ASHCONIUL, CORAL-HUB, WINSOME, NCOPPER, DSSL, NDL,
+  ARVINDREM, NTL, CNOVAPETRO, SIGIND. NIVINFRA's is not clear.
+  These are names and prices, not sources. Each needs a `link`
+  row of the owner's; its record is then put to the test at the
+  new symbol's first open. ASHCO and NIVINFRA need a `record`
+  row as well.
+- **The marks.** `factors.csv` writes such a record as
+  `2024-01-12 CNSLDATNRS10 TO RS1000 (2024-01-09 record date)`:
+  the record date, the wording, the first bundle. The last column
+  of `records-waiting.csv` ends in the same two words.
+- **The same files give another store: builder version 3.** The
+  plain build's name moves from `39522128…` to `033422fc…`. It
+  holds 1,690 actions, 1,445 established and 245 unresolved, 256
+  notes, and 190 records that wait. Against the build before:
+  four actions are new, none changed and none is gone. Ten notes
+  are gone, those of the four and of the six, none is new, and
+  the rest keep their order.
+- **The cut store was built again**, and step 4's check of it
+  against the whole store repeated: equal on all twelve dates.
+
+**Beyond the owner's words, and the build's own.**
+
+- **A book closure's first day is not a record date.** The owner
+  said the record date. Two cases, both waiting on a link.
+- **NSE's record under an ex-date stands over one with none.**
+  Otherwise SEINVEST's record of 2011, ex 4 October and record
+  date 5 October, would lose its action: the one published a day
+  later with no ex-date would withdraw it and fail on the 5th.
+  Where the two give one date they are one record, and NSE's.
+- **A scheme on the same session excuses no part of the test.**
+  Beside an ex-date an open below the count factor passes. A
+  record dated by its record date rests on the open alone.
+- **Such a record is a record in the other rules**: late where
+  its company has traded past the date, a repeat after the same
+  took effect, set aside for the owner's record of the same.
+
+**What this does not mend.**
+
+- **A new date given by a record date alone.** While NSE's
+  record under an ex-date waits, it stands. If NSE then moves
+  the date in a record with no ex-date, and never gives the new
+  ex-date, the old date fails its test and the true one makes no
+  action. That is as it was before the rule. POWERMECH's bonus
+  of 2024 went this way for five days: ex 27 September, then a
+  record date of 8 October alone, then 8 October as the ex-date.
+  A first build of the rule lost that action; a rebuild on the
+  real files showed it, and a test now holds the case.
+- **An ex-date before the record date.** Until 2023 the ex-date
+  fell a session or more before the record date. A share that
+  trades on its new basis before its record date fails there and
+  stays unresolved. None of the four did: each last traded
+  before its record date and next traded on its new basis.
+- **The twelve links** above.
+
+Suite: 1,197 pass, 43 of them new. Forty-three faults put into
+the rule one at a time each fail a test. Ten faults of the
+earlier parts had lost their lines to the rewrite; pointed at
+the new lines, each fails a test, as the other 72 of that part
+do.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the
@@ -2084,3 +2187,17 @@ first, and the owner accepted the four rules afterwards. They are
 now in *Adjustments need a record*. Amended in place of a
 superseding ADR, as before. Whether a row may waive the count
 test is still open.
+
+**Amended on 2026-12-27 with the owner's consent: a record date
+in place of an ex-date.** The Decision dated an action by its
+ex-date, and a record with none made no action. KAUSHALYA's
+consolidation of 2024 is such a record: 9.85 before it and
+965.50 after, which a replay reads as a gain. The owner chose:
+the record date as a fallback for splits, consolidations and
+bonuses, subject to the opening-price test; a failed test stays
+unresolved; rights issues and schemes are left out; the cases
+measured first. Implementation Status has the measurement, and
+names the four rules that are the build's and not the owner's
+words. Now in *Adjustments need a record* and *When an action
+takes effect*. Amended in place of a superseding ADR, as
+before.

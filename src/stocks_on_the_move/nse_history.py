@@ -105,7 +105,7 @@ FACTORS_FILE = "factors.csv"
 CANDLES_DIR = "candles"  # one file for each company id, named by it
 MANIFEST_FILE = "manifest.json"
 # Moved by hand with any change here that could change a byte of a store built from the same files.
-BUILDER_VERSION = 2
+BUILDER_VERSION = 3
 CANDLE_COLUMNS = ("date", "open", "high", "low", "close", "volume", "symbol", "series")
 RECORD_NOTES_FILE = "record-notes.csv"
 WAITING_FILE = "records-waiting.csv"
@@ -1374,6 +1374,8 @@ class RecordRow:
     for a consolidation or a reduction of capital, to trade again in its
     new form. ``recorded`` is that date, or the first day of the book
     closure, kept for a record with no ex-date so that the owner can settle it.
+    ``record_date`` is the record date alone: a record of a split, a
+    consolidation or a bonus is dated by it where NSE gives no ex-date.
     """
 
     symbol: str
@@ -1381,6 +1383,7 @@ class RecordRow:
     purpose: str
     terms: Terms
     recorded: date | None = None
+    record_date: date | None = None
 
 
 def _record_date(text: str) -> date | None:
@@ -1420,8 +1423,9 @@ def read_record_rows(rows: Sequence[Sequence[str]], where: str) -> list[RecordRo
         terms = parse_purpose(row[-1])
         if terms.capital or terms.unread:
             symbol, ex = row[1].strip(), _record_date(row[-4])
-            recorded = None if ex else _record_date(row[-7]) or _record_date(row[-6])
-            out.setdefault((symbol, ex, purpose), RecordRow(symbol, ex, purpose, terms, recorded))
+            record_date = None if ex else _record_date(row[-7])
+            recorded = None if ex else record_date or _record_date(row[-6])
+            out.setdefault((symbol, ex, purpose), RecordRow(symbol, ex, purpose, terms, recorded, record_date))
     return [out[key] for key in sorted(out, key=lambda key: (key[0], key[1] or date.min, key[2]))]
 
 
@@ -1494,6 +1498,11 @@ class Record:
     another ratio of its kind on its session, and over a record that says
     the same, for its date or another. It takes effect on its date and on
     no later session, and is put to the count test as any other.
+
+    ``by_record_date`` marks a record NSE gave a record date and no
+    ex-date: ``ex`` is then that record date. Only a record of a split, a
+    consolidation or a bonus is taken so, since the open tests it. NSE's
+    record of the same under an ex-date stands in its place.
     """
 
     published: date
@@ -1502,6 +1511,7 @@ class Record:
     purpose: str
     terms: Terms
     owner: bool = False
+    by_record_date: bool = False
 
     @property
     def said(self) -> Said:
@@ -1545,6 +1555,17 @@ class Action:
         return min(record.ex for record in self.records)
 
 
+def _no_ex_date(day: date, record: Record) -> RecordNote:
+    """The note of a record with no ex-date that makes no action, with its record date."""
+    return RecordNote(day, "no_ex_date", record.symbol, None, record.purpose, record.ex.isoformat())
+
+
+def _count_alone(terms: Terms) -> bool:
+    """Whether a wording gives a split, a consolidation or a bonus and nothing else: all of it is tested at the open."""
+    counted = terms.split is not None or terms.bonus is not None
+    return counted and terms.rights is None and not terms.scheme and not terms.unread
+
+
 @dataclass(frozen=True)
 class RecordNote:
     """A record that made no action, dated by the session that settled it."""
@@ -1585,8 +1606,9 @@ class Actions:
 
     def __init__(self, paid: Mapping[tuple[str, date], Fraction] | None = None, owned: Iterable[Record] = ()) -> None:
         self._held: list[_Held] = [_Held(record) for record in owned]
-        self._seen: set[tuple[str, date | None, str]] = set()  # each record as NSE worded it
-        self._told: set[tuple[str, date, Said]] = set()  # and by what it says: another wording counts once
+        self._seen: set[tuple[str, date | None, str, bool]] = set()  # each record as NSE worded and dated it
+        # and by what it says: another wording counts once. True while only a record with no ex-date has said it.
+        self._told: dict[tuple[str, date, Said], bool] = {}
         self._last: dict[int, tuple[date, float]] = {}  # each company's last session and its close
         self._face: dict[str, Fraction] = {}
         self._paid = dict(paid or {})  # the owner's price for a rights share, by symbol and ex-date
@@ -1690,6 +1712,8 @@ class Actions:
         # With the owner's price paid, two records that differ in their premium alone are one offer.
         offers = {(new, held) for new, held, _ in rights} if price is not None else rights
         scheme = any(record.terms.scheme for record in records)
+        # A record dated by its record date rests on the open alone: a scheme beside it excuses no part of the test.
+        allowed = scheme and not any(record.by_record_date for record in records)
         count: Fraction | None = None
         if (splits or bonuses) and len(splits) < 2 and len(bonuses) < 2:
             count = Fraction(1)
@@ -1702,7 +1726,7 @@ class Actions:
             status = "wording"
         elif len(splits) > 1 or len(bonuses) > 1 or len(offers) > 1:
             status = "conflict"
-        elif count is not None and not count_test(row.open / last[1], float(count), scheme=scheme):
+        elif count is not None and not count_test(row.open / last[1], float(count), scheme=allowed):
             status = "count_test"
         base = last[1] * float(count or 1)  # the last close on the new count
         rights_factor = paid = scheme_factor = None
@@ -1754,21 +1778,52 @@ class Actions:
         if rows is None:
             self.notes.append(RecordNote(day, "no_records", "", None, ""))
         for row in rows or ():
-            key = (row.symbol, row.ex, row.purpose)
+            when = row.ex
+            if when is None and _count_alone(row.terms):  # no ex-date: the record date, for what the open tests
+                when = row.record_date
+            key = (row.symbol, when, row.purpose, row.ex is None)
             if key in self._seen:
                 continue
             self._seen.add(key)
-            if row.ex is None:
+            if when is None:
                 recorded = "" if row.recorded is None else row.recorded.isoformat()
                 self.notes.append(RecordNote(day, "no_ex_date", row.symbol, None, row.purpose, recorded))
             elif not row.terms.capital:
-                self.notes.append(RecordNote(day, "unread", row.symbol, row.ex, row.purpose, row.terms.unread))
+                self.notes.append(RecordNote(day, "unread", row.symbol, when, row.purpose, row.terms.unread))
             else:
-                record = Record(day, row.symbol, row.ex, row.purpose, row.terms)
-                if (row.symbol, row.ex, record.said) not in self._told:
-                    self._told.add((row.symbol, row.ex, record.said))
+                record = Record(day, row.symbol, when, row.purpose, row.terms, by_record_date=row.ex is None)
+                told = (row.symbol, when, record.said)
+                if told not in self._told:
+                    self._told[told] = record.by_record_date
                     self._take(record, company_of)
+                elif record.by_record_date and not self._told[told]:  # NSE dated the same itself, on that day
+                    self.notes.append(_no_ex_date(day, record))
+                elif self._told[told] and not record.by_record_date:
+                    self._told[told] = False
+                    self._dated(record, company_of)
         self._face.update(faces or {})
+
+    def _dated(self, record: Record, company_of: Callable[[str], int | None]) -> None:
+        """NSE gives as an ex-date the day a record was dated by as its record date: the record is NSE's from here.
+
+        One that waits is NSE's from now on, and the one with no ex-date is
+        noted as any other. One that has made its action keeps it. One that
+        was set aside leaves this record to be taken as any record is.
+        """
+        told = (record.symbol, record.ex, record.said)
+        undated = [
+            held
+            for held in self._held
+            if held.record.by_record_date and (held.record.symbol, held.record.ex, held.record.said) == told
+        ]
+        waiting = [held for held in undated if held.state == "waiting"]
+        for held in waiting:
+            self.notes.append(_no_ex_date(record.published, held.record))
+            held.record = record
+        if not waiting and all(held.state == "withdrawn" for held in undated):
+            noted = len(self.notes)
+            self._take(record, company_of)  # the record with no ex-date may have left the same note: once is enough
+            self.notes[noted:] = [note for note in self.notes[noted:] if note not in self.notes[:noted]]
 
     def _take(self, record: Record, company_of: Callable[[str], int | None]) -> None:
         """A record first published today: one given a new date, one that came too late, or one to wait for."""
@@ -1791,11 +1846,18 @@ class Actions:
                 RecordNote(record.published, "overridden", record.symbol, record.ex, record.purpose, true)
             )
             return
+
+        def before(other: Record) -> bool:
+            """Published before this one. In one bundle, a record with an ex-date and one without count as before."""
+            if other.published != record.published:
+                return other.published < record.published
+            return other.by_record_date != record.by_record_date
+
         twins = [
             held
             for held in self._held
             if held.record.said == record.said
-            and held.record.published < record.published
+            and before(held.record)
             and held.record.ex != record.ex
             and abs((held.record.ex - record.ex).days) <= REDATED_WITHIN
             and same_company(held.record.symbol)
@@ -1805,12 +1867,18 @@ class Actions:
             note = RecordNote(record.published, "repeat", record.symbol, record.ex, record.purpose, str(min(applied)))
             self.notes.append(note)
             return
-        for held in twins:
-            if held.state == "waiting":  # the record has a new date: the one published later stands
-                held.state = "withdrawn"
-                old = held.record
+        waiting = [held for held in twins if held.state == "waiting"]
+        if record.by_record_date and not all(held.record.by_record_date for held in waiting):
+            self.notes.append(_no_ex_date(record.published, record))  # NSE's record under an ex-date stands
+            return
+        for held in waiting:
+            held.state = "withdrawn"
+            old = held.record
+            if old.by_record_date and not record.by_record_date:  # NSE's record under an ex-date stands
+                note = _no_ex_date(record.published, old)
+            else:  # the record has a new date: the one published later stands
                 note = RecordNote(record.published, "withdrawn", old.symbol, old.ex, old.purpose, str(record.ex))
-                self.notes.append(note)
+            self.notes.append(note)
         last = self._last.get(company) if company is not None else None
         if last is not None and last[0] >= record.ex:  # its company has traded on or after the ex-date already
             self.notes.append(RecordNote(record.published, "late", record.symbol, record.ex, record.purpose))
@@ -1984,8 +2052,13 @@ def _decimal(value: float | None) -> str:
 
 
 def _first_in(record: Record) -> str:
-    """The date of the first bundle that carried a record; ``owner`` for a row of the owner's table."""
-    return "owner" if record.owner else record.published.isoformat()
+    """The date of the first bundle that carried a record; ``owner`` for a row of the owner's table.
+
+    ``record date`` after it marks a record NSE gave no ex-date: its date is its record date.
+    """
+    if record.owner:
+        return "owner"
+    return f"{record.published} record date" if record.by_record_date else record.published.isoformat()
 
 
 def _read_from(action: Action) -> list[str]:
