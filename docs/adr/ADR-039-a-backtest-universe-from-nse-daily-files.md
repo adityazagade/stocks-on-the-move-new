@@ -1434,9 +1434,11 @@ holds its first row.
 - **Against the research kit's Kite history**, which ends on
   2026-12-23: the two calendars hold the same 4,212 sessions. 4,158
   closes agree to the paisa. 53 differ by 5 or 6 paise, all in 2013
-  and 2015. The kit's last day differs by 66 points; whether its
-  candle was taken before the close was not looked into. `check`
-  makes this comparison against the owner's cache in step 8.
+  and 2015. The kit's last day differs by 66 points, and there the
+  kit's candle is the stale one: NSE's index file of 2026-12-23 and
+  the owner's Kite cache, fetched four days later, both give the
+  bundle's four prices. `check` makes this comparison against the
+  owner's cache in step 8.
 
 Suite: 946 pass, 24 of them new. Twenty-six faults put into the row
 and its use one at a time each fail a test.
