@@ -220,14 +220,23 @@ to make it, and none unmakes it.
 - **From NSE's symbol-change list.** In force on the first session by
   which the row's date has come, the new symbol has traded, and the
   old symbol is absent from the day's file. The old symbol's last
-  session must lie within the ten before the new one's first.
+  session must lie within the 250 before the new one's first.
 - **From the ISIN.** In force on the first session of a new symbol,
   when another symbol carried the same ISIN on its last session, that
-  session was among the ten before, and the other symbol does not
+  session was among the 250 before, and the other symbol does not
   trade that day. PHILIPCARB and PCBL link on 2022-01-13, wherever the
   store ends.
 - **From the issuer's part of the ISIN**, its first nine characters,
-  by the same test: a rename that came with a change of face value.
+  by the same test with ten sessions in place of 250: a rename that
+  came with a change of face value.
+- **Why two windows.** One ISIN is one share, and a row of NSE's
+  list names the pair, so a long halt changes nothing. 250 sessions
+  is as long as a stopped holding is kept before it is written off;
+  it is a constant of the store, whatever `--write-off-after` says.
+  A new ISIN under the same issuer means the share itself changed.
+  Beyond ten sessions every such pair in the files comes with a
+  consolidation, a scheme or a reduction of capital, and the price
+  steps with it. Those the owner settles in the overrides table.
 - **A symbol that goes on trading is the same company**, whatever its
   ISIN becomes.
 - **A symbol that comes back after an absence** is the same company
@@ -1512,3 +1521,13 @@ With a refinement, each now in the Decision:
     the low agree to the paisa, and two of the four opens differ by
     one paisa. The regime reads closes. Only S&P CNX Nifty and
     Nifty 50 were seen here; CNX Nifty is on the owner's word.
+
+**Amended on 2026-12-27 with the owner's consent: a window for each
+link rule.** The Decision gave all three rules ten sessions. Step 3
+measured what ten leaves out and what a wider window brings in, and
+the owner chose 250 sessions for NSE's list and for the same ISIN,
+and ten for the issuer's part of the ISIN. The figures are in the
+Implementation Status, under *The link window, by rule*. ADR-001
+asks for a superseding ADR to change an Accepted decision. This ADR
+is still being built and the owner approved amending it in place,
+so the change is recorded here.
