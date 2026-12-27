@@ -30,6 +30,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -40,7 +41,9 @@ from zoneinfo import ZoneInfo
 from stocks_on_the_move.logging_setup import configure_logging
 from stocks_on_the_move.settings import Settings, SettingsError
 
-logger = logging.getLogger(__name__)
+# Named in full, not by __name__: run with `python -m` the module is `__main__`, a logger outside the package's,
+# and every INFO line of the command would be dropped.
+logger = logging.getLogger("stocks_on_the_move.nse_history")
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -81,12 +84,24 @@ BUILDING_DIR = "store.building"  # a build is written here and renamed, so the s
 REFUSED_FILE = "coverage-refused.csv"  # the calendar of a build that refused, beside the store and never in it
 COVERAGE_FILE = "coverage.csv"
 INDEX_FILE = "index.csv"
+COMPANIES_FILE = "companies.csv"
+LINKS_FILE = "links.csv"
+NOTES_FILE = "link-notes.csv"
+COMPANY_COLUMNS = ("company", "symbol", "series", "first", "last")
+LINK_COLUMNS = ("date", "kind", "company", "old", "new", "absorbed")
+NOTE_COLUMNS = ("date", "what", "symbol", "other")
+# What the owner has checked against a source. Empty at first; this build reads its links.
+OVERRIDES_TABLE = Path("docs/nse-overrides.csv")
+OVERRIDE_COLUMNS = ("kind", "date", "symbol", "other", "value", "source")
 
 # The main board's equity series. Funds trade in EQ too, and are told apart row by row.
 KEPT_SERIES = frozenset({"EQ", "BE", "BZ"})
 # The first price file that carries an ISIN. Before it a fund is known by the table in docs/.
 FIRST_ISIN_DAY = date(2011, 6, 22)
 FUNDS_TABLE = Path("docs/nse-funds-before-isin.csv")
+# How many sessions before a new symbol's first an old one may have stopped and still be its predecessor.
+LINK_WINDOW = 10
+ISSUER_LENGTH = 9  # the issuer's part of an ISIN: a new face value changes what follows it
 # A rights entitlement trades under its company's symbol with -RE after it, and -RE1, -RE2 for a second and third.
 RIGHTS_ENTITLEMENT = re.compile(r"-RE\d*$")
 # The names the NIFTY 50 has carried in the bundle's price file, compared whole and without regard to case.
@@ -679,12 +694,13 @@ def _unheld(state: InHand) -> Literal["absent", "too_recent", "failed"]:
 
 def survey_day(
     files_dir: Path, day: date, log: Mapping[tuple[date, Kind], Asked], funds_before_isin: frozenset[str]
-) -> tuple[CoverageRow, IndexRow | None]:
-    """What the day's two files hold, its state, and its index row where it has exactly one."""
+) -> tuple[CoverageRow, IndexRow | None, list[PriceRow]]:
+    """What the day's two files hold: its state, its index row where it has exactly one, its companies' rows."""
     price_state, bundle_state = files_of(files_dir, day, log)
     price: PriceFound
     bundle: BundleFound
     index: IndexRow | None = None
+    shares: list[PriceRow] = []
     path = price_file(files_dir, day)
     if price_state != "held" or path is None:
         price = _unheld(price_state)
@@ -695,7 +711,13 @@ def survey_day(
             logger.warning("%s", exc)
             price = "unreadable"
         else:
-            price = "kept" if any(is_company(row, day, funds_before_isin) for row in rows) else "none_kept"
+            shares = [row for row in rows if is_company(row, day, funds_before_isin)]
+            twice = sorted(symbol for symbol, count in Counter(row.symbol for row in shares).items() if count > 1)
+            if twice:  # one candle a session is all a company has: which row would it be?
+                logger.warning("%s: %s has a row in more than one kept series", path.name, ", ".join(twice))
+                price, shares = "unreadable", []
+            else:
+                price = "kept" if shares else "none_kept"
     if bundle_state != "held":
         bundle = _unheld(bundle_state)
     else:
@@ -707,7 +729,350 @@ def survey_day(
         else:
             bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
             index = found[0] if len(found) == 1 else None
-    return coverage_row(day, price, bundle), index
+    return coverage_row(day, price, bundle), index, shares
+
+
+# ── a company is who it was known to be ──────────────────────────────────────
+
+LinkKind = Literal["list", "isin", "issuer", "override"]
+
+
+@dataclass(frozen=True)
+class SymbolChange:
+    """One row of NSE's symbol-change list, or a link the owner has settled: the old symbol, the new, the date."""
+
+    old: str
+    new: str
+    day: date
+    settled: bool = False  # the owner's row: it holds from its date, whatever the ten sessions say
+
+
+@dataclass(frozen=True)
+class Link:
+    """A link in force from ``day``: ``new`` is the company ``old`` was. ``absorbed``: the id ``new`` had until then."""
+
+    day: date
+    kind: LinkKind
+    company: int
+    old: str
+    new: str
+    absorbed: int | None = None
+
+
+@dataclass(frozen=True)
+class Note:
+    """Something the rules could not settle or may have got wrong, dated by the session that showed it."""
+
+    day: date
+    what: str
+    symbol: str
+    other: str = ""
+
+
+@dataclass
+class _Life:
+    """A symbol's standing as one company's: when it began, when it last traded, and the ISIN it last carried."""
+
+    company: int
+    first: int  # the number of its first session
+    last: int
+    isin: str
+    born: bool  # it began a company of its own, with no predecessor
+
+
+def read_symbol_changes(path: Path) -> list[SymbolChange]:
+    """The rows of NSE's symbol-change list: company, old symbol, new symbol, date as 23-JAN-2023.
+
+    A row that names one symbol twice is passed over: the list has a few.
+    Any other row that does not read is counted and logged, so that a change
+    in the file's layout cannot take every list link away in silence.
+    """
+    out: list[SymbolChange] = []
+    unread = 0
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        for number, row in enumerate(csv.reader(handle)):
+            cells = [cell.strip() for cell in row]
+            if number == 0 or not any(cells):
+                continue  # the header, or a blank line
+            parts = cells[3].upper().split("-") if len(cells) >= 4 else []
+            if len(parts) != 3 or parts[1] not in MONTHS or not cells[1] or not cells[2]:
+                unread += 1
+                continue
+            if cells[1] == cells[2]:
+                continue
+            try:
+                when = date(int(parts[2]), MONTHS.index(parts[1]) + 1, int(parts[0]))
+            except ValueError:
+                unread += 1
+                continue
+            out.append(SymbolChange(cells[1], cells[2], when))
+    if unread:
+        logger.warning("%d rows of %s did not read as a change of symbol and were left out", unread, path.name)
+    return out
+
+
+def same_issuer(one: str, other: str) -> bool:
+    """Whether two ISINs are one issuer's. Where either is missing nothing says they are not."""
+    return not one or not other or one[:ISSUER_LENGTH] == other[:ISSUER_LENGTH]
+
+
+@dataclass(frozen=True)
+class Overrides:
+    """What ``docs/nse-overrides.csv`` settles about links: the ones that hold, and the pairs never to link."""
+
+    links: tuple[SymbolChange, ...] = ()
+    unlinked: frozenset[tuple[str, str]] = frozenset()
+
+
+def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
+    """The owner's rows: ``link`` makes ``other`` the company ``symbol`` goes on as, from the row's date.
+
+    ``no_link`` keeps the rules from linking the two. Nothing in this file
+    is passed over: a row of a kind not known here, one with no source or a
+    date that does not read is an error, and nothing is built.
+    """
+    links: list[SymbolChange] = []
+    unlinked: set[tuple[str, str]] = set()
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        rows = list(csv.reader(handle))
+    if not rows or tuple(cell.strip() for cell in rows[0]) != OVERRIDE_COLUMNS:
+        raise Unreadable(f"{path}: the first line must be {','.join(OVERRIDE_COLUMNS)}")
+    for number, row in enumerate(rows[1:], start=2):
+        cells = [cell.strip() for cell in row]
+        if not any(cells):
+            continue
+        where = f"{path}, line {number}"
+        if len(cells) != len(OVERRIDE_COLUMNS):
+            raise Unreadable(f"{where}: {len(cells)} fields where {len(OVERRIDE_COLUMNS)} are wanted")
+        kind, when, symbol, other, _value, source = cells
+        if not source:
+            raise Unreadable(f"{where}: a row names its source")
+        if not symbol or not other or symbol == other:
+            raise Unreadable(f"{where}: a {kind or 'row'} names the new symbol and, under other, the old one")
+        if kind == "no_link":
+            unlinked.add((other, symbol))
+        elif kind == "link":
+            try:
+                links.append(SymbolChange(other, symbol, date.fromisoformat(when), settled=True))
+            except ValueError:
+                raise Unreadable(f"{where}: a link needs the date it holds from, as YYYY-MM-DD") from None
+        else:
+            raise Unreadable(f"{where}: this build does not know the kind {kind!r}")
+    return Overrides(tuple(links), frozenset(unlinked))
+
+
+class Identity:
+    """Which company each symbol is, session by session, from that session's file and the ones before it.
+
+    ``session`` is called once for each session, in order, with the ISIN of
+    every symbol that traded. It reads nothing of a later day, so a store
+    that ends sooner names its companies and dates its links as a longer one
+    does. A link is in force on the first session on which all it rests on
+    has happened (ADR-039, "A company is who it was known to be").
+
+    A row of the list is judged once: on the first session, on or after its
+    date, on which its new symbol trades. It makes a link or a note.
+    """
+
+    def __init__(self, changes: Iterable[SymbolChange] = (), unlinked: Iterable[tuple[str, str]] = ()) -> None:
+        self._to: dict[str, list[SymbolChange]] = {}  # the rows not yet judged, by their new symbol
+        for change in sorted(changes, key=lambda change: (change.day, change.old, change.new, change.settled)):
+            self._to.setdefault(change.new, []).append(change)
+        self._unlinked = frozenset(unlinked)
+        self._lives: dict[str, _Life] = {}
+        self._moved: set[str] = set()  # symbols whose company has gone on under another
+        self._given_up: list[SymbolChange] = []  # the owner's links that cannot hold: two of them want one thing
+        self._sessions = 0
+        self._companies = 0
+        self.links: list[Link] = []
+        self.notes: list[Note] = []
+
+    @property
+    def companies(self) -> int:
+        """How many companies have been given an id, those since taken into another among them."""
+        return self._companies
+
+    def unused(self) -> list[SymbolChange]:
+        """The owner's links not in force: the new symbol has not traded with the old one gone, or two rows clash."""
+        waiting = [change for rows in self._to.values() for change in rows if change.settled]
+        return sorted([*self._given_up, *waiting], key=lambda change: (change.day, change.old, change.new))
+
+    def session(self, day: date, isins: Mapping[str, str]) -> dict[str, int]:
+        """The company of each symbol that traded on ``day``, given each one's ISIN, empty where the file has none."""
+        number = self._sessions
+        claims: dict[str, tuple[LinkKind, str]] = {}
+        unsettled: list[str] = []  # symbols that did not trade the session before
+        for symbol in sorted(isins):
+            life = self._lives.get(symbol)
+            if life is not None and symbol not in self._moved and life.last == number - 1:
+                if not same_issuer(life.isin, isins[symbol]):
+                    self.notes.append(Note(day, "issuer_changed", symbol, f"{life.isin} {isins[symbol]}"))
+                life.last, life.isin = number, isins[symbol] or life.isin  # it goes on trading: the same company
+                continue
+            unsettled.append(symbol)
+            claim = self._claim(symbol, isins[symbol], day, number, isins, by_isin=not self._is_back(symbol, isins))
+            if claim is not None:
+                claims[symbol] = claim
+        wanted_by = Counter(old for _, old in claims.values())
+        owners = Counter(old for kind, old in claims.values() if kind == "override")
+        for symbol in unsettled:
+            isin, life, claim = isins[symbol], self._lives.get(symbol), claims.get(symbol)
+            # two new symbols, one predecessor: neither takes it, unless the owner gave it to one of them
+            if claim is not None and wanted_by[claim[1]] > 1 and (claim[0] != "override" or owners[claim[1]] > 1):
+                self.notes.append(Note(day, "contested", symbol, claim[1]))
+                self._judged(symbol, day, {claim[1]}, given_up={claim[1]} if claim[0] == "override" else ())
+                claim = None
+            if claim is not None:
+                kind, old = claim
+                company = self._lives[old].company
+                self._moved.add(old)
+                self._moved.discard(symbol)
+                self._judged(symbol, day, {old}, met={old})
+                self._lives[symbol] = _Life(company, number, number, isin, born=False)
+                self.links.append(Link(day, kind, company, old, symbol))
+            elif life is not None and self._is_back(symbol, isins):
+                life.last, life.isin = number, isin or life.isin  # back after an absence, as the same issuer's
+            else:
+                if life is not None:  # back under another issuer's ISIN, or after its company moved to another symbol
+                    self.notes.append(Note(day, "returned" if symbol in self._moved else "reused", symbol))
+                self._companies += 1
+                self._moved.discard(symbol)
+                self._lives[symbol] = _Life(self._companies, number, number, isin, born=True)
+        for symbol in sorted(isins):
+            if symbol in self._to:
+                self._late(symbol, day, isins)
+        self._sessions += 1
+        return {symbol: self._lives[symbol].company for symbol in isins}
+
+    def _is_back(self, symbol: str, today: Mapping[str, str]) -> bool:
+        """Whether a symbol that has traded before is still its company: not moved on, and no other issuer's ISIN."""
+        life = self._lives.get(symbol)
+        return life is not None and symbol not in self._moved and same_issuer(life.isin, today[symbol])
+
+    def _due(self, symbol: str, day: date) -> list[SymbolChange]:
+        return [change for change in self._to.get(symbol, ()) if change.day <= day]
+
+    def _judged(
+        self, symbol: str, day: date, olds: Iterable[str] = (), *, met: Iterable[str] = (), given_up: Iterable[str] = ()
+    ) -> None:
+        """Take rows to ``symbol`` whose date has come out of those still to judge.
+
+        The list's rows from ``olds`` go: each has made its link or its
+        note. An owner's row goes only when its link holds, ``met``, or
+        cannot, ``given_up``; until then it waits, and ``unused`` names it.
+        """
+        gone, held, lost = set(olds), set(met), set(given_up)
+        left: list[SymbolChange] = []
+        for change in self._to.get(symbol, ()):
+            if change.day > day:
+                left.append(change)
+            elif not change.settled:
+                if change.old not in gone:
+                    left.append(change)
+            elif change.old in lost:
+                self._given_up.append(change)
+            elif change.old not in held:
+                left.append(change)
+        if left:
+            self._to[symbol] = left
+        else:
+            self._to.pop(symbol, None)
+
+    def _stopped(self, old: str, new: str, before: int, today: Mapping[str, str]) -> bool:
+        """Whether ``old`` could be what ``new`` was: it stopped within the ten sessions before, and is not trading."""
+        life = self._lives.get(old)
+        return (
+            life is not None
+            and before - LINK_WINDOW <= life.last < before
+            and old != new
+            and old not in today
+            and old not in self._moved
+            and (old, new) not in self._unlinked
+        )
+
+    def _free(self, old: str, new: str, today: Mapping[str, str]) -> bool:
+        """Whether a link the owner settled can hold today: the old symbol has traded, and does not trade now."""
+        return old in self._lives and old != new and old not in today and old not in self._moved
+
+    def _claim(
+        self, symbol: str, isin: str, day: date, number: int, today: Mapping[str, str], *, by_isin: bool
+    ) -> tuple[LinkKind, str] | None:
+        """The one predecessor a symbol has on the first session of a spell, and by which rule.
+
+        A link of the owner's settles it, whatever the rules would say.
+        """
+        due = self._due(symbol, day)
+        owners = sorted({c.old for c in due if c.settled and self._free(c.old, symbol, today)})
+        if len(owners) == 1:
+            return "override", owners[0]
+        found: list[tuple[LinkKind, list[str]]] = [
+            ("override", owners),
+            ("list", sorted({c.old for c in due if not c.settled and self._stopped(c.old, symbol, number, today)})),
+        ]
+        if by_isin and isin:
+            issuer = isin[:ISSUER_LENGTH]
+            stopped = sorted(
+                old
+                for old, life in self._lives.items()
+                if life.isin[:ISSUER_LENGTH] == issuer and self._stopped(old, symbol, number, today)
+            )
+            found.append(("isin", [old for old in stopped if self._lives[old].isin == isin]))
+            found.append(("issuer", stopped))
+        sure = [(kind, olds[0]) for kind, olds in found if len(olds) == 1]
+        if not owners and len({old for _, old in sure}) == 1:
+            return sure[0]  # the rules that name one predecessor name the same one: a rule that names two is settled
+        if not owners and sure:  # two rules, two predecessors: no link is made, and the owner settles it
+            self.notes.append(Note(day, "ambiguous:rules", symbol, " ".join(f"{kind}:{old}" for kind, old in sure)))
+        for kind, olds in found:
+            if len(olds) > 1:  # two of the owner's rows that clash make no link either, and none of the rules is taken
+                self.notes.append(Note(day, f"ambiguous:{kind}", symbol, " ".join(olds)))
+        self._judged(symbol, day, found[1][1], given_up=owners)
+        return None
+
+    def _late(self, symbol: str, day: date, today: Mapping[str, str]) -> None:
+        """Judge the rows whose date has come for a symbol trading today that no link was made for today.
+
+        A row whose date came after the symbol's first session makes the two
+        companies one from today, where the old symbol had stopped within the
+        ten sessions before that first one. Any other row of the list is
+        noted as unmet. A link of the owner's waits for the old symbol to go,
+        and then holds whatever the list says.
+        """
+        new = self._lives[symbol]
+        one = {
+            c.old for c in self._due(symbol, day) if c.old in self._lives and self._lives[c.old].company == new.company
+        }
+        self._judged(symbol, day, one, met=one)  # the two are one company already: the row has nothing to add
+        due = self._due(symbol, day)
+        owners = sorted({c.old for c in due if c.settled and self._free(c.old, symbol, today)})
+        listed = sorted(
+            {c.old for c in due if not c.settled and new.born and self._stopped(c.old, symbol, new.first, today)}
+        )
+        kind: LinkKind = "override" if owners else "list"
+        olds = owners or listed
+        taken = olds[0] if len(olds) == 1 else None
+        if len(olds) > 1:
+            self.notes.append(Note(day, f"ambiguous:{kind}", symbol, " ".join(olds)))
+        for change in due:
+            passed_over = change.old != taken and not (kind == "list" and change.old in olds)
+            if not change.settled and passed_over and change.old in self._lives:
+                self.notes.append(Note(day, "list_unmet", symbol, change.old))
+        self._judged(
+            symbol,
+            day,
+            {change.old for change in due if not change.settled},
+            met={taken} if taken is not None else (),
+            given_up=owners if len(owners) > 1 else (),
+        )
+        if taken is None:
+            return
+        keeps, goes = self._lives[taken].company, new.company
+        for life in self._lives.values():
+            if life.company == goes:
+                life.company = keeps
+        self.links.append(Link(day, kind, keeps, taken, symbol, absorbed=goes))
+        new.born = False
+        self._moved.add(taken)
 
 
 # ── the store ────────────────────────────────────────────────────────────────
@@ -720,6 +1085,10 @@ class Built:
     coverage: list[CoverageRow]
     refused: list[CoverageRow]  # the days that are neither a session nor a holiday
     written: bool
+    companies: int = 0  # ids given, those a later link took into another company among them
+    links: tuple[Link, ...] = ()
+    notes: tuple[Note, ...] = ()
+    unused: tuple[SymbolChange, ...] = ()  # the owner's links that never came into force
 
     @property
     def sessions(self) -> int:
@@ -746,12 +1115,45 @@ def write_index(path: Path, rows: Iterable[tuple[date, IndexRow]]) -> None:
             )
 
 
+def write_companies(path: Path, spells: Mapping[tuple[int, str, str], tuple[date, date]]) -> None:
+    """``companies.csv``: each symbol and series a company traded under, with its first and last session as that."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(COMPANY_COLUMNS)
+        for (company, symbol, series), (first, last) in sorted(spells.items(), key=lambda item: (item[0][0], item[1])):
+            writer.writerow([company, symbol, series, first.isoformat(), last.isoformat()])
+
+
+def write_links(path: Path, links: Iterable[Link]) -> None:
+    """``links.csv``: each link in the order it came into force. A store that ends sooner holds the same first rows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(LINK_COLUMNS)
+        for link in links:
+            taken = "" if link.absorbed is None else link.absorbed
+            writer.writerow([link.day.isoformat(), link.kind, link.company, link.old, link.new, taken])
+
+
+def write_notes(path: Path, notes: Iterable[Note]) -> None:
+    """``link-notes.csv``: what the rules could not settle or may have got wrong, for the owner to read."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(NOTE_COLUMNS)
+        for note in notes:
+            writer.writerow([note.day.isoformat(), note.what, note.symbol, note.other])
+
+
 def build(
     files_dir: Path,
     start: date,
     end: date,
     *,
     funds_before_isin: frozenset[str],
+    changes: Iterable[SymbolChange] = (),
+    overrides: Overrides | None = None,
     allow_gaps: bool = False,
 ) -> Built:
     """Read the files of ``start`` to ``end`` into the store under ``files_dir``.
@@ -763,27 +1165,44 @@ def build(
     beside it, as ``coverage-refused.csv``, so that the refusal can be read.
     """
     log = read_log(files_dir / LOG_FILE)
+    settled = overrides or Overrides()
+    identity = Identity([*changes, *settled.links], settled.unlinked)
     coverage: list[CoverageRow] = []
     index: list[tuple[date, IndexRow]] = []
+    spells: dict[tuple[int, str, str], tuple[date, date]] = {}
     for day in days_between(start, end):
-        row, found = survey_day(files_dir, day, log, funds_before_isin)
+        row, found, shares = survey_day(files_dir, day, log, funds_before_isin)
         coverage.append(row)
-        if row.state == "session" and found is not None:
-            index.append((day, found))
+        if row.state != "session" or found is None:
+            continue  # the rules count sessions, and only a session's rows are a company's candles
+        index.append((day, found))
+        company_of = identity.session(day, {share.symbol: share.isin for share in shares})
+        for share in shares:
+            key = (company_of[share.symbol], share.symbol, share.series)
+            spells[key] = (spells.get(key, (day, day))[0], day)
     refused = gaps(coverage)
+    found_out = {
+        "companies": identity.companies,
+        "links": tuple(identity.links),
+        "notes": tuple(identity.notes),
+        "unused": tuple(identity.unused()),
+    }
     if refused and not allow_gaps:
         write_coverage(files_dir / REFUSED_FILE, coverage)
-        return Built(coverage, refused, written=False)
+        return Built(coverage, refused, written=False, **found_out)
     fresh, store = files_dir / BUILDING_DIR, files_dir / STORE_DIR
     if fresh.exists():  # a build that was cut short
         shutil.rmtree(fresh)
     write_coverage(fresh / COVERAGE_FILE, coverage)
     write_index(fresh / INDEX_FILE, index)
+    write_companies(fresh / COMPANIES_FILE, spells)
+    write_links(fresh / LINKS_FILE, identity.links)
+    write_notes(fresh / NOTES_FILE, identity.notes)
     if store.exists():
         shutil.rmtree(store)
     fresh.replace(store)
     (files_dir / REFUSED_FILE).unlink(missing_ok=True)
-    return Built(coverage, refused, written=True)
+    return Built(coverage, refused, written=True, **found_out)
 
 
 def too_recent(files_dir: Path, start: date, end: date) -> list[date]:
@@ -903,10 +1322,22 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         return 2
     try:
         funds = read_funds_table()
-    except FileNotFoundError as exc:
+        overrides = read_overrides()
+        changes = read_symbol_changes(files_dir / SYMBOL_CHANGES_FILE)
+    except (FileNotFoundError, Unreadable) as exc:
         logger.error("%s", exc)
         return 1
-    built = build(files_dir, start, end, funds_before_isin=funds, allow_gaps=allow_gaps)
+    if len(changes) < MIN_LIST_ROWS:  # NSE's list holds over a thousand: fewer is a file that no longer reads
+        logger.error(
+            "%s reads as %d changes of symbol where at least %d are expected: fetch it again, or its layout changed",
+            files_dir / SYMBOL_CHANGES_FILE,
+            len(changes),
+            MIN_LIST_ROWS,
+        )
+        return 1
+    built = build(
+        files_dir, start, end, funds_before_isin=funds, changes=changes, overrides=overrides, allow_gaps=allow_gaps
+    )
     states = {state: sum(1 for row in built.coverage if row.state == state) for state in get_args(State)}
     logger.info(
         "%s to %s: %d sessions, %d holidays, %d missing, %d unreadable",
@@ -933,7 +1364,32 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
             files_dir / REFUSED_FILE,
         )
         return 1
-    logger.info("Built %s and %s in %s", COVERAGE_FILE, INDEX_FILE, files_dir / STORE_DIR)
+    kinds = Counter(link.kind for link in built.links)
+    taken = sum(1 for link in built.links if link.absorbed is not None)
+    logger.info(
+        "%d companies and %d links: %d from NSE's list, %d by ISIN, %d by the issuer's part of it, %d the owner's",
+        built.companies - taken,
+        len(built.links),
+        kinds["list"],
+        kinds["isin"],
+        kinds["issuer"],
+        kinds["override"],
+    )
+    if built.notes:
+        counts = Counter(note.what for note in built.notes)
+        said = ", ".join(f"{count} {what}" for what, count in sorted(counts.items()))
+        logger.info("%d notes for the owner in %s: %s", len(built.notes), NOTES_FILE, said)
+    for change in built.unused:
+        logger.warning(
+            "The link %s to %s of %s in %s never came into force: %s has not traded with %s gone",
+            change.old,
+            change.new,
+            change.day,
+            OVERRIDES_TABLE,
+            change.new,
+            change.old,
+        )
+    logger.info("Built the store in %s", files_dir / STORE_DIR)
     return 0
 
 

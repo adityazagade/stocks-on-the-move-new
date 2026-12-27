@@ -889,10 +889,6 @@ of the store's files: `coverage.csv` and `index.csv`. The table
 each with the fund's ISIN and the date of the first file that shows it
 under one.
 
-Still to come in step 3: the companies and their links, the candles,
-the actions and their factors, `docs/nse-overrides.csv` and the
-manifest.
-
 What the build settled:
 
 - **A rights entitlement ends in `-RE` or in `-RE` and a number.** The
@@ -942,6 +938,178 @@ Checked on the research kit's files on 2026-12-27:
 
 Suite: 674 pass, 32 of them new. Sixteen more faults put into the
 module one at a time each fail a test.
+
+**Step 3, second part: the companies and their links.** The rules of
+*A company is who it was known to be*, run session by session, and
+the readers of NSE's symbol-change list and of the owner's table.
+`build` now writes `companies.csv`, `links.csv` and `link-notes.csv`.
+`docs/nse-overrides.csv` is in the repository with its header and no
+row.
+
+Still to come in step 3: the candles, the actions and their factors,
+the other kinds of row in the overrides table, and the manifest.
+
+**The ten sessions are an open question for the owner.** The Decision
+gives all three rules a window of ten sessions. The research build,
+whose 432 links Validation cites, gave the rule of the issuer's part
+of the ISIN 45 calendar days. The draft of this ADR lost that
+difference. A change of face value usually comes with a halt longer
+than ten sessions: of 365 stopped symbols that share an issuer with a
+symbol starting within ten sessions, 358 kept their ISIN. Measured on
+the research kit's files:
+
+| Window, sessions | Links | Real renames of the research build left out |
+|---|---|---|
+| 10, as accepted | 407 | 25 |
+| 20 | 423 | 9 |
+| 35 | 432 | 3 |
+| 60 | 447 | 3 |
+
+- **The 25 at ten sessions**: 20 by the issuer's part of the ISIN
+  after a halt of 11 to 32 sessions, CASTROL to CASTROLIND and
+  TUBEINVEST to TIFIN among them. Two rows of NSE's list at 11 and 12
+  sessions with the ISIN unchanged: ANANDAMRUB to BALAXI, SHARRESLTD
+  to CREST. Three rows of the list after 264, 509 and 740 sessions:
+  NTL to NEUEON, SPENTEX to CLCIND, INDOSOLAR to WAAREEINDO. No window
+  reaches those three; they are rows for the overrides table.
+- **A wider window also makes links the research build did not**: 3
+  at 35 sessions, 18 at 60. Each shares the issuer's part of its ISIN
+  with the symbol that stopped. In none of the pairs beyond ten
+  sessions was another symbol of the issuer trading that day. Their
+  names can be read once the bundles are fetched: each bundle carries
+  the security's name.
+- **What a missing link costs a replay**: the old symbol reads as a
+  share that stopped, to be written down and then off, and the new
+  one as a company with no history, not ranked for 127 sessions.
+- **What a link costs without its factor.** A new ISIN under the same
+  issuer means the share itself changed: a new face value, a
+  consolidation, a reduction of capital. The table below counts the
+  links a window of 250 sessions would make, by the length of the
+  halt. Of 56 by the issuer's part, 42 open more than 20% from the
+  old symbol's last close, and 13 of those after a halt of more than
+  ten sessions open at about ten times it: SIGNET closed at 6.50 and
+  SIGIND opened at 66.00. Linked with no factor, a holding is marked
+  at ten times its worth that morning. Not linked, it is written
+  down, which errs the other way and by less.
+- **The same ISIN carries no such step.** Of 16 such links, 14 open
+  within 20% of the last close. The other two follow halts of 170
+  and 233 sessions, PERIATEA and TTKHEALTH, with no change in the
+  share: the price moved while it did not trade. Seven of the 16 are
+  made by neither build at ten sessions: AVANTI to AVANTIFEED,
+  LAKSHMIFIN to LFIC, THEBYKE to BYKE and VIPUL to VIPULLTD after 50
+  to 56 sessions, and PERIATEA to PKTEA, PILANIINV to PILANIINVS and
+  TTKHEALTH to TTKHLTCARE after 170 to 233.
+
+| Sessions from the last trade to the new symbol's first | 1–10 | 11–35 | 36–60 | 61–250 |
+|---|---|---|---|---|
+| Links from NSE's list | 393 | 2 | 0 | 0 |
+| Links by the same ISIN | 8 | 1 | 4 | 3 |
+| of which open beyond 20% of the last close | 0 | 0 | 0 | 2 |
+| Links by the issuer's part of the ISIN | 6 | 22 | 11 | 17 |
+| of which open beyond 20% of the last close | 5 | 15 | 8 | 14 |
+
+- **So the three rules want three windows**, and the one for the
+  issuer's part is best chosen once the factors are built. Then each
+  such link either has a record whose factor passes its test at the
+  open, or is listed. The research kit holds the corporate-action
+  file of every session's bundle, so that does not wait for the
+  owner's download.
+- **Built at ten, as accepted.** `LINK_WINDOW` is one constant. The
+  candles are not built on the links until the owner has chosen.
+
+What the build settled:
+
+- **`links.csv` and `link-notes.csv` are files the Decision did not
+  list.** A link is a dated row: date, rule, company, old symbol, new
+  symbol, and the id the new symbol had until then where its date
+  came late. Rows stand in the order they came into force, so a store
+  that ends sooner holds the first rows of a longer one. The notes
+  are what `check` will list.
+- **`companies.csv` has one row per company, symbol and series**, with
+  the first and the last session of that. Ids are given in the order
+  of first sessions, and by symbol within a session.
+- **A row of NSE's list is judged once**: on the first session, on or
+  after its date, on which its new symbol trades. It makes a link or
+  the note `list_unmet`. A row naming a symbol that never traded in a
+  kept series makes neither.
+- **A row whose date comes after the new symbol's first session**
+  joins the two companies from that day. The predecessor's id stays,
+  and the link names the id taken in. It needs the old symbol to have
+  stopped within the ten sessions before that first session, and the
+  new symbol to have no predecessor yet.
+- **"Unless NSE's list says otherwise"**: a symbol back after an
+  absence is the company of a list row's old symbol where the row
+  fits that day. Otherwise it is tested by its issuer alone, never
+  linked to another symbol by ISIN: a second line of an issuer's
+  shares misses sessions too.
+- **Where the rules cannot say, no link is made**, and a note says
+  why. `ambiguous:` and a rule's name: two symbols could be the
+  predecessor. `ambiguous:rules`: two rules name two. `contested`: two
+  new symbols of one session have the same predecessor. Where the
+  list or the same ISIN names one of two the issuer leaves open, that
+  one is taken.
+- **The other notes**: `returned`, a symbol trades again after its
+  company moved to another; `reused`, a symbol is back under another
+  issuer's ISIN; `issuer_changed`, the issuer changed with no break
+  in trading.
+- **A link of the owner's settles it**, whatever the rules would say,
+  and takes the predecessor where another new symbol wants it. Two of
+  the owner's rows that clash make no link, are noted once, and are
+  named by `build` as unused.
+- **A row for two symbols that are one company already says
+  nothing.** The list's date can come after the same ISIN made the
+  link.
+- **A file with no ISIN does not wipe the one a symbol had.**
+- **A symbol with a row in two kept series on one day makes the day
+  unreadable**: a company has one candle a session.
+- **The overrides table**: `kind`, `date`, `symbol`, `other`, `value`,
+  `source`. `link` makes `other` the company `symbol` goes on as. It
+  holds from the first session, on or after its date, on which the
+  new symbol trades and the old one does not; `build` names a link
+  that never held. `no_link` keeps the rules from linking a pair,
+  which the Decision did not name and a link that later files
+  contradict needs. A row with no source, a date that does not read
+  or a kind this build does not know stops the build.
+- **`build` refuses a symbol-change list of fewer than 500 rows that
+  read**, and counts the rows that do not. A change in NSE's layout
+  would otherwise take every list link away in silence.
+- **A fault of step 2, corrected.** Run with `python -m`, as this ADR
+  tells the owner to run it, the command printed its warnings and
+  errors and none of its other lines: no progress by month, no
+  closing report. Its logger was named after `__main__`, outside the
+  package's. `fetch` kept and logged every file all the same.
+
+Checked on the research kit's files on 2026-12-27, 4,212 sessions:
+
+- **3,297 companies and 407 links**: 393 from NSE's list, 8 by the
+  same ISIN, 6 by the issuer's part of it.
+- **NSE's list**: 1,095 lines, of which 11 name one symbol twice and
+  1,084 read. 260 are dated before the first session. 405 name two
+  symbols that never trade in a kept series, 20 an old symbol that
+  never does, one a new symbol that never does. 393 make a link and 5
+  a note. None is dropped in silence.
+- **Against the research build's 432 links**: 406 are the same pairs.
+  Seven of them come into force after the list's date, on the new
+  symbol's first session.
+- **One link is made here alone**: DTIL to DPTL on 2010-07-26. The
+  research build missed it because DTIL is another company's symbol
+  from 2015-01-20, which is here the one note `returned`.
+- **26 are the research build's alone.** One is its error: it linked
+  STAMPEDE to GATECHDVR, where the list renames each line of shares,
+  STAMPEDE to GATECH and SCAPDVR to GATECHDVR, as is done here. The
+  other 25 are the renames named above.
+- **Paths the real files never took**: a row whose date comes late, a
+  symbol reused, two candidates, a contest, two rules that disagree,
+  a change of issuer with no break, an override. Each rests on a test
+  of its own.
+- **A store cut at each session of a test history** is the start of
+  the longer one in every file: the same ids, the same links on the
+  same dates, the same notes.
+- **`build` over four of the days fetched in step 2**: two sessions,
+  2,662 companies, no link.
+
+Suite: 724 pass, 50 of them new. Thirty-seven faults put into the
+rules one at a time each fail a test.
 
 ## Notes
 

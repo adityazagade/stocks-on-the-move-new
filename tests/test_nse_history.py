@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 import io
 import itertools
+import runpy
+import sys
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -541,6 +543,20 @@ def test_the_command_ends_with_1_when_a_file_failed_or_the_list_did_not_come(com
     assert nh.main(["fetch", "--from", "2010-01-04", "--to", "2010-01-04"]) == 1
 
 
+@pytest.mark.filterwarnings("ignore:.*found in sys.modules:RuntimeWarning")
+def test_run_with_python_m_the_command_still_logs_as_the_package(command, archive, monkeypatch, caplog):
+    """As ``__main__`` a logger named by ``__name__`` is outside the package's, and its INFO lines are dropped."""
+    serve_day(archive, command, date(2010, 1, 4), old_price_file(INFY, isin=False), bundle(NIFTY_2010))
+    assert nh.main(["fetch", "--from", "2010-01-04", "--to", "2010-01-04"]) == 0
+    caplog.clear()
+    monkeypatch.setattr(sys, "argv", ["nse_history", "build"])
+    with caplog.at_level("INFO"), pytest.raises(SystemExit) as stopped:
+        runpy.run_module("stocks_on_the_move.nse_history", run_name="__main__")
+    assert stopped.value.code == 0
+    said = [record for record in caplog.records if "Built the store" in record.getMessage()]
+    assert said and {record.name for record in caplog.records} == {"stocks_on_the_move.nse_history"}
+
+
 def test_the_command_needs_the_settings_and_says_which_is_missing(monkeypatch, capsys):
     monkeypatch.delenv("KITE_API_KEY", raising=False)
     monkeypatch.delenv("KITE_API_SECRET", raising=False)
@@ -769,6 +785,7 @@ def test_a_bundle_whose_price_file_does_not_read_is_unreadable(tmp_path, body, s
 # ── the calendar and the index, built ────────────────────────────────────────
 
 FUNDS = frozenset({"GOLDBEES"})
+STORE_FILES = ["companies.csv", "coverage.csv", "index.csv", "link-notes.csv", "links.csv"]
 
 
 def serve_day(archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None) -> None:
@@ -884,7 +901,7 @@ def test_a_build_replaces_the_store_whole_so_no_file_of_an_earlier_one_stays(wee
 
     nh.build(files_dir, days["session"], days["session"], funds_before_isin=FUNDS)
 
-    assert sorted(path.name for path in store.iterdir()) == ["coverage.csv", "index.csv"]
+    assert sorted(path.name for path in store.iterdir()) == STORE_FILES
     assert (store / "coverage.csv").read_text().count("\n") == 2 and not (files_dir / nh.BUILDING_DIR).exists()
 
 
@@ -895,10 +912,8 @@ def test_the_same_files_build_the_same_bytes(week):
     first = {path.name: path.read_bytes() for path in sorted(store.iterdir())}
     (files_dir / nh.LOG_FILE).write_text((files_dir / nh.LOG_FILE).read_text().replace(TODAY.isoformat(), "2027-03-01"))
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
-    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == first and set(first) == {
-        "coverage.csv",
-        "index.csv",
-    }
+    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == first
+    assert sorted(first) == STORE_FILES
 
 
 def test_without_the_table_a_fund_of_2010_would_make_a_session_of_a_day_no_company_traded(week):
@@ -981,3 +996,563 @@ def test_the_build_command_ends_before_the_days_too_recent_to_call_and_says_when
 
     assert nh.main(["build", "--from", first_open.isoformat()]) == 1
     assert f"Nothing to build yet: every day fetched from {first_open} is too recent" in caplog.text
+
+
+# ── a company is who it was known to be (step 3) ─────────────────────────────
+
+START = date(2020, 1, 1)
+# One issuer's shares before and after a change of face value, and two other issuers'.
+ACME, ACME_SPLIT, OTHER, THIRD = "INE111A01011", "INE111A01029", "INE222B01015", "INE333C01019"
+
+
+def walk(identity: nh.Identity, *sessions: dict[str, str], start: date = START) -> list[dict[str, int]]:
+    """Feed the sessions in order, one a calendar day from ``start``: each maps the symbols trading to their ISINs."""
+    return [identity.session(start + timedelta(days=n), dict(today)) for n, today in enumerate(sessions)]
+
+
+def change(old: str, new: str, session: int, *, settled: bool = False) -> nh.SymbolChange:
+    return nh.SymbolChange(old, new, START + timedelta(days=session), settled=settled)
+
+
+def links_of(identity: nh.Identity) -> list[tuple[int, str, str, str]]:
+    return [((link.day - START).days, link.kind, link.old, link.new) for link in identity.links]
+
+
+def notes_of(identity: nh.Identity) -> list[tuple[int, str, str, str]]:
+    return [((note.day - START).days, note.what, note.symbol, note.other) for note in identity.notes]
+
+
+QUIET = {"INFY": "INE009A01021"}  # a session on which nothing of interest trades
+
+
+def test_a_company_gets_its_id_on_its_first_session_and_keeps_it_whatever_its_isin_becomes():
+    identity = nh.Identity()
+    ids = walk(identity, {"B": OTHER, "A": ""}, {"A": ACME}, {"A": ACME_SPLIT, "C": THIRD}, {"A": OTHER}, {"A": ""})
+    assert ids[0] == {"A": 1, "B": 2}  # in the order of the symbols, whatever the order of the file
+    assert [day["A"] for day in ids] == [1, 1, 1, 1, 1] and ids[2]["C"] == 3
+    assert identity.companies == 3 and identity.links == []
+    # a change of issuer with no break in trading is kept, and said: the owner reads it
+    assert notes_of(identity) == [(3, "issuer_changed", "A", f"{ACME_SPLIT} {OTHER}")]
+
+
+@pytest.mark.parametrize(("quiet", "linked"), [(0, True), (9, True), (10, False)])
+def test_the_list_links_a_new_symbol_to_one_that_stopped_within_the_ten_sessions_before(quiet, linked):
+    identity = nh.Identity([change("OLD", "NEW", 0)])
+    ids = walk(identity, {"OLD": ""}, *[QUIET] * quiet, {"NEW": ""})
+    assert (ids[-1]["NEW"] == ids[0]["OLD"]) is linked
+    assert links_of(identity) == ([(quiet + 1, "list", "OLD", "NEW")] if linked else [])
+    assert notes_of(identity) == ([] if linked else [(quiet + 1, "list_unmet", "NEW", "OLD")])
+
+
+def test_a_list_row_is_not_used_before_its_date_and_joins_the_two_companies_when_it_comes():
+    identity = nh.Identity([change("OLD", "NEW", 4)])
+    ids = walk(identity, {"OLD": ""}, {"NEW": ""}, {"NEW": ""}, {"NEW": ""}, {"NEW": "", "Z": ""}, {"NEW": ""})
+    assert [day.get("NEW") for day in ids] == [None, 2, 2, 2, 1, 1]  # two companies before the date, one from it
+    assert ids[4]["Z"] == 3
+    assert identity.links == [nh.Link(START + timedelta(days=4), "list", 1, "OLD", "NEW", absorbed=2)]
+    assert identity.companies == 3 and notes_of(identity) == []
+
+
+def test_a_list_row_whose_date_comes_late_still_needs_the_old_symbol_gone_ten_sessions_before_the_first():
+    far = nh.Identity([change("OLD", "NEW", 13)])
+    ids = walk(far, {"OLD": ""}, *[QUIET] * 10, {"NEW": ""}, {"NEW": ""}, {"NEW": ""})
+    assert ids[-1]["NEW"] != ids[0]["OLD"] and notes_of(far) == [(13, "list_unmet", "NEW", "OLD")]
+
+    trading = nh.Identity([change("OLD", "NEW", 2)])
+    ids = walk(trading, {"OLD": ""}, {"NEW": ""}, {"NEW": "", "OLD": ""}, {"NEW": ""})
+    assert ids[-1]["NEW"] == 2 and trading.links == []  # the old symbol trades on: the row is about another pair
+    assert notes_of(trading) == [(2, "list_unmet", "NEW", "OLD")]  # and it is said once, not again the day after
+
+
+def test_a_list_row_whose_date_comes_late_does_not_join_a_symbol_that_already_has_a_predecessor():
+    identity = nh.Identity([change("Q", "NEW", 2)])
+    ids = walk(identity, {"P": ACME, "Q": ""}, {"NEW": ACME}, {"NEW": ACME})
+    assert ids[2]["NEW"] == ids[0]["P"] and links_of(identity) == [(1, "isin", "P", "NEW")]
+    assert notes_of(identity) == [(2, "list_unmet", "NEW", "Q")]
+
+
+def test_a_list_row_naming_a_symbol_that_never_traded_is_passed_over_without_a_note():
+    identity = nh.Identity([change("NEVER", "NEW", 0)])
+    assert walk(identity, {"NEW": ""}, {"NEW": ""})[-1] == {"NEW": 1}
+    assert identity.links == [] and identity.notes == []
+
+
+def test_the_same_isin_links_a_new_symbol_to_one_that_has_stopped_and_not_to_one_still_trading():
+    identity = nh.Identity()
+    ids = walk(identity, {"OLD": ACME, "BUSY": OTHER}, {"BUSY": OTHER}, {"NEW": ACME, "BUSY": OTHER, "TWIN": OTHER})
+    assert ids[2] == {"BUSY": 1, "NEW": 2, "TWIN": 3}  # OLD was company 2; TWIN shares an ISIN with a symbol trading
+    assert links_of(identity) == [(2, "isin", "OLD", "NEW")]
+
+    after = nh.Identity()  # the symbol still trading comes later in the file than the new one
+    ids = walk(after, {"ZED": ACME}, {"ZED": ACME, "ABLE": ACME})
+    assert ids[1] == {"ABLE": 2, "ZED": 1} and after.links == []
+
+
+def test_the_issuers_part_of_the_isin_links_a_rename_that_came_with_a_new_face_value():
+    identity = nh.Identity()
+    ids = walk(identity, {"OLD": ACME, "GONE": OTHER}, QUIET, {"NEW": ACME_SPLIT, "ELSE": THIRD})
+    assert ids[2]["NEW"] == ids[0]["OLD"] and ids[2]["ELSE"] not in ids[0].values()
+    assert links_of(identity) == [(2, "issuer", "OLD", "NEW")]
+
+
+def test_the_isin_rules_keep_the_window_of_ten_sessions():
+    identity = nh.Identity()
+    ids = walk(identity, {"OLD": ACME}, *[QUIET] * 10, {"NEW": ACME})
+    assert ids[-1]["NEW"] != ids[0]["OLD"] and identity.links == []
+
+
+def test_a_symbol_back_after_an_absence_is_its_company_under_the_same_issuer_and_a_new_one_under_another():
+    identity = nh.Identity()
+    ids = walk(identity, {"A": ACME, "B": OTHER}, QUIET, {"A": ACME_SPLIT, "B": THIRD}, QUIET, {"A": ""})
+    assert (ids[0]["A"], ids[2]["A"], ids[4]["A"]) == (1, 1, 1)  # the same issuer, then a file with no ISIN
+    assert ids[0]["B"] == 2 and ids[2]["B"] == 4  # INFY took 3 on the quiet session
+    assert notes_of(identity) == [(2, "reused", "B", "")] and identity.links == []
+
+
+@pytest.mark.parametrize("gap", [[QUIET], []])
+def test_a_file_with_no_isin_does_not_make_a_symbol_forget_the_issuer_it_had(gap):
+    identity = nh.Identity()
+    ids = walk(identity, {"A": ACME}, *gap, {"A": ""}, QUIET, {"A": OTHER})
+    assert ids[-1]["A"] != ids[0]["A"] and notes_of(identity)[-1][1:3] == ("reused", "A")
+
+
+def test_a_symbol_whose_company_moved_on_is_a_new_company_when_it_trades_again():
+    identity = nh.Identity([change("DTIL", "DPTL", 1)])
+    ids = walk(identity, {"DTIL": ""}, {"DPTL": ""}, {"DPTL": ""}, {"DPTL": "", "DTIL": ""}, {"DTIL": ""})
+    assert ids[3] == {"DPTL": 1, "DTIL": 2} and ids[4] == {"DTIL": 2}
+    assert notes_of(identity) == [(3, "returned", "DTIL", "")]
+
+
+def test_before_the_files_carry_an_isin_a_symbol_is_its_company_unless_the_list_says_otherwise():
+    identity = nh.Identity([change("Y", "X", 3)])
+    ids = walk(identity, {"X": "", "Y": ""}, {"Y": ""}, {"Y": ""}, {"X": ""}, QUIET, {"X": ""})
+    assert ids[0] == {"X": 1, "Y": 2}
+    assert ids[3]["X"] == 2 and ids[5]["X"] == 2  # the symbol of company 1 is company 2's from the list's date
+    assert links_of(identity) == [(3, "list", "Y", "X")]
+
+
+def test_a_symbol_that_misses_a_session_and_comes_back_is_not_linked_by_its_own_issuer():
+    identity = nh.Identity()
+    ids = walk(
+        identity, {"A": ACME, "DVR": ACME_SPLIT}, {"A": ACME}, {"DVR": ACME_SPLIT}, {"A": ACME, "DVR": ACME_SPLIT}
+    )
+    # on the third session DVR is back and A is away: a second line of the issuer's shares, not A under a new symbol
+    assert ids[2] == {"DVR": 2} and ids[3] == ids[0] and identity.links == [] and identity.notes == []
+
+
+def test_two_that_could_be_the_predecessor_make_no_link_unless_a_rule_tells_them_apart():
+    by_issuer = nh.Identity()
+    ids = walk(by_issuer, {"ONE": ACME, "TWO": ACME_SPLIT}, QUIET, {"NEW": "INE111A01037"})
+    assert ids[2]["NEW"] not in ids[0].values() and by_issuer.links == []
+    assert notes_of(by_issuer) == [(2, "ambiguous:issuer", "NEW", "ONE TWO")]
+
+    by_isin = nh.Identity()
+    ids = walk(by_isin, {"ONE": ACME, "TWO": ACME_SPLIT}, QUIET, {"NEW": ACME_SPLIT})
+    assert ids[2]["NEW"] == ids[0]["TWO"] and links_of(by_isin) == [(2, "isin", "TWO", "NEW")]
+    assert by_isin.notes == []
+
+    by_list = nh.Identity([change("ONE", "NEW", 2), change("TWO", "NEW", 2)])
+    ids = walk(by_list, {"ONE": "", "TWO": ""}, QUIET, {"NEW": ""}, {"NEW": ""})
+    assert ids[3]["NEW"] not in ids[0].values() and by_list.links == []
+    assert notes_of(by_list) == [(2, "ambiguous:list", "NEW", "ONE TWO")]  # once, and not taken up the day after
+
+    listed = nh.Identity([change("TWO", "NEW", 2)])  # NSE's list names one of the two the issuer leaves open
+    ids = walk(listed, {"ONE": ACME, "TWO": ACME_SPLIT}, QUIET, {"NEW": "INE111A01037"})
+    assert links_of(listed) == [(2, "list", "TWO", "NEW")] and listed.notes == []
+
+
+def test_two_rules_that_name_two_predecessors_make_no_link_and_the_owner_reads_it():
+    identity = nh.Identity([change("TWO", "NEW", 2)])
+    ids = walk(identity, {"ONE": ACME, "TWO": OTHER}, QUIET, {"NEW": ACME}, {"NEW": ACME})
+    assert ids[3]["NEW"] not in ids[0].values() and identity.links == []
+    assert notes_of(identity) == [(2, "ambiguous:rules", "NEW", "list:TWO isin:ONE issuer:ONE")]  # once
+
+    agreed = nh.Identity([change("ONE", "NEW", 2)])  # the list and the ISIN name the same one: the list's link
+    walk(agreed, {"ONE": ACME, "TWO": OTHER}, QUIET, {"NEW": ACME})
+    assert links_of(agreed) == [(2, "list", "ONE", "NEW")] and agreed.notes == []
+
+
+def test_two_new_symbols_after_one_predecessor_get_neither_whatever_their_order():
+    identity = nh.Identity()
+    ids = walk(identity, {"OLD": ACME}, QUIET, {"NEWA": ACME_SPLIT, "NEWB": "INE111A01037"})
+    assert ids[0]["OLD"] not in ids[2].values() and identity.links == []
+    assert notes_of(identity) == [(2, "contested", "NEWA", "OLD"), (2, "contested", "NEWB", "OLD")]
+
+    listed = nh.Identity([change("OLD", "NEWA", 2), change("OLD", "NEWB", 2)])
+    ids = walk(listed, {"OLD": ""}, QUIET, {"NEWA": "", "NEWB": ""}, {"NEWA": "", "NEWB": ""})
+    assert ids[0]["OLD"] not in ids[3].values() and listed.links == []
+    assert notes_of(listed) == [(2, "contested", "NEWA", "OLD"), (2, "contested", "NEWB", "OLD")]
+
+
+def test_the_owners_link_holds_from_its_date_whatever_the_ten_sessions_say():
+    identity = nh.Identity([change("OLD", "NEW", 13, settled=True)])
+    ids = walk(identity, {"OLD": ACME}, *[QUIET] * 11, {"NEW": OTHER}, {"NEW": OTHER}, {"NEW": OTHER})
+    assert [day.get("NEW") for day in ids[12:]] == [3, 1, 1]  # its own company until the row's date
+    assert identity.links == [nh.Link(START + timedelta(days=13), "override", 1, "OLD", "NEW", absorbed=3)]
+    assert identity.unused() == []
+
+    at_once = nh.Identity([change("OLD", "NEW", 5, settled=True)])
+    ids = walk(at_once, {"OLD": ACME}, *[QUIET] * 11, {"NEW": OTHER})
+    assert ids[-1]["NEW"] == 1 and links_of(at_once) == [(12, "override", "OLD", "NEW")]
+
+
+def test_the_owners_link_settles_it_whatever_the_rules_would_say():
+    owner = change("Q", "NEW", 0, settled=True)
+    identity = nh.Identity([owner, change("P", "NEW", 2)])  # the ISIN and NSE's list both say P
+    ids = walk(identity, {"P": ACME, "Q": OTHER}, QUIET, {"NEW": ACME}, {"NEW": ACME})
+    assert ids[3]["NEW"] == ids[0]["Q"] and links_of(identity) == [(2, "override", "Q", "NEW")]
+    assert notes_of(identity) == [(2, "list_unmet", "NEW", "P")] and identity.unused() == []
+
+    contest = nh.Identity(
+        [change("OLD", "NEWB", 0, settled=True)]
+    )  # two new symbols of the issuer; the owner names one
+    ids = walk(contest, {"OLD": ACME}, QUIET, {"NEWA": ACME_SPLIT, "NEWB": "INE111A01037"})
+    assert ids[2]["NEWB"] == ids[0]["OLD"] and links_of(contest) == [(2, "override", "OLD", "NEWB")]
+    assert notes_of(contest) == [(2, "contested", "NEWA", "OLD")] and contest.unused() == []
+
+
+def test_two_of_the_owners_links_that_clash_make_no_link_and_both_are_named_as_unused():
+    two_old = [change("P", "NEW", 0, settled=True), change("Q", "NEW", 0, settled=True)]
+    identity = nh.Identity(two_old)
+    ids = walk(identity, {"P": "", "Q": ""}, QUIET, {"NEW": ""}, {"NEW": ""})
+    assert ids[3]["NEW"] not in ids[0].values() and identity.links == []
+    assert notes_of(identity) == [(2, "ambiguous:override", "NEW", "P Q")] and identity.unused() == two_old
+
+    two_new = [change("OLD", "NEWA", 0, settled=True), change("OLD", "NEWB", 0, settled=True)]
+    identity = nh.Identity(two_new)
+    ids = walk(identity, {"OLD": ""}, QUIET, {"NEWA": "", "NEWB": ""}, {"NEWA": "", "NEWB": ""})
+    assert ids[0]["OLD"] not in ids[3].values() and identity.links == []
+    assert notes_of(identity) == [(2, "contested", "NEWA", "OLD"), (2, "contested", "NEWB", "OLD")]
+    assert identity.unused() == two_new
+
+    late = nh.Identity(two_old)  # the same clash where the symbol was trading before the rows' date
+    walk(late, {"P": "", "Q": "", "NEW": ""}, {"NEW": ""}, {"NEW": ""})
+    assert late.links == [] and notes_of(late) == [(1, "ambiguous:override", "NEW", "P Q")] and late.unused() == two_old
+
+
+@pytest.mark.parametrize("settled", [False, True])
+def test_a_row_for_two_symbols_a_rule_has_already_made_one_company_says_nothing(settled):
+    identity = nh.Identity([change("OLD", "NEW", 2, settled=settled)])
+    walk(identity, {"OLD": ACME}, {"NEW": ACME}, {"NEW": ACME}, {"NEW": ACME})
+    assert links_of(identity) == [(1, "isin", "OLD", "NEW")]
+    assert identity.notes == [] and identity.unused() == []
+
+
+def test_the_owners_link_waits_for_the_old_symbol_to_go_and_is_named_while_it_has_not_held():
+    identity = nh.Identity([change("OLD", "NEW", 0, settled=True)])
+    ids = walk(identity, {"OLD": "", "NEW": ""}, {"OLD": "", "NEW": ""})
+    assert ids[1] == {"NEW": 1, "OLD": 2} and identity.links == []
+    assert identity.unused() == [change("OLD", "NEW", 0, settled=True)] and identity.notes == []
+    assert walk(identity, {"NEW": ""}, start=START + timedelta(days=2)) == [{"NEW": 2}]
+    assert identity.unused() == [] and identity.links[0].absorbed == 1
+
+
+def test_a_pair_the_owner_has_parted_is_never_linked_by_the_rules():
+    parted = [("OLD", "NEW")]
+    by_isin = nh.Identity(unlinked=parted)
+    ids = walk(by_isin, {"OLD": ACME}, {"NEW": ACME})
+    assert ids[1]["NEW"] != ids[0]["OLD"] and by_isin.links == []
+
+    by_list = nh.Identity([change("OLD", "NEW", 1)], unlinked=parted)
+    ids = walk(by_list, {"OLD": ""}, {"NEW": ""})
+    assert ids[1]["NEW"] != ids[0]["OLD"] and by_list.links == []
+
+
+def test_what_a_session_is_given_does_not_depend_on_any_session_after_it():
+    """Every start of a history gives the ids, links and notes the whole history gives for those sessions."""
+    changes = [change("B", "C", 3), change("E", "F", 9), change("G", "H", 6), change("OLD", "A", 14)]
+    history = [
+        {"A": ACME, "B": "", "OLD": "", "R": "INE777G01010"},
+        {"A": ACME, "B": ""},
+        {"A": ACME},
+        {"A": ACME, "C": ""},  # the list: B to C
+        {"C": "", "E": OTHER},
+        {"D": ACME_SPLIT, "E": OTHER},  # the issuer: A to D
+        {"D": ACME_SPLIT, "F": THIRD},  # F begins before its row's date
+        {"D": ACME_SPLIT, "F": THIRD, "B": ""},  # B returns after its company moved
+        {"D": ACME_SPLIT, "F": THIRD, "B": ""},
+        {"D": ACME_SPLIT, "F": THIRD, "H": ""},  # the date of E to F; H's row names a symbol that never traded
+        {"D": ACME_SPLIT, "F": THIRD, "H": ""},
+        {"F": THIRD},
+        {"A": OTHER, "F": THIRD},  # A returns after its company moved to D
+        {"A": OTHER, "R": "INE888H01018"},  # R returns under another issuer
+        {"A": OTHER},  # the date of OLD to A, which stopped long before
+    ]
+    whole = nh.Identity(changes)
+    ids = walk(whole, *history)
+    assert {link.kind for link in whole.links} == {"list", "issuer"} and any(link.absorbed for link in whole.links)
+    assert {note.what for note in whole.notes} >= {"returned", "reused", "list_unmet"}
+    for cut in range(1, len(history) + 1):
+        short = nh.Identity(changes)
+        last = START + timedelta(days=cut - 1)
+        assert walk(short, *history[:cut]) == ids[:cut]
+        assert short.links == [link for link in whole.links if link.day <= last]
+        assert short.notes == [note for note in whole.notes if note.day <= last]
+
+
+# ── the lists the rules read ─────────────────────────────────────────────────
+
+
+def test_the_symbol_change_list_reads_as_nse_writes_it_and_says_what_it_could_not_read(tmp_path, caplog):
+    path = tmp_path / "symbol-changes.csv"
+    path.write_text(
+        "NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n"
+        "PCBL Limited, PHILIPCARB ,PCBL,13-JAN-2022\n"
+        "Aditya Birla Capital Limited,761ABCL35A,761ABCL35A,08-JUN-2026\n"  # the same symbol twice: passed over
+        "\n"
+        "Crest Ventures Limited,SHARRESLTD,CREST,16-Oct-2014\n"
+        "Bad Date Limited,AAA,BBB,2014-10-16\n"
+        "No Such Day Limited,AAA,BBB,31-FEB-2014\n"
+        "Short Row Limited,AAA\n"
+    )
+    with caplog.at_level("WARNING"):
+        changes = nh.read_symbol_changes(path)
+    assert changes == [
+        nh.SymbolChange("PHILIPCARB", "PCBL", date(2022, 1, 13)),
+        nh.SymbolChange("SHARRESLTD", "CREST", date(2014, 10, 16)),
+    ]
+    assert "3 rows of symbol-changes.csv did not read as a change of symbol" in caplog.text
+
+    caplog.clear()
+    path.write_text("NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\nA Limited,A,B,01-JAN-2020\n")
+    with caplog.at_level("WARNING"):
+        assert len(nh.read_symbol_changes(path)) == 1
+    assert caplog.text == ""
+
+
+def test_the_overrides_table_in_the_repository_has_its_header_and_reads():
+    assert nh.OVERRIDES_TABLE.read_text().splitlines()[0] == "kind,date,symbol,other,value,source"
+    assert isinstance(nh.read_overrides(), nh.Overrides)  # whatever rows the owner has added, each one reads
+
+
+def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "link,2025-06-19,WAAREEINDO,INDOSOLAR,,NSE symbol-change list of 17-JUN-2025\n"
+        "\n"
+        "no_link,,NEW,OLD,,the annual report of 2015\n"
+    )
+    assert nh.read_overrides(path) == nh.Overrides(
+        (nh.SymbolChange("INDOSOLAR", "WAAREEINDO", date(2025, 6, 19), settled=True),), frozenset({("OLD", "NEW")})
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("", "the first line must be kind,date,symbol,other,value,source"),
+        ("kind,date,symbol,other,source\n", "the first line must be"),
+        ("HEAD\nlink,2025-06-19,NEW,OLD,,\n", "line 2: a row names its source"),
+        ("HEAD\nlink,19-06-2025,NEW,OLD,,a source\n", "line 2: a link needs the date it holds from"),
+        ("HEAD\nlink,,NEW,OLD,,a source\n", "line 2: a link needs the date it holds from"),
+        ("HEAD\nlink,2025-06-19,NEW,,,a source\n", "line 2: a link names the new symbol and, under other, the old"),
+        ("HEAD\nlink,2025-06-19,NEW,NEW,,a source\n", "line 2: a link names the new symbol"),
+        ("HEAD\nfactor,2025-06-19,NEW,OLD,0.5,a source\n", "line 2: this build does not know the kind 'factor'"),
+        ("HEAD\nlink,2025-06-19,NEW,OLD,a source\n", "line 2: 5 fields where 6 are wanted"),
+        ("HEAD\nno_link,,NEW,OLD,,a source\nLink,2025-06-19,A,B,,a source\n", "line 3: this build does not know"),
+    ],
+)
+def test_nothing_in_the_overrides_table_is_passed_over(tmp_path, text, said):
+    path = tmp_path / "overrides.csv"
+    path.write_text(text.replace("HEAD", "kind,date,symbol,other,value,source"))
+    with pytest.raises(nh.Unreadable, match=said):
+        nh.read_overrides(path)
+
+
+# ── the companies in the store ───────────────────────────────────────────────
+
+
+def share(symbol: str, isin: str, series: str = "EQ") -> tuple[str, ...]:
+    return (symbol, series, "100", "102", "99", "101", "100", "5000", "505000", isin)
+
+
+def serve_sessions(archive: FakeArchive, files_dir: Path, start: date, *sessions) -> list[date]:
+    """One day of files for each entry from ``start``: the shares trading, or ``None`` for a holiday."""
+    days = [start + timedelta(days=n) for n in range(len(sessions))]
+    for day, shares in zip(days, sessions, strict=True):
+        if shares is not None:
+            serve_day(archive, files_dir, day, old_price_file(*shares), bundle(NIFTY_2010))
+    return days
+
+
+def store_rows(files_dir: Path, name: str) -> list[str]:
+    return (files_dir / "store" / name).read_text().splitlines()
+
+
+RENAMES = [
+    nh.SymbolChange("PHILIPCARB", "PCBL", date(2022, 1, 13)),
+    nh.SymbolChange("LATEOLD", "LATENEW", date(2022, 1, 20)),
+    nh.SymbolChange("NOSUCH", "INFY", date(2022, 1, 12)),
+]
+
+
+@pytest.fixture
+def renames(tmp_path, archive, sleeps):
+    """Twelve days of 2022 in which symbols change by every rule, one comes back, and two days are holidays."""
+    infy, carb = share("INFY", "INE009A01021"), share("PHILIPCARB", ACME)
+    sessions = [
+        [infy, carb, share("ALOKTEXT", OTHER), share("LATEOLD", THIRD), share("DTIL", "INE444D01013")],
+        [infy, carb, share("ALOKTEXT", OTHER, "BE"), share("LATEOLD", THIRD)],
+        [infy, carb, share("LATEOLD", THIRD)],
+        [infy, share("PCBL", ACME), share("DPTL", "INE444D01013")],  # the list and the same ISIN; the same ISIN
+        None,
+        None,
+        [infy, share("PCBL", ACME), share("ALOKINDS", "INE222B01023"), share("LATENEW", "INE555E01011")],
+        [infy, share("PCBL", ACME, "BE"), share("ALOKINDS", "INE222B01023"), share("LATENEW", "INE555E01011")],
+        [infy, share("LATENEW", "INE555E01011"), share("DTIL", "INE666F01018")],  # DTIL is another company's now
+        [infy, share("PCBL", ACME), share("LATENEW", "INE555E01011")],
+        [infy, share("PCBL", ACME), share("LATENEW", "INE555E01011")],  # 2022-01-20: the list's date for LATENEW
+        [infy, share("PCBL", ACME), share("LATENEW", "INE555E01011"), share("DTIL", "INE666F01018")],
+    ]
+    days = serve_sessions(archive, tmp_path, date(2022, 1, 10), *sessions)
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    return tmp_path, days
+
+
+def test_the_store_names_each_company_its_symbols_and_series_and_dates_each_link(renames):
+    files_dir, days = renames
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+
+    assert built.written and built.sessions == 10 and built.companies == 7
+    assert store_rows(files_dir, "links.csv") == [
+        "date,kind,company,old,new,absorbed",
+        "2022-01-13,isin,2,DTIL,DPTL,",
+        "2022-01-13,list,5,PHILIPCARB,PCBL,",
+        "2022-01-16,issuer,1,ALOKTEXT,ALOKINDS,",
+        "2022-01-20,list,4,LATEOLD,LATENEW,6",
+    ]
+    assert store_rows(files_dir, "companies.csv") == [
+        "company,symbol,series,first,last",
+        "1,ALOKTEXT,EQ,2022-01-10,2022-01-10",
+        "1,ALOKTEXT,BE,2022-01-11,2022-01-11",
+        "1,ALOKINDS,EQ,2022-01-16,2022-01-17",
+        "2,DTIL,EQ,2022-01-10,2022-01-10",
+        "2,DPTL,EQ,2022-01-13,2022-01-13",
+        "3,INFY,EQ,2022-01-10,2022-01-21",
+        "4,LATEOLD,EQ,2022-01-10,2022-01-12",
+        "4,LATENEW,EQ,2022-01-20,2022-01-21",
+        "5,PHILIPCARB,EQ,2022-01-10,2022-01-12",
+        "5,PCBL,EQ,2022-01-13,2022-01-21",
+        "5,PCBL,BE,2022-01-17,2022-01-17",
+        "6,LATENEW,EQ,2022-01-16,2022-01-19",
+        "7,DTIL,EQ,2022-01-18,2022-01-21",
+    ]
+    assert store_rows(files_dir, "link-notes.csv") == [
+        "date,what,symbol,other",
+        "2022-01-18,returned,DTIL,",
+    ]
+
+
+def test_a_store_cut_at_any_session_is_the_start_of_a_longer_one(renames):
+    """No file of a later day changes a company's id, a link's date or a note: the rule the replay rests on."""
+    files_dir, days = renames
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    whole = {name: store_rows(files_dir, name) for name in STORE_FILES}
+    spells = [row.split(",") for row in whole["companies.csv"][1:]]
+
+    for cut in days:
+        built = nh.build(files_dir, days[0], cut, funds_before_isin=FUNDS, changes=RENAMES)
+        assert built.written
+        upto = cut.isoformat()
+        for name in ("links.csv", "link-notes.csv", "index.csv", "coverage.csv"):
+            assert store_rows(files_dir, name) == [whole[name][0], *(r for r in whole[name][1:] if r[:10] <= upto)]
+        short = [row.split(",") for row in store_rows(files_dir, "companies.csv")[1:]]
+        # the same companies under the same ids, each spell begun on the same session and ended no later
+        assert [row[:4] for row in short] == [row[:4] for row in spells if row[3] <= upto]
+        ends = {tuple(row[:4]): row[4] for row in spells}
+        assert all(row[4] <= min(ends[tuple(row[:4])], upto) for row in short)
+    assert store_rows(files_dir, "links.csv") == whole["links.csv"]  # the last cut is the whole range
+
+
+def test_the_ten_sessions_are_sessions_and_a_holiday_between_them_is_not_counted(renames, monkeypatch):
+    files_dir, days = renames
+    monkeypatch.setattr(nh, "LINK_WINDOW", 2)
+    # ALOKTEXT last trades on the 11th; ALOKINDS begins on the 16th, three sessions and five days later
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert [(link.old, link.new) for link in built.links if link.kind == "issuer"] == []
+    monkeypatch.setattr(nh, "LINK_WINDOW", 3)
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert [(link.old, link.new) for link in built.links if link.kind == "issuer"] == [("ALOKTEXT", "ALOKINDS")]
+
+
+def test_the_owners_rows_reach_the_build_and_one_that_never_held_is_handed_back(renames):
+    files_dir, days = renames
+    overrides = nh.Overrides(
+        (
+            nh.SymbolChange("DPTL", "DTIL", date(2022, 1, 18), settled=True),
+            nh.SymbolChange("INFY", "PCBL", date(2022, 1, 10), settled=True),
+        ),
+        frozenset({("ALOKTEXT", "ALOKINDS")}),
+    )
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES, overrides=overrides)
+    assert [(link.kind, link.old, link.new) for link in built.links] == [
+        ("isin", "DTIL", "DPTL"),
+        ("list", "PHILIPCARB", "PCBL"),
+        ("override", "DPTL", "DTIL"),
+        ("list", "LATEOLD", "LATENEW"),
+    ]
+    assert built.unused == (nh.SymbolChange("INFY", "PCBL", date(2022, 1, 10), settled=True),)
+    assert built.notes == ()  # DTIL came back as the owner said, so there is nothing to read
+
+
+def test_a_symbol_with_rows_in_two_kept_series_makes_the_day_unreadable(tmp_path, archive, sleeps, caplog):
+    day = date(2022, 1, 10)
+    serve_sessions(archive, tmp_path, day, [share("INFY", "INE009A01021"), share("INFY", "INE009A01021", "BE")])
+    run(tmp_path, archive, sleeps, day, day)
+    with caplog.at_level("WARNING"):
+        built = nh.build(tmp_path, day, day, funds_before_isin=FUNDS)
+    assert (built.coverage[0].state, built.coverage[0].price) == ("unreadable", "unreadable")
+    assert "INFY has a row in more than one kept series" in caplog.text and not built.written
+
+
+def test_the_build_command_reads_the_list_it_fetched_and_says_what_it_linked(command, archive, caplog):
+    start = date(2022, 1, 10)
+    days = serve_sessions(
+        archive, command, start, [share("OLD0", ACME)], [share("NEW0", ACME)], [share("NEW0", ACME), share("OLD0", "")]
+    )
+    archive.serve(
+        nh.SYMBOL_CHANGES_URL, (200, the_list(1100).replace(b"OLD0,NEW0,23-JAN-2023", b"OLD0,NEW0,11-JAN-2022"))
+    )
+    assert nh.main(["fetch", "--from", start.isoformat(), "--to", days[-1].isoformat()]) == 0
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    assert "2 companies and 1 links: 1 from NSE's list, 0 by ISIN, 0 by the issuer's part of it, 0 the owner's" in (
+        caplog.text
+    )
+    assert "1 notes for the owner in link-notes.csv: 1 returned" in caplog.text
+    assert store_rows(command, "links.csv")[1] == "2022-01-11,list,1,OLD0,NEW0,"
+
+
+def test_the_build_command_refuses_a_list_that_is_missing_or_no_longer_reads(command, archive, caplog):
+    day = date(2022, 1, 10)
+    serve_sessions(archive, command, day, [share("INFY", "INE009A01021")])
+    assert nh.main(["fetch", "--from", day.isoformat(), "--to", day.isoformat()]) == 0
+    listed = command / nh.SYMBOL_CHANGES_FILE
+    whole = listed.read_text()
+
+    listed.write_text(whole.replace("-JAN-", "/01/"))  # NSE writes its dates another way one day
+    with caplog.at_level("WARNING"):
+        assert nh.main(["build"]) == 1
+    assert "1100 rows of symbol-changes.csv did not read" in caplog.text
+    assert "reads as 0 changes of symbol where at least 500 are expected" in caplog.text
+    assert not (command / "store").exists()
+
+    listed.unlink()
+    assert nh.main(["build"]) == 1
+    listed.write_text(whole)
+    assert nh.main(["build"]) == 0
+
+
+def test_the_build_command_stops_at_an_override_it_cannot_read(command, archive, monkeypatch, tmp_path, caplog):
+    day = date(2022, 1, 10)
+    serve_sessions(archive, command, day, [share("INFY", "INE009A01021")])
+    assert nh.main(["fetch", "--from", day.isoformat(), "--to", day.isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text("kind,date,symbol,other,value,source\nlink,2022-01-10,NEW,OLD,,\n")
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+    monkeypatch.setattr(nh.read_overrides, "__defaults__", (table,))
+    with caplog.at_level("ERROR"):
+        assert nh.main(["build"]) == 1
+    assert "line 2: a row names its source" in caplog.text and not (command / "store").exists()
