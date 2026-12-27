@@ -7,6 +7,7 @@ import math
 import pandas as pd
 import pytest
 
+from stocks_on_the_move.charges import charges
 from stocks_on_the_move.execution import gross_cost_for_buy, net_proceeds_for_sell
 from stocks_on_the_move.indicators import annualise, atr
 from stocks_on_the_move.ledger import read_portfolio, write_portfolio
@@ -54,9 +55,18 @@ def test_read_portfolio_missing_file_and_bad_rows(tmp_path):
 
 def test_buy_cost_and_sell_proceeds_bracket_the_notional(settings):
     price, qty = 100.0, 10
-    friction = settings.fees_pct + settings.slippage_pct
-    assert gross_cost_for_buy(settings, price, qty) == pytest.approx(1000 * (1 + friction))
-    assert net_proceeds_for_sell(settings, price, qty) == pytest.approx(1000 * (1 - friction))
+    cushion = settings.slippage_pct  # the planning helpers keep SLIPPAGE_PCT on top of the charges (ADR-040)
+    assert gross_cost_for_buy(settings, price, qty) == pytest.approx(1000 * (1 + cushion) + charges("BUY", 1000.0))
+    without_dp = 1000 * (1 - cushion) - charges("SELL", 1000.0)
+    assert net_proceeds_for_sell(settings, price, qty, dp_due=False) == pytest.approx(without_dp)
+    assert net_proceeds_for_sell(settings, price, qty, dp_due=True) == pytest.approx(without_dp - 15.34)
+
+
+def test_under_the_flat_model_the_helpers_are_the_old_percentages(make_settings):
+    flat = make_settings(charge_model="flat")
+    friction = flat.fees_pct + flat.slippage_pct
+    assert gross_cost_for_buy(flat, 100.0, 10) == 10 * 100.0 * (1.0 + flat.fees_pct + flat.slippage_pct)
+    assert net_proceeds_for_sell(flat, 100.0, 10, dp_due=True) == pytest.approx(1000 * (1 - friction))  # no DP charge
 
 
 # ── indicators ───────────────────────────────────────────────────────────

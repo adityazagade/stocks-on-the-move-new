@@ -21,6 +21,7 @@ from typing import Any
 
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.candles import NoAnswerError, last_day
+from stocks_on_the_move.charges import described, rate
 from stocks_on_the_move.context import (
     Fill,
     RunContext,
@@ -35,8 +36,9 @@ from stocks_on_the_move.execution import (
     gross_cost_for_buy,
     live_value,
     ltp_map,
-    net_proceeds_for_sell,
     outcome_for,
+    price_for,
+    quantity_to_raise,
     trade,
 )
 from stocks_on_the_move.indicators import Snapshot, SnapshotError
@@ -47,6 +49,7 @@ from stocks_on_the_move.ledger import (
     load_state,
     read_portfolio,
     save_state,
+    sold_today,
     write_portfolio,
 )
 from stocks_on_the_move.params import StrategyParams
@@ -418,7 +421,13 @@ def liquidate_all(ctx: RunContext) -> None:
 
 
 def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
-    """If cash < 0 (withdrawal > cash), sell worst-ranked holdings to cover."""
+    """If cash < 0 (withdrawal > cash), sell worst-ranked holdings to cover.
+
+    Each sale is sized on the whole sale, at the price its order goes out
+    at, with the DP charge counted once where the stock has no sale booked
+    that date (ADR-040). A holding the sale of which would bring in nothing
+    after its charges is passed over.
+    """
     pf = ctx.portfolio
     if pf.cash >= 0:
         return
@@ -430,17 +439,17 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
         return idx.get(sym, 10**9)
 
     hold_syms = sorted(pf.positions.keys(), key=sort_key, reverse=True)
-    prices = ltp_map(ctx.broker, hold_syms) if hold_syms else {}
 
     for sym in hold_syms:
         if need <= 0:
             break
         qty = pf.positions[sym]
-        price = prices.get(sym, 0.0)
-        if price <= 0:
+        # the price the order goes out at: the best bid in a series without market orders (ADR-034, ADR-040)
+        priced = price_for(ctx, sym, "SELL", qty)
+        if isinstance(priced, str) or priced[0] <= 0:
             continue
-        per_share = net_proceeds_for_sell(ctx.settings, price, 1)
-        sell_qty = min(qty, int(math.ceil(need / per_share)))
+        price = priced[0]
+        sell_qty = quantity_to_raise(ctx.settings, price, qty, need, dp_due=not sold_today(ctx, sym))
         if sell_qty <= 0:
             continue
         trade(ctx, TradeIntent(sym, "SELL", sell_qty, "raise_cash", price))
@@ -499,7 +508,7 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
             cost_needed = gross_cost_for_buy(s, r.close, qty)
             if cost_needed > pf.cash + 1e-6:
                 # buy as much as possible
-                affordable_qty = int(math.floor(pf.cash / (r.close * (1.0 + s.fees_pct + s.slippage_pct))))
+                affordable_qty = int(math.floor(pf.cash / (r.close * (1.0 + rate(s, "BUY") + s.slippage_pct))))
             else:
                 affordable_qty = qty
             row.update(qty=affordable_qty, target_qty=qty, est_cost=gross_cost_for_buy(s, r.close, affordable_qty))
@@ -574,6 +583,7 @@ def run(ctx: RunContext) -> None:
         cash_before=pf.cash,
         equity_before=pf.cash + value_before,
         positions_before=dict(sorted(pf.positions.items())),
+        charges=described(s),  # what this run's trades are charged, and the schedule's date and rates (ADR-040)
     )
 
     # 3.5) KILL SWITCH – liquidate everything and exit

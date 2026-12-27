@@ -8,12 +8,22 @@ table in ``tests/test_charges.py``, in a commit that names ADR-040.
 The schedule knows a delivery trade only: a buy that is kept, and a sale of
 shares held from an earlier day. A stock bought and sold on one day is
 charged intraday brokerage by the broker and is not modelled here.
+
+``buy_cost`` and ``sell_proceeds`` are what a trade does to cash under the
+run's ``CHARGE_MODEL``. The ledger books them, and every step that asks what
+a trade would cost asks them, so a plan and its booking cannot differ. Under
+``flat`` they are the expressions the code had before ADR-040, term for
+term: a rewritten sum can move a row by a paisa.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from stocks_on_the_move.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -65,3 +75,49 @@ SCHEDULE = ChargeSchedule(
 def charges(side: str, value: float, *, dp_due: bool = False) -> float:
     """Rupees the broker charges on a delivery trade of ``value``, by ``SCHEDULE``."""
     return SCHEDULE.charges(side, value, dp_due=dp_due)
+
+
+# ── under the run's CHARGE_MODEL ─────────────────────────────────────────
+def rate(settings: Settings, side: str) -> float:
+    """The part of a trade's charges that grows with its value, as a fraction: ``FEES_PCT`` under ``flat``."""
+    return settings.fees_pct if settings.charge_model == "flat" else SCHEDULE.rate(side)
+
+
+def dp_charge(settings: Settings) -> float:
+    """Rupees a day's first sale of a stock costs on top of its rate: nothing under ``flat``."""
+    return 0.0 if settings.charge_model == "flat" else SCHEDULE.dp_charge
+
+
+def buy_cost(settings: Settings, price: float, qty: int, slippage: float) -> float:
+    """What a buy takes out of cash: its value, ``slippage`` as a fraction of it, and its charges."""
+    if settings.charge_model == "flat":
+        return qty * price * (1.0 + settings.fees_pct + slippage)
+    value = qty * price
+    return value * (1.0 + slippage) + charges("BUY", value)
+
+
+def sell_proceeds(settings: Settings, price: float, qty: int, slippage: float, *, dp_due: bool) -> float:
+    """What a sale brings into cash; ``dp_due`` when it is the stock's first sale of the day."""
+    if settings.charge_model == "flat":
+        return qty * price * (1.0 - settings.fees_pct - slippage)
+    value = qty * price
+    return value * (1.0 - slippage) - charges("SELL", value, dp_due=dp_due)
+
+
+def label(settings: Settings) -> str:
+    """How a result names what it was charged: ``flat``, or ``schedule`` and the day the rates were read."""
+    return "flat" if settings.charge_model == "flat" else f"schedule {SCHEDULE.read_on.isoformat()}"
+
+
+def described(settings: Settings) -> dict[str, object]:
+    """The charge model and, under ``schedule``, its rates, for a run's or a replay's record."""
+    if settings.charge_model == "flat":
+        return {"model": "flat", "fees_pct": settings.fees_pct}
+    return {
+        "model": "schedule",
+        "read_on": SCHEDULE.read_on.isoformat(),
+        "source": SCHEDULE.source,
+        "buy_rate": SCHEDULE.rate("BUY"),
+        "sell_rate": SCHEDULE.rate("SELL"),
+        "dp_charge": SCHEDULE.dp_charge,
+    }

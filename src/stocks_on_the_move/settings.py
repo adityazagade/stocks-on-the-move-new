@@ -177,7 +177,16 @@ class Settings(BaseSettings):
     cashflow_note: str = Field("env-cashflow", description="Note column of that ledger row.")
 
     # ── Friction ─────────────────────────────────────────────────────────
-    fees_pct: float = Field(0.0015, ge=0, description="All-in fee fraction booked on every trade.")
+    charge_model: Literal["schedule", "flat"] = Field(
+        "schedule",
+        description=(
+            "What a trade is charged: 'schedule' books the broker's charges for an NSE delivery trade, "
+            "the DP charge on a day's sales of one stock included; 'flat' books FEES_PCT on every trade (ADR-040)."
+        ),
+    )
+    fees_pct: float = Field(
+        0.0015, ge=0, description="All-in fee fraction booked on every trade. Read only under CHARGE_MODEL=flat."
+    )
     slippage_pct: float = Field(0.0005, ge=0, description="Slippage fraction booked on every trade.")
 
     # ── Order confirmation (ADR-019) ─────────────────────────────────────
@@ -381,7 +390,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("Scheduling", ("trading_weekday",)),
     ("Cash flow for this run", ("env_cashflow", "cashflow_note")),
-    ("Friction", ("fees_pct", "slippage_pct")),
+    ("Friction", ("charge_model", "fees_pct", "slippage_pct")),
     (
         "Order placement and confirmation (ADR-019, ADR-034)",
         ("fill_timeout_seconds", "fill_poll_seconds", "max_entry_slippage_pct"),

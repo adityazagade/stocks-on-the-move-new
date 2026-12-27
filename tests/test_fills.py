@@ -9,6 +9,7 @@ import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move.broker import Instrument, PaperBroker, Quote
+from stocks_on_the_move.charges import charges
 from stocks_on_the_move.context import Fill, RunContext, build_token_cache, filled_qty
 from stocks_on_the_move.execution import book, safe_buy, safe_sell
 from stocks_on_the_move.ledger import init_cash_balance, read_portfolio, write_portfolio
@@ -211,7 +212,7 @@ def test_a_live_row_carries_the_average_price_and_no_slippage(make_context):
     assert fill.price == 100.4
     (row,) = ledger_rows(ctx.settings.trades_ledger_file)
     assert (row["price"], row["slippage_pct"]) == ("100.4000", "0.000000")
-    assert ctx.portfolio.cash == pytest.approx(10_000 - 10 * 100.4 * (1 + ctx.settings.fees_pct))
+    assert ctx.portfolio.cash == pytest.approx(10_000 - 1_004.0 - charges("BUY", 1_004.0))
 
 
 def test_a_paper_row_keeps_the_configured_slippage(ctx):
@@ -219,8 +220,8 @@ def test_a_paper_row_keeps_the_configured_slippage(ctx):
     safe_sell(ctx, "TCS", 10)
     (row,) = ledger_rows(ctx.settings.trades_ledger_file)
     assert row["slippage_pct"] == f"{ctx.settings.slippage_pct:.6f}"
-    friction = ctx.settings.fees_pct + ctx.settings.slippage_pct
-    assert ctx.portfolio.cash == pytest.approx(10_000 + 1_000 * (1 - friction))
+    proceeds = 1_000 * (1 - ctx.settings.slippage_pct) - charges("SELL", 1_000.0, dp_due=True)
+    assert ctx.portfolio.cash == pytest.approx(10_000 + proceeds)
 
 
 def test_orders_csv_has_the_order_id_before_the_wait_and_the_verdict_after(make_context):
@@ -435,7 +436,7 @@ def test_a_fill_that_names_no_slippage_rate_books_as_it_always_has(make_context,
     book(ctx, Fill("TCS", "BUY", "X-1", "COMPLETE", 10, 10, 100.0))
 
     assert ctx.portfolio.trades[-1]["slippage_pct"] == f"{rate:.6f}"
-    assert ctx.portfolio.cash == pytest.approx(10_000.0 - 10 * 100.0 * (1 + s.fees_pct + rate))
+    assert ctx.portfolio.cash == pytest.approx(10_000.0 - 1_000.0 * (1 + rate) - charges("BUY", 1_000.0))
     assert ledger_rows(s.trades_ledger_file)[-1]["slippage_pct"] == f"{rate:.6f}"
 
 
@@ -451,5 +452,5 @@ def test_a_fill_that_names_its_slippage_rate_is_booked_at_it_and_never_on_top_of
 
     buy, sell = ctx.portfolio.trades[-2:]
     assert (buy["slippage_pct"], sell["slippage_pct"]) == ("0.004000", "0.000000")  # a rate of zero is a rate
-    spent = 10 * 100.0 * (1 + s.fees_pct + 0.004)
-    assert ctx.portfolio.cash == pytest.approx(10_000.0 - spent + 10 * 100.0 * (1 - s.fees_pct))
+    spent = 1_000.0 * (1 + 0.004) + charges("BUY", 1_000.0)
+    assert ctx.portfolio.cash == pytest.approx(10_000.0 - spent + 1_000.0 - charges("SELL", 1_000.0, dp_due=True))

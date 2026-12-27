@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from typing import Any, Literal, Protocol
 
 from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Side
+from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.ledger import record_trade
 from stocks_on_the_move.settings import Settings
@@ -61,11 +62,28 @@ def live_value(ctx: RunContext) -> float:
 
 
 def gross_cost_for_buy(settings: Settings, price: float, qty: int) -> float:
-    return qty * price * (1.0 + settings.fees_pct + settings.slippage_pct)
+    """What a step expects a buy to take out of cash: what the ledger books, with ``SLIPPAGE_PCT`` as the cushion."""
+    return buy_cost(settings, price, qty, settings.slippage_pct)
 
 
-def net_proceeds_for_sell(settings: Settings, price: float, qty: int) -> float:
-    return qty * price * (1.0 - settings.fees_pct - settings.slippage_pct)
+def net_proceeds_for_sell(settings: Settings, price: float, qty: int, *, dp_due: bool) -> float:
+    """What a step expects a sale to bring in; ``dp_due`` when the stock has no sale booked that date (ADR-040)."""
+    return sell_proceeds(settings, price, qty, settings.slippage_pct, dp_due=dp_due)
+
+
+def quantity_to_raise(settings: Settings, price: float, held: int, need: float, *, dp_due: bool) -> int:
+    """The fewest of ``held`` shares whose sale at ``price`` brings in ``need``; all of them when none does.
+
+    Sized on the whole sale: the DP charge is paid once, whatever the
+    quantity, so it is added to what is needed and not taken off each share
+    (ADR-040). Zero when even the whole holding would bring in nothing after
+    its charges, which leaves it for another day.
+    """
+    if net_proceeds_for_sell(settings, price, held, dp_due=dp_due) <= 0:
+        return 0
+    per_share = price * (1.0 - rate(settings, "SELL") - settings.slippage_pct)
+    fixed = dp_charge(settings) if dp_due else 0.0
+    return min(held, int(math.ceil((need + fixed) / per_share)))
 
 
 # ── the executor: from an intent to what the broker did ─────────────────
@@ -75,7 +93,7 @@ class Executor(Protocol):
         ...
 
 
-def _price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, OrderType] | str:
+def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, OrderType] | str:
     """The price a trade goes out at and the order type that implies, or the reason there is none.
 
     Series without market orders (BE, BZ, ...) get a LIMIT at the top of the
@@ -120,7 +138,7 @@ def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | 
     sym, side, qty = intent.symbol, intent.side, intent.quantity
     if qty < strategy_params(ctx).min_shares:
         return "min_shares"
-    priced = _price_for(ctx, sym, side, qty)
+    priced = price_for(ctx, sym, side, qty)
     if isinstance(priced, str):
         if priced == "no_price":
             logger.warning("No price for %s; %s x%d skipped", sym, side, qty)

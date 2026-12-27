@@ -642,6 +642,7 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
     return _changed(
         settings,
         starting_cash=cash,
+        charge_model="flat",  # until the replay's own cash test asks the charge function (ADR-040, step 3)
         plan_only=True,
         allow_kite_execution=False,
         kill_switch=False,

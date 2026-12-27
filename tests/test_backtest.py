@@ -116,6 +116,7 @@ def tiny_replay(
     candles = bt.ReplayCandles({i.token: frames[i.tradingsymbol] for i in instruments})
     broker = bt.ReplayBroker(instruments, candles, conventions.fill)
     candles.as_of = broker.as_of = day
+    overrides.setdefault("charge_model", "flat")  # as simulate pins it until the replay's cash test asks (ADR-040)
     ctx = make_context(broker, now=lambda: datetime.combine(day, dtime(10), tzinfo=bt.IST), plan_only=True, **overrides)
     ctx.candles = candles
     ctx.executor = bt.ReplayExecutor(ctx, broker, conventions)

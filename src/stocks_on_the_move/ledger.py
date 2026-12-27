@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
+from stocks_on_the_move.charges import buy_cost, charges, sell_proceeds
 from stocks_on_the_move.context import RunContext
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,35 @@ def init_cash_balance(ctx: RunContext) -> float:
     return ctx.portfolio.cash
 
 
+def booked_today(ctx: RunContext) -> dict[str, set[str]]:
+    """The sides booked for each stock on the run's date: the ledger's rows of that date, then this run's.
+
+    Read from the ledger once a run and kept on the portfolio, where
+    ``record_trade`` adds each row it books; a plan writes no row and is
+    counted all the same. The date is the run's, in IST, against the date
+    each row's timestamp starts with.
+    """
+    pf = ctx.portfolio
+    if pf.booked_today is None:
+        day = ctx.now().date().isoformat()
+        rows: list[dict[str, Any]] = []
+        path = ctx.settings.trades_ledger_file
+        if os.path.isfile(path):
+            with open(path, newline="") as f:
+                rows.extend(csv.DictReader(f))
+        booked: dict[str, set[str]] = {}
+        for row in (*rows, *pf.trades):
+            if str(row.get("timestamp") or "")[:10] == day:
+                booked.setdefault(str(row.get("symbol") or "").upper(), set()).add(str(row.get("side") or "").upper())
+        pf.booked_today = booked
+    return pf.booked_today
+
+
+def sold_today(ctx: RunContext, symbol: str) -> bool:
+    """Whether a sale of the stock is booked on the run's date, so that its DP charge is paid (ADR-040)."""
+    return "SELL" in booked_today(ctx).get(symbol.upper(), ())
+
+
 def record_trade(
     ctx: RunContext, side: str, symbol: str, qty: int, price: float, slippage_pct: float | None = None
 ) -> float:
@@ -140,6 +170,14 @@ def record_trade(
     (ADR-022). In plan mode the row goes to this run's table only, never to
     the ledger file. ``slippage_pct`` is the rate a fill named for itself,
     which only the backtest's fills do (ADR-038); ``None`` books as always.
+
+    Under ``CHARGE_MODEL=schedule`` the row books the broker's charges on a
+    delivery trade, the DP charge on a stock's first sale of the date, and
+    ``fees_pct`` holds those charges over the row's value. Under ``flat`` it
+    books ``FEES_PCT``, as every row did before (ADR-040). ``cash_delta`` is
+    the authority either way: cash is its sum. A stock booked on both sides
+    of one date is a round trip the broker charges otherwise, and a WARNING
+    says so.
     """
     s = ctx.settings
     if qty <= 0 or price <= 0:
@@ -150,19 +188,34 @@ def record_trade(
     slippage = s.slippage_pct if ctx.paper else 0.0
     if slippage_pct is not None:  # the fill named its own rate: it stands in for the estimate, never beside it
         slippage = slippage_pct
-    if side == "BUY":
-        cash_delta = -qty * price * (1.0 + s.fees_pct + slippage)
-    elif side == "SELL":
-        cash_delta = +qty * price * (1.0 - s.fees_pct - slippage)
-    else:
+    if side not in ("BUY", "SELL"):
         raise ValueError("side must be BUY or SELL")
+    symbol = symbol.upper()
+    sides = booked_today(ctx).setdefault(symbol, set())
+    dp_due = side == "SELL" and "SELL" not in sides  # once for a stock and a date, whatever the orders (ADR-040)
+    if side == "BUY":
+        cash_delta = -buy_cost(s, price, qty, slippage)
+    else:
+        cash_delta = sell_proceeds(s, price, qty, slippage, dp_due=dp_due)
+    if s.charge_model == "flat":
+        fees = f"{s.fees_pct:.6f}"
+    else:  # the row's own charges over its value; ten decimals give the rupees back to the paisa
+        fees = f"{charges(side, qty * price, dp_due=dp_due) / (qty * price):.10f}"
+    if ("SELL" if side == "BUY" else "BUY") in sides:
+        logger.warning(
+            "%s is bought and sold on %s: the broker charges a same-day round trip as intraday, "
+            "and the ledger books delivery charges (ADR-040)",
+            symbol,
+            ctx.now().date().isoformat(),
+        )
+    sides.add(side)
     values = [
         ctx.now().isoformat(timespec="seconds"),
         side,
-        symbol.upper(),
+        symbol,
         qty,
         f"{price:.4f}",
-        f"{s.fees_pct:.6f}",
+        fees,
         f"{slippage:.6f}",
         f"{cash_delta:.2f}",
     ]

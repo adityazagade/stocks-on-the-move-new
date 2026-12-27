@@ -15,6 +15,7 @@ from fakes import EVEN_WEEK_WEDNESDAY, FULL_HISTORY, LAST_SESSION, FakeBroker, m
 from stocks_on_the_move import pipeline as m
 from stocks_on_the_move.broker import Instrument, Order, Quote
 from stocks_on_the_move.candles import CandleStore
+from stocks_on_the_move.charges import charges
 from stocks_on_the_move.context import Fill, RunContext, build_token_cache, token_of
 from stocks_on_the_move.execution import ltp_map, safe_buy, safe_sell
 from stocks_on_the_move.ledger import (
@@ -91,8 +92,8 @@ def test_market_buy_books_the_trade_the_cash_and_the_ledger_row(ctx):
     assert booked(safe_buy(ctx, "TCS", 10)) == 100.0
 
     assert ctx.broker.orders == [Order("TCS", "BUY", 10, "MARKET")]
-    friction = ctx.settings.fees_pct + ctx.settings.slippage_pct
-    assert ctx.portfolio.cash == pytest.approx(10_000 - 1_000 * (1 + friction))
+    cost = 1_000 * (1 + ctx.settings.slippage_pct) + charges("BUY", 1_000.0)  # the schedule, not FEES_PCT (ADR-040)
+    assert ctx.portfolio.cash == pytest.approx(10_000 - cost)
     (row,) = ledger_rows(ctx.settings.trades_ledger_file)
     assert (row["side"], row["symbol"], row["qty"], row["price"]) == ("BUY", "TCS", "10", "100.0000")
     assert row["timestamp"] == EVEN_WEEK_WEDNESDAY.isoformat(timespec="seconds")
@@ -115,8 +116,8 @@ def test_market_sell_credits_cash_net_of_friction(ctx):
     ctx.portfolio.cash = 0.0
     assert booked(safe_sell(ctx, "TCS", 10)) == 100.0
     assert ctx.broker.orders == [Order("TCS", "SELL", 10, "MARKET")]
-    friction = ctx.settings.fees_pct + ctx.settings.slippage_pct
-    assert ctx.portfolio.cash == pytest.approx(1_000 * (1 - friction))
+    proceeds = 1_000 * (1 - ctx.settings.slippage_pct) - charges("SELL", 1_000.0, dp_due=True)
+    assert ctx.portfolio.cash == pytest.approx(proceeds)
 
 
 def test_no_market_series_trade_with_limit_orders_at_the_top_of_the_book(ctx):
@@ -265,10 +266,11 @@ def test_raise_cash_sells_the_worst_ranked_holding_first(ctx):
 
     raise_cash_if_needed(ctx, [rank("BEST"), rank("WORST")])
 
-    per_share = 100.0 * (1 - ctx.settings.fees_pct - ctx.settings.slippage_pct)
-    assert ctx.broker.orders == [Order("WORST", "SELL", 6, "MARKET")]  # ceil(500 / 99.8)
+    assert ctx.broker.orders == [Order("WORST", "SELL", 6, "MARKET")]  # five bring in Rs 483.89 after the DP charge
     assert ctx.portfolio.positions == {"BEST": 10, "WORST": 4}
-    assert ctx.portfolio.cash == pytest.approx(-500.0 + 6 * per_share)
+    proceeds = 600.0 * (1 - ctx.settings.slippage_pct) - charges("SELL", 600.0, dp_due=True)
+    assert ctx.portfolio.cash == pytest.approx(-500.0 + proceeds)
+    assert ctx.portfolio.cash >= 0
 
 
 # ── the whole routine ────────────────────────────────────────────────────
@@ -495,9 +497,10 @@ def test_run_kill_switch_liquidates_everything(make_context):
     assert broker.orders == [Order("AAA", "SELL", 10, "MARKET"), Order("BBB", "SELL", 4, "MARKET")]
     assert ctx.portfolio.positions == {}
     assert read_portfolio(ctx.settings.out_file) == {}
-    proceeds = 10 * 100.0 + 4 * 50.0
-    friction = ctx.settings.fees_pct + ctx.settings.slippage_pct
-    assert ctx.portfolio.cash == pytest.approx(ctx.settings.starting_cash + proceeds * (1 - friction))
+    slip = ctx.settings.slippage_pct
+    aaa = 1_000.0 * (1 - slip) - charges("SELL", 1_000.0, dp_due=True)
+    bbb = 200.0 * (1 - slip) - charges("SELL", 200.0, dp_due=True)  # a DP charge for each stock sold (ADR-040)
+    assert ctx.portfolio.cash == pytest.approx(ctx.settings.starting_cash + aaa + bbb)
 
 
 def test_run_aborts_on_an_empty_universe(ctx, caplog):

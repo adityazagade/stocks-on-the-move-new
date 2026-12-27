@@ -325,8 +325,40 @@ What was built, step by step:
    line by line, and fails when the schedule gains a line the table
    lacks. It derives the break-even sale, Rs 33,161, from the unrounded
    rates.
+2. **Booking and planning** (2026-12-27). `CHARGE_MODEL` is a setting,
+   `schedule` by default. `record_trade`, `gross_cost_for_buy`,
+   `net_proceeds_for_sell` and the division in `buy_candidates` ask
+   `charges.py`, which holds one function for what a buy takes out of
+   cash and one for what a sale brings in. What the build settled:
+   - **`flat` keeps the old expressions term for term**, and six
+     decimals of `fees_pct`. A rewritten sum can move a row by a paisa.
+   - **The day's booked sides are read once a run**, from the ledger's
+     rows of the run's IST date, and kept on the portfolio, where each
+     booking adds its own. The DP charge, the WARNING and the
+     withdrawal sale all read that one record. A plan writes no row and
+     is counted in it all the same.
+   - **The WARNING is logged under either model.** The round trip is
+     the broker's fact, not the schedule's.
+   - **The withdrawal sale prices each holding as the executor does**,
+     one at a time, where it read every last price in one call. A
+     holding with no price is passed over with no intent recorded.
+   - **`net_proceeds_for_sell` must be told whether the DP charge is
+     due.** It has no default.
+   - **`run.json` gained `charges`**: the model, and under `schedule`
+     the date read, the page, both rates and the DP charge.
+   - **Two pins for this step.** The golden test's settings name
+     `flat`, and its files did not move: that is the test that `flat`
+     books as before. The replay is held to `flat` until step 3. One
+     year of NIFTY 500 on the owner's cache wrote the same five files
+     byte for byte as before this step.
+   - **The older tests that assumed `FEES_PCT`** now state the
+     schedule's figures. `tests/test_charge_booking.py` holds the new
+     ones, the two reviews' cases among them: Rs 900 at Rs 100 sells
+     10, and Rs 980 at a bid of Rs 95 sells 11.
 
-Steps 2 to 6 are not built yet.
+   Checked: 591 tests pass, and `ruff` and `uv run ty check` are clean.
+
+Steps 3 to 6 are not built yet.
 
 ## Notes
 
