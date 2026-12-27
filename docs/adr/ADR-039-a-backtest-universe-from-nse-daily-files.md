@@ -49,7 +49,9 @@ NSE does publish what is needed, though not as a constituents list:
   the ISIN;
 - a **symbol-change list**;
 - a **corporate-action file** in each day's "PR" bundle: splits, bonuses,
-  consolidations, rights, demergers.
+  consolidations, rights, demergers;
+- the **NIFTY 50's own row**, in the same bundle: the day's open, high,
+  low and close of the index the regime rule reads.
 
 The research build read about 4,300 price files, 0.4 GB, and two small
 files from each day's bundle, for the 4,212 sessions from 2010-01-04
@@ -190,6 +192,8 @@ imports the module.
   it was read from, and the open and last close it was tested on.
 - **`companies.csv`**: an id per company, every symbol and series it
   carried with the dates, its first and last session.
+- **`index.csv`**: the NIFTY 50's open, high, low and close for each
+  session, from the bundle's own row, with the name it carried.
 - **`coverage.csv`**: one row per day asked for, with what was found.
 - **Kept**: the main board's equity series, `EQ`, `BE` and `BZ`. Left
   out: funds and ETFs, the SME platform, debt, rights entitlements.
@@ -259,11 +263,16 @@ to make it, and none unmakes it.
   matter. A price paid at or above that close gives no factor.
 - **The scheme factor**, for a scheme, a demerger or a capital
   reduction, is the session's open over the last close after the
-  factors before it. The record gives no ratio. It is applied only
-  when the open is more than 10% below that close. A smaller fall is
-  left in the price, as the day's own move would be. A rise is
-  unresolved: shares were cancelled, and the record does not say how
-  many.
+  factors before it. The record gives no ratio. A replay applies it
+  only when the open is more than 10% below that close. A smaller
+  fall is left in the price, as the day's own move would be. A rise
+  is unresolved: shares were cancelled, and the record does not say
+  how many.
+- **The 10% is a setting of the replay, not of the store.** The store
+  keeps the ratio at the open for every scheme record. `--scheme-fall`
+  takes a percentage, default 10, or `off`, which pays for no scheme
+  and leaves every fall in the price. Runs at 3 and at `off` say how
+  much rests on the choice.
 - **The count factor is tested at the session's open.** The open over
   the last close must lie within 20% of the factor, the widest daily
   band, and nearer to the factor than to 1. Without the second half a
@@ -343,8 +352,17 @@ session, and to no others. A share bought on that session gets nothing.
   new basis, less that close times the rights and scheme factors. For
   AHLEAST that is three shares for every two held, and Rs 48.57 on
   each: Rs 233.57 less the open of Rs 185.00.
-- **Both are in place before the session's run**, which can sell the
-  new count and spend the cash.
+- **Both are in place before the session's run.** The run sees the new
+  count and can sell it. The cash is in its equity, which sizes every
+  position, and in that day's mark.
+- **The cash cannot be spent until the next session.** Nothing was
+  sold that morning to produce it. On the action's session the
+  replay's executor refuses a purchase that would need it, as
+  `unsettled`.
+- **It is told apart from the proceeds of sales.** It enters the
+  replay's cash ledger and never the trades ledger, and `summary.json`
+  totals the cash a replay received other than from a sale, by kind:
+  rights, schemes, fractions of a share, recoveries.
 - **What that assumes.** That a rights entitlement is sold at its
   theoretical value, and the shares of a demerged company at the fall
   they caused. Neither sale is charged.
@@ -358,22 +376,25 @@ session, and to no others. A share bought on that session gets nothing.
 
 ### One calendar, and a refusal
 
-- **`coverage.csv` gives each day one of five states**: `session`
-  (price file and PR bundle both read), `holiday` (the archive says it
-  has no price file, or the file holds no row the store keeps),
-  `missing` (the request failed, or the regime index disagrees),
-  `unreadable`, and `no_actions` (prices read, the PR bundle not).
-- **The regime index is the second witness**, as far back as the cache
-  holds it. A session without an index candle, or an index candle on
-  a day the archive calls a holiday, is `missing`. Before the index's
-  first candle a holiday rests on the archive's answer alone, and
-  `check` lists every run of three or more weekday holidays.
-- **The sessions of a replay under `--source nse` are the store's.**
+- **A session is a day with both**: a price file that holds a row the
+  store keeps, and a bundle that holds the NIFTY 50's row. The row is
+  known by one of three names, S&P CNX Nifty, CNX Nifty and Nifty 50,
+  and a bundle must hold exactly one of them.
+- **`coverage.csv` gives each day one of four states**: `session`;
+  `holiday`, when it has neither; `missing`, when it has one without
+  the other or a request failed; `unreadable`. It says what was found
+  of each file, so that the reason can be read.
 - **`build` refuses** a range that holds a day in any state but
   `session` or `holiday`, and names the days. `backtest run` refuses
-  the same over its own range, warm-up included.
+  the same over its own range, warm-up included. So no replay reads
+  an index with a hole in it.
 - **`--allow-gaps`** on either goes ahead, and the summary says which
   days were missing.
+- **Kite's index is the independent witness.** `check` compares the
+  store's sessions and index closes with the Kite cache's index
+  candles on every day both hold, and lists a session one of them
+  lacks and a close that differs.
+- **`check` lists every run of three or more weekday holidays.**
 
 ### The replay
 
@@ -393,14 +414,18 @@ session, and to no others. A share bought on that session gets nothing.
   company trades, and nothing else.
 - **A holding follows its company** through a rename or a change of
   series, as the shares in a demat account do.
-- **The regime index** still comes from the Kite cache. The daily
-  price files hold no index. The bundle does; see Notes.
+- **The regime index is NSE's own**, from `index.csv`. The regime rule
+  reads its closes. A replay under `--source nse` reads nothing from
+  the Kite cache.
+- **The sessions of the replay are the store's.**
 
 ### A share that stops trading
 
 No order can be filled without a candle, so this is not a trade. The
 harness books it itself, and only under `--source nse`. Both thresholds
-count completed sessions, and both act at a close.
+count completed sessions, and both act at a close. They are 60 and 250
+unless `--write-down-after` and `--write-off-after` say otherwise; a
+run at 125 and 500 beside the default says how much rests on them.
 
 - **Until 60 sessions have passed without a trade** the holding is
   marked at its last close, as ADR-038 marks it today. An exit the run
@@ -467,7 +492,8 @@ demerger, a write-down, a write-off.
   `slippage`, `charges` and the rest) gain `source`, `kite` or `nse`.
   A summary without the field is `kite`.
 - **Under `nse` they also gain** `store`, the last session it holds and
-  the digest of its manifest; `stopped_recovery`; and `gaps`, whether
+  the digest of its manifest; `stopped_recovery`, `write_down_after`
+  and `write_off_after`; `scheme_fall`; and `gaps`, whether
   `--allow-gaps` was needed.
 - **Both comparisons learn the new fields**: `backtest compare`, and
   the console's own list in `ui/research.py`, which ADR-031 keeps
@@ -491,6 +517,11 @@ demerger, a write-down, a write-off.
 - A trade on an ex-date neither makes nor loses the holder's due.
 - Every factor takes effect by one rule of timing, and every price a
   session compares is on one basis.
+- A replay on the new source needs nothing from Kite: not the
+  candles, not the instrument list, not the index. Its range is the
+  store's, from late 2010 once the regime has its 200 sessions.
+- Each assumption with a number in it is a setting, and the runs that
+  bound it are part of the validation.
 - ADR-023's note on a name whose candles end, "stays held with no price
   ... a total loss", is replaced under `--source nse` by a stated rule
   with a dial, and a halt that ends is no longer booked as a loss.
@@ -659,7 +690,7 @@ after that morning's orders.
 1. **Prerequisites**: ADR-038, Implemented, so that a result on the new
    source is not read through close fills.
 2. **Fetch and coverage**, one commit: the three archive paths, the
-   pacing, `coverage.csv` and its five states; tested against a fake
+   pacing, `coverage.csv` and its four states; tested against a fake
    fetch, no network.
 3. **Build**, two or three commits: both file formats, the dated links,
    the actions from records, the two tables in `docs/`, the manifest,
@@ -676,7 +707,9 @@ after that morning's orders.
      prices, a fall of less than 10% beside a scheme record;
    - a record on a day its company does not trade, a record first
      published on its ex-date, a record whose move falls a day late;
-   - a large move with no record, a missing day and a delisting.
+   - a large move with no record, a missing day and a delisting;
+   - the index row under each of its three names, a bundle with no
+     such row and a bundle with two.
 
    Changing one candle changes the manifest's digest.
 4. **Candles as of a date**, one commit: the reader that scales a
@@ -710,14 +743,24 @@ after that morning's orders.
    - a record inside a halt, and a holding written off before it;
    - a capital change between two weekly runs, after which the daily
      equity and the next run's cash agree;
+   - the cash of a demerger: in the equity of its session's run, not
+     spendable by it, where a purchase that needs it is refused as
+     `unsettled`, and spendable the session after;
+   - a fall of 5% beside a scheme record, paid for at `--scheme-fall 3`
+     and not at the default, and nothing paid at `off`;
    - a sale of more than the old count within seven sessions of a
      bonus, which the summary counts;
    - a recovery of 0, of a half and of 1;
    - trading that resumes on the 250th session, which is not written
-     off, and on the 251st, which is.
+     off, and on the 251st, which is; the same at other thresholds.
 7. **Docs**: `ONBOARDING.md`, `.env.example`, `.gitignore`.
-8. **Validation before Implemented**, in three separate checks. Suite
+8. **Validation before Implemented**, in five separate checks. Suite
    green and `uv run ty check` clean throughout.
+   - **The index, before anything rests on it.** Each of the 4,212
+     sessions has exactly one index row, under one of the three names.
+     Its close equals Kite's on every session the Kite cache holds,
+     and the two calendars agree. The owner warms the cache's index
+     back to 2010 for this, once (ADR-038's `warm --index`).
    - **The data.** `coverage.csv` holds only `session` and `holiday`
      from 2010-01-04 to 2026-12-23, and 4,212 sessions. The files as
      parsed hold 3,939 symbols; the store, without the 236 symbols of
@@ -733,9 +776,10 @@ after that morning's orders.
    - **The engine, on the same candles.** A store exported from the
      Kite cache, with no factors and no renames, replayed under
      `--source nse`, makes the trades `--source kite` makes. The
-     companies and the range are chosen so that every one trades on
-     every session: neither the five-session rule nor the stopped rule
-     can act. This tests the new path and nothing about the data.
+     cache's index is that store's `index.csv`. The companies and the
+     range are chosen so that every one trades on every session:
+     neither the five-session rule nor the stopped rule can act. This
+     tests the new path and nothing about the data.
    - **The differences, explained.** One variant from December 2021,
      where Kite lacks 1.7% of the names, replayed on both sources. Each
      differing trade is put down to a company Kite lacks, a factor, a
@@ -743,12 +787,15 @@ after that morning's orders.
      What is left unexplained is listed in this ADR. Agreement to
      rounding is not asked for.
 
+   - **What rests on the assumptions.** One variant, replayed beside
+     its default at a recovery of 0 and of 1, at thresholds of 125 and
+     500 sessions, and at a scheme fall of 3% and of `off`. The six
+     results are recorded in this ADR.
+
    The owner's Kite cache holds few names before 2024-12-23, so the
-   comparison with Kite reaches as far back as the cache does. The
-   regime index comes from that cache, which starts in September 2021:
-   a replay from before July 2022 needs the index warmed further back
-   (ADR-038's `warm --index`), and ADR-041 before it can cross the thin
-   dates of 2014-2015 and 2019-2020.
+   comparison of companies' candles with Kite reaches as far back as
+   the cache does. ADR-041 is needed before a replay can cross the
+   thin dates of 2014-2015 and 2019-2020.
 
 ## References
 
@@ -889,7 +936,8 @@ Found while checking it, and not in the review:
   the bundles of 2010-01-04, 2016-01-06, 2021-10-27 and 2026-12-22.
   The first draft said the files hold no index. Reading the regime
   index from it would end the need for the Kite cache under
-  `--source nse`. Not decided here: only four bundles were opened.
+  `--source nse`. Not decided then: only four bundles were opened.
+  Decided since; see the owner's answers below.
 
 What we do not know:
 
@@ -907,35 +955,42 @@ What we do not know:
 - **How many halts end.** The count of 187 is by ISIN, and a share's
   ISIN changes when its face value does, so it is a floor.
 
-Put to the owner, with the answer this draft assumes:
+**Answered by the owner on 2026-12-27.** The twelve questions the
+drafts put, and the answers. The ADR is still Proposed.
 
-1. **In the repository, or beside it** (Option 2). Assumed: in the
-   repository. The review says the same.
-2. **Half as the default recovery.** Assumed: a half, with runs at 0
-   and 1 beside any result that matters. The review says the same.
-3. **Where the fetch runs from.** Assumed: by hand, away from the
-   weekly run and with the tunnel off.
-4. **Is a recovery charged?** Assumed: no. Nothing is sold through the
-   broker.
-5. **60 sessions to write down, 250 to write off.** Assumed as written.
-   A halt that ends before the 250th session costs nothing; 49 of the
-   187 that ended did so later.
+As the draft assumed:
+
+1. **In the repository**, not beside it.
+2. **Half as the default recovery**, with runs at 0 and 1.
+3. **The fetch runs by hand**, away from the weekly run and with the
+   tunnel off.
+4. **A recovery is not charged.**
 6. **Unexplained moves and unresolved records stay in the price**, and
-   the owner keeps `docs/nse-overrides.csv`. Assumed as written.
+   the owner keeps `docs/nse-overrides.csv`.
 7. **Kite's share basis is left as it is** under `--source kite`.
-   Assumed: yes, and a separate ADR if the owner wants it mended.
-8. **A rights issue or a demerger pays cash**, and the count of shares
-   stays. Assumed as written. The other way, more shares of the
-   parent, makes the holding larger than the rules sized it.
-9. **An action is in force for its session's run**, read from that
-   session's open. Assumed as written; Option 8 is the other way.
-10. **A demerger is paid for only when the open falls by more than
-    10%.** Assumed as written. The research build used 3%. A lower
-    bar pays the holder for an ordinary bad open beside a record.
 11. **New shares are sellable from the action's session**, and the
-    summary counts the cases. Assumed as written. The other way holds
-    the new shares back for some sessions, and needs a second count
-    beside every holding.
-12. **The regime index from NSE's own bundle**, in place of the Kite
-    cache. Not assumed. It needs every bundle read for the index row,
-    whose name changed inside the period.
+    summary counts the cases.
+
+With a refinement, each now in the Decision:
+
+5. **60 and 250 sessions stand, tested at 125 and 500 as well.** So
+   both are flags, and that run is part of the validation.
+8. **Cash for a rights issue or a demerger stands, tracked apart from
+   the proceeds of sales.** So the summary totals it by kind.
+9. **The count and the prices change at the open; the cash of a rights
+   issue or a demerger is spendable from the next session.** The
+   draft let that morning's run spend it. It stays in the run's
+   equity: left out, the run would size every position from an equity
+   short by it, and the daily mark would show a fall that did not
+   happen. The executor holds it back instead.
+10. **10% stands as the default, compared with 3% and with no
+    payment.** So it is a setting of the replay, and the store keeps
+    every ratio.
+12. **Yes: NSE's own NIFTY 50 under `--source nse`, Kite as the
+    independent check, all three names, and complete coverage before
+    it is used.** The owner compared six bundles with Kite, on both
+    sides of the rename of November 2015: the six closes agree
+    exactly. In the four bundles opened here the close, the high and
+    the low agree to the paisa, and two of the four opens differ by
+    one paisa. The regime reads closes. Only S&P CNX Nifty and
+    Nifty 50 were seen here; CNX Nifty is on the owner's word.
