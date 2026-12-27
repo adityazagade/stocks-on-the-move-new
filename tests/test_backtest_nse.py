@@ -1,11 +1,18 @@
-"""The harness over a store of NSE's daily files (ADR-039, step 5): the candles and the instruments of a run date.
+"""The harness over a store of NSE's daily files (ADR-039, step 5): what a run date reads, and the replay itself.
 
-The stores are the ones ``test_nse_history`` builds from its fixture files: thirty-three days of 2011 with every
-kind of action and of link, and twelve days of 2022 with renames and changes of series.
+The stores of the first part are the ones ``test_nse_history`` builds from its fixture files: thirty-three days
+of 2011 with every kind of action and of link, and twelve days of 2022 with renames and changes of series. The
+replay has files of its own, served below: thirty-five weekdays of 2022 with a rising index and shares that trend.
 """
 
 from __future__ import annotations
 
+import csv
+import dataclasses
+import json
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -17,6 +24,7 @@ from stocks_on_the_move import backtest as bt
 from stocks_on_the_move import nse_history as nh
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.candles import last_day, window
+from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.universe import SERIES_CODES, base_symbol, series_of
 
 H = files.H
@@ -496,3 +504,331 @@ def test_two_instruments_of_a_date_under_one_symbol_stop_the_replay(tmp_path, ma
     }
     with pytest.raises(ValueError, match="both go by FOO"):  # a holding in the one that stopped: its name is taken
         bt.listed_on(store, settings, days[-1], held=[gone])
+
+
+# ── the replay over a store ──────────────────────────────────────────────────
+
+TRENDS_START = date(2022, 1, 3)  # a Monday
+TRENDS_DAYS = [day for day in (TRENDS_START + timedelta(days=n) for n in range(47)) if day.weekday() < 5]
+T = TRENDS_DAYS.__getitem__  # the fixture's sessions, counted from nought: thirty-five weekdays
+# The rules' windows, cut to a week so that thirty-five sessions hold a regime, a ranking, buys and exits.
+SHORT = {
+    "lookback_short": 2,
+    "lookback_mid": 3,
+    "lookback_long": 5,
+    "reg_lookback": 5,
+    "gap_lookback": 5,
+    "trend_ma_period": 5,
+    "regime_ma_period": 5,
+    "atr_period": 3,
+}
+FIRST_RUN = 6  # the first session with six candles of a share before it, which is the history a ranking asks for
+
+
+@dataclass(frozen=True)
+class Line:
+    """A company of the fixture: where its price starts, how it moves, and what it is called from which session."""
+
+    start: float
+    spans: tuple[tuple[int, int, float], ...]  # first session, last session, each close's growth on the one before
+    names: tuple[tuple[int, str, str, str], ...]  # from this session: symbol, series, ISIN
+    split: tuple[int, int] | None = None  # at this session's open, one share has become so many
+
+
+TRENDS: dict[str, Line] = {
+    "INFY": Line(1500, ((0, 34, 0.0),), ((0, "INFY", "EQ", "INE009A01021"),)),  # flat: never above its average
+    "STEADY": Line(100, ((0, 34, 0.010),), ((0, "STEADY", "EQ", "INE101A01011"),)),
+    # renamed under the same ISIN while it is held, and sold under the new name when it falls
+    "CARBON": Line(
+        150,
+        ((0, 24, 0.012), (25, 28, -0.04), (29, 34, 0.0)),
+        ((0, "PHILIPCARB", "EQ", "INE602A01023"), (15, "PCBL", "EQ", "INE602A01023")),
+    ),
+    # moved to another series while it is held
+    "ALOK": Line(
+        40, ((0, 34, 0.009),), ((0, "ALOKTEXT", "EQ", "INE270A01011"), (12, "ALOKTEXT", "BE", "INE270A01011"))
+    ),
+    "ZED": Line(60, ((0, 34, 0.020),), ((0, "ZED", "BZ", "INE303C01017"),)),  # the best of them, and not to be bought
+    # stops, comes back as another issuer's symbol, and NSE's list names the pair only eight sessions after that
+    "LATE": Line(
+        300,
+        ((0, 9, 0.011), (13, 34, 0.011)),
+        ((0, "LATEOLD", "EQ", "INE121L01017"), (13, "LATENEW", "EQ", "INE454E01013")),
+    ),
+    "SPLITCO": Line(500, ((0, 34, 0.010),), ((0, "SPLITCO", "EQ", "INE505F01019"),), split=(17, 5)),
+    "FADER": Line(80, ((0, 11, 0.015), (12, 16, -0.05), (17, 34, 0.0)), ((0, "FADER", "EQ", "INE606G01015"),)),
+    # away for seven sessions while it is held, and back
+    "AWAY": Line(200, ((0, 19, 0.013), (27, 34, 0.013)), ((0, "AWAY", "EQ", "INE707H01011"),)),
+    "GOLDBEES": Line(2000, ((0, 34, 0.001),), ((0, "GOLDBEES", "EQ", "INF732E01102"),)),  # a fund: never a company
+}
+TRENDS_CHANGES = [nh.SymbolChange("LATEOLD", "LATENEW", T(21))]
+TRENDS_RECORDS = {14: [("SPLITCO", 17, "FV SPLT FRM RS 10 TO RS 2")]}  # the bundle that first carries each record
+Edit = Callable[[int, tuple[str, ...]], tuple[str, ...]]  # a session and a row of its price file: the row to serve
+
+
+def trend_rows(session: int) -> list[tuple[str, ...]]:
+    """The price file's rows of one session: each company that trades, under the name it has that day."""
+    rows = []
+    for line in TRENDS.values():
+        close, prev = line.start, line.start
+        for n in range(session + 1):
+            rate = next((rate for first, last, rate in line.spans if first <= n <= last), None)
+            if rate is None:
+                continue
+            prev = close
+            open_ = round(close / line.split[1], 2) if line.split and line.split[0] == n else close
+            close = round(open_ * (1 + rate), 2)
+            if n == session:
+                _, symbol, series, isin = [name for name in line.names if name[0] <= n][-1]
+                high, low = max(open_, close), min(open_, close)
+                rows.append((symbol, series, *map(str, (open_, high, low, close, prev)), "500000", "50500000", isin))
+    return rows
+
+
+def serve_trends(files_dir: Path, edit: Edit = lambda session, row: row) -> None:
+    """Thirty-five weekdays of 2022: a rising index, shares that trend, and every way a holding changes its name."""
+    archive = files.FakeArchive()
+    for n, day in enumerate(TRENDS_DAYS):
+        level = round(5000 * 1.003**n, 2)
+        index = ("Nifty 50", *map(str, (level, level + 20, level - 20, round(level * 1.003, 2))))
+        records = files.record_file(*((symbol, T(ex), wording) for symbol, ex, wording in TRENDS_RECORDS.get(n, [])))
+        price = files.old_price_file(*(edit(n, row) for row in trend_rows(n)))
+        files.serve_day(archive, files_dir, day, price, files.bundle(index, bc=records))
+    files.run(files_dir, archive, [], TRENDS_DAYS[0], TRENDS_DAYS[-1])
+
+
+def trends_store(files_dir: Path, end: date = TRENDS_DAYS[-1]) -> nh.Store:
+    built = nh.build(files_dir, TRENDS_DAYS[0], end, funds_before_isin=files.FUNDS, changes=TRENDS_CHANGES)
+    assert built.written
+    return nh.Store(files_dir / "store")
+
+
+def read_table(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def replayed(store: nh.Store, settings, dates: list[date], out: Path) -> dict[str, list[dict[str, str]]]:
+    """A replay of the dates over a store, with the short windows: its tables, and the portfolio it ends with."""
+    params = dataclasses.replace(StrategyParams.from_settings(settings), **SHORT)
+    bt.simulate(bt.over_store(store, settings, params, dates, "trends", cash=1_000_000.0), out)
+    tables = {name: read_table(out / f"{name}.csv") for name in ("trades", "refusals", "equity_daily", "weekly")}
+    with (out / "state" / "portfolio.csv").open(newline="") as f:
+        tables["portfolio"] = [{"symbol": symbol, "qty": qty} for symbol, qty in csv.reader(f)]
+    return tables
+
+
+@pytest.fixture(scope="module")
+def trends(tmp_path_factory) -> tuple[Path, nh.Store]:
+    """The files of ``serve_trends`` and the store of all of them. No test changes either."""
+    files_dir = tmp_path_factory.mktemp("trends")
+    serve_trends(files_dir)
+    return files_dir, trends_store(files_dir)
+
+
+def sessions_of(rows: list[dict[str, str]], **where: str) -> list[int]:
+    """The sessions of the rows that hold these values, counted as the fixture counts them."""
+    return [TRENDS_DAYS.index(date.fromisoformat(r["date"])) for r in rows if all(r[k] == v for k, v in where.items())]
+
+
+def test_a_holding_is_kept_by_its_company_and_named_as_each_run_date_names_it(renames, make_settings):
+    """A holding follows its company through a rename, a change of series and a link."""
+    days, store = renames
+    settings = make_settings()
+    carb, alok = files.named(store, "PHILIPCARB", days[0]), files.named(store, "ALOKTEXT", days[0])
+    old, new = files.named(store, "LATEOLD", days[0]), files.named(store, "LATENEW", days[6])
+
+    def named(day: date, held: dict[int, int]) -> dict[str, int]:
+        return bt.named_holdings(store, bt.listed_on(store, settings, day, held), held, day)
+
+    held = {carb: 10, alok: 20, old: 3}
+    assert named(days[0], held) == {"PHILIPCARB": 10, "ALOKTEXT": 20, "LATEOLD": 3}
+    assert named(days[1], held) == {"PHILIPCARB": 10, "ALOKTEXT-BE": 20, "LATEOLD": 3}  # moved to BE that morning
+    assert named(days[3], held) == {"PCBL": 10, "ALOKTEXT-BE": 20, "LATEOLD": 3}  # renamed that morning
+    assert named(days[6], held) == {"PCBL": 10, "ALOKINDS": 20, "LATEOLD": 3}
+    assert named(days[7], held)["PCBL-BE"] == 10
+    assert named(days[8], held)["PCBL-BE"] == 10  # it does not trade that day: the name of its last session
+    assert named(days[9], held)["PCBL"] == 10
+
+    # LATENEW trades as a company of its own until NSE's list names the pair. Then the two are one holding.
+    both = {old: 3, new: 4}
+    assert named(days[9], both) == {"LATEOLD": 3, "LATENEW": 4}
+    assert named(days[10], both) == {"LATENEW": 7}
+    listed = bt.listed_on(store, settings, days[10], both)
+    assert bt.companies_held(listed, {"LATENEW": 7}) == {store.heir(new, days[10]): 7} == {old: 7}
+
+    # what a run leaves is read back by the names of its own date, and by no other
+    listed = bt.listed_on(store, settings, days[7], held)
+    assert bt.companies_held(listed, named(days[7], held)) == held
+    assert bt.companies_held(listed, {}) == {}
+    for stranger in ("PHILIPCARB", "PCBL", settings.index_symbol):  # an old name, a name without its series, the index
+        with pytest.raises(ValueError, match=f"the replay holds {stranger}, which no instrument of its run date names"):
+            bt.companies_held(listed, {"PCBL-BE": 10, stranger: 1})
+
+
+def test_a_replay_over_a_store_is_assembled_around_the_stores_own_index_and_sessions(trends, make_settings):
+    _, store = trends
+    settings = make_settings()
+    params = StrategyParams.from_settings(settings)
+    made = bt.over_store(store, settings, params, TRENDS_DAYS[FIRST_RUN:], "trends", cash=5.0, benchmarks=("X",))
+
+    assert made.store is store and isinstance(made.candles, bt.StoreCandles) and made.candles.store is store
+    assert list(made.instruments) == [bt.store_index(settings)] and made.universe == frozenset()
+    assert bt.store_index(settings) == Instrument(bt.INDEX_TOKEN, "NIFTY 50", "NSE", "INDICES", "EQ")
+    assert (made.cash, made.benchmarks, made.label, made.params) == (5.0, ("X",), "trends", params)
+    assert bt.sessions(made) == TRENDS_DAYS[FIRST_RUN:]  # the store's sessions, from the first run date to the last
+    assert bt.over_store(store, settings, params, [T(8)], "a").candles is not made.candles  # each has its own reader
+
+
+def test_a_replay_over_a_store_buys_holds_through_every_change_of_name_and_sells(trends, make_settings, tmp_path):
+    """Every session a run date. What the fixture is there to show happens, and the cut test below rests on it."""
+    _, store = trends
+    tables = replayed(store, make_settings(cut_off_pct=0.9), TRENDS_DAYS[FIRST_RUN:], tmp_path)
+    trades, refusals = tables["trades"], tables["refusals"]
+    bought = {t["symbol"] for t in trades if t["side"] == "BUY"}
+    final = {row["symbol"]: int(row["qty"]) for row in tables["portfolio"]}
+
+    def net(*symbols: str) -> int:
+        """The shares bought less the shares sold under these names."""
+        return sum(int(t["qty"]) * (1 if t["side"] == "BUY" else -1) for t in trades if t["symbol"] in symbols)
+
+    # the first run date buys the seven that trend, by the names of that date
+    first = [t["symbol"] for t in trades if t["date"] == T(FIRST_RUN).isoformat()]
+    assert sorted(first) == ["ALOKTEXT", "AWAY", "FADER", "LATEOLD", "PHILIPCARB", "SPLITCO", "STEADY"]
+    # the best score of all is a share in BZ: ranked, and never bought. A flat share and a fund are not bought either
+    assert not bought & {"ZED", "ZED-BZ", "INFY", "GOLDBEES"}
+    assert all(row["ranked"] in ("8", "9") for row in tables["weekly"])
+    # a rule's exit that fills
+    assert sessions_of(trades, symbol="FADER", side="SELL", reason="exit:below_ma100") == [13]
+
+    # bought as PHILIPCARB, renamed on session 15, resized and then sold as PCBL: nothing is left of either
+    assert sessions_of(trades, symbol="PHILIPCARB") == [FIRST_RUN]
+    assert sessions_of(trades, symbol="PCBL")[0] == 15 and "PCBL" not in bought
+    assert sessions_of(trades, symbol="PCBL", reason="exit:below_ma100") == [26]
+    assert net("PHILIPCARB", "PCBL") == 0 and not final.keys() & {"PHILIPCARB", "PCBL"}
+    # bought in EQ, moved to BE on session 12, and held to the end under the name with its series
+    assert sessions_of(trades, symbol="ALOKTEXT") == [FIRST_RUN] and "ALOKTEXT-BE" not in bought
+    assert final["ALOKTEXT-BE"] == net("ALOKTEXT", "ALOKTEXT-BE") > 0
+
+    # LATEOLD stops after session 9. For five sessions it is ranked on its last candles and nothing is asked of it;
+    # then it is no longer among the ranked, its exit is formed on every run date, and none can fill
+    stuck = [r for r in refusals if r["symbol"] == "LATEOLD"]
+    assert sessions_of(stuck) == [15, 16, 17, 18, 19, 20]
+    assert {(r["side"], r["refusal"], r["reason"]) for r in stuck} == {
+        ("SELL", "no_price", "exit:unranked:not_in_universe")
+    }
+    # LATENEW is a company of its own from session 13, and is bought as one once it has its six candles
+    assert sessions_of(trades, symbol="LATENEW", side="BUY") == [19]
+    # on session 21 NSE's list makes the two one company: one holding of both counts, under the new name
+    positions = {TRENDS_DAYS.index(date.fromisoformat(r["date"])): int(r["positions"]) for r in tables["equity_daily"]}
+    assert (positions[20], positions[21]) == (7, 6)
+    assert not [r for r in refusals if r["symbol"] in ("LATEOLD", "LATENEW") and sessions_of([r])[0] >= 21]
+    assert final["LATENEW"] == net("LATEOLD", "LATENEW") > 0 and "LATEOLD" not in final
+    assert sessions_of(trades, symbol="LATENEW", side="SELL") == [25]  # the resize sells a part of the sum
+
+    # AWAY is held and does not trade from session 20 to 26. Its exit is formed once it is out of the ranked, and
+    # fills at the open of the day it is back: a holding can always be sold. The day after, it is ranked again
+    assert sessions_of(refusals, symbol="AWAY", reason="exit:unranked:not_in_universe") == [25, 26]
+    assert sessions_of(trades, symbol="AWAY", side="SELL", reason="exit:unranked:not_in_universe") == [27]
+    assert sessions_of(trades, symbol="AWAY", side="BUY") == [FIRST_RUN, 28]
+
+    # SPLITCO's share becomes five on session 17. The rules read one basis, so nothing is sold for the fall
+    assert 17 not in sessions_of(trades + refusals, symbol="SPLITCO")
+    assert not [t for t in trades if t["symbol"] == "SPLITCO" and t["reason"].startswith("exit")]
+    assert final["SPLITCO"] == net("SPLITCO") > 0 and final["STEADY"] == net("STEADY") > 0
+    assert final.keys() == {"ALOKTEXT-BE", "AWAY", "LATENEW", "SPLITCO", "STEADY"}
+
+
+def test_what_a_replay_over_a_store_writes_says_it_is_no_result_yet(trends, make_settings, tmp_path):
+    _, store = trends
+    replayed(store, make_settings(cut_off_pct=0.9), [T(FIRST_RUN), T(17), T(18)], tmp_path)
+    note = json.loads((tmp_path / "summary.json").read_text())["note"]
+
+    # SPLITCO is held through its split with the count it had: the account between two runs is step 6's
+    assert note.startswith("Not a result yet: NSE's daily files") and "Quote no figure of this summary." in note
+    assert "today's constituents" not in note and note.endswith("on every date.")  # the conventions, as ever
+    assert bt.summary_note(bt.DEFAULT_CONVENTIONS).startswith(bt.SUMMARY_NOTE)  # a replay of the cache says its own
+    assert json.loads((tmp_path / "params.json").read_text())["universe_size"] is None  # each date has its own
+
+
+CUTS = range(FIRST_RUN, len(TRENDS_DAYS))
+THROUGH = (16, 17, 20, 21)  # the sessions about the split and about the link, replayed on every session as well
+
+
+def test_a_store_cut_at_any_session_replays_as_the_whole_store_does_up_to_it(trends, make_settings, tmp_path):
+    """The plan's test of step 5: decisions, holdings, cash and equity owe nothing to a day after the last run date.
+
+    Each store that ends on a session is replayed beside the store of all the files, over the same run dates:
+    every third session counted back from its last, so that the store's last day is a run date and each session
+    is one in some replay. Both write the same trades, refusals, daily marks, weekly rows and portfolio.
+    """
+    files_dir, whole = trends
+    settings = make_settings(cut_off_pct=0.9)
+    cut_dir = tmp_path / "files"
+    shutil.copytree(files_dir, cut_dir, ignore=shutil.ignore_patterns("store"))
+    seen: set[tuple[str, str, str]] = set()
+    for n in CUTS:
+        cut = trends_store(cut_dir, T(n))
+        assert cut.last == T(n) and (cut.name == whole.name) == (n == CUTS[-1])
+        for step in (3, 1) if n in THROUGH else (3,):
+            dates = TRENDS_DAYS[n : FIRST_RUN - 1 : -step][::-1]
+            assert dates[-1] == T(n) and dates[0] >= T(FIRST_RUN)
+            ours = replayed(cut, settings, dates, tmp_path / f"cut-{n}-{step}")
+            theirs = replayed(whole, settings, dates, tmp_path / f"whole-{n}-{step}")
+            assert ours == theirs, (n, step)
+            assert [row["date"] for row in ours["equity_daily"]][-1] == T(n).isoformat()  # marked up to its cut
+            seen.update((t["symbol"], t["side"], t["reason"].split(":")[0]) for t in ours["trades"])
+            seen.update((r["symbol"], r["refusal"], r["reason"].split(":")[0]) for r in ours["refusals"])
+    # what the replays compared hold: a buy and a sale under each name, an exit that fills, exits that cannot
+    assert {
+        ("PHILIPCARB", "BUY", "new_position"),
+        ("PCBL", "SELL", "exit"),
+        ("ALOKTEXT-BE", "SELL", "resize"),
+        ("LATEOLD", "no_price", "exit"),
+        ("LATENEW", "BUY", "new_position"),
+        ("LATENEW", "SELL", "resize"),
+        ("AWAY", "no_price", "exit"),
+        ("AWAY", "SELL", "exit"),
+        ("FADER", "SELL", "exit"),
+        ("SPLITCO", "BUY", "resize"),
+    } <= seen
+
+
+@pytest.mark.parametrize(
+    "sessions",
+    [
+        [FIRST_RUN, 17],  # SPLITCO's ex-date, held, and a resize is due: it trades the share that split
+        list(range(FIRST_RUN, 26)),  # a resize, with a sale refused for want of a candle
+        list(range(FIRST_RUN, 28)),  # AWAY is back, and is sold at that open
+    ],
+    ids=["an ex-date", "a resize", "a return"],
+)
+def test_the_run_dates_close_and_volume_change_no_decision_and_no_fill_over_a_store(
+    trends, make_settings, tmp_path, sessions
+):
+    """ADR-038's test, over a store: of its own date a run reads the open, the name, and whether a company trades."""
+    _, store = trends
+    settings = make_settings(cut_off_pct=0.9)
+    dates = [T(n) for n in sessions]
+    last = sessions[-1]
+
+    def another_close(session: int, row: tuple[str, ...]) -> tuple[str, ...]:
+        """The last date's row with a close halfway back to its open, where it moved, and three times the volume."""
+        if session != last:
+            return row
+        symbol, series, open_, high, low, close, prev, volume, value, isin = row
+        between = str(round((float(open_) + float(close)) / 2, 2))
+        return (symbol, series, open_, high, low, between, prev, str(3 * int(volume)), value, isin)
+
+    serve_trends(tmp_path / "files", another_close)
+    other = trends_store(tmp_path / "files")
+    assert other.name != store.name
+    ours, theirs = replayed(store, settings, dates, tmp_path / "a"), replayed(other, settings, dates, tmp_path / "b")
+
+    assert [t for t in ours["trades"] if t["date"] == dates[-1].isoformat()]  # the date trades
+    for name in ("trades.csv", "refusals.csv"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
+    assert ours["portfolio"] == theirs["portfolio"]
+    assert ours["equity_daily"][:-1] == theirs["equity_daily"][:-1]
+    marks = [float(tables["equity_daily"][-1]["market_value"]) for tables in (ours, theirs)]
+    assert marks[0] != marks[1]  # the close is read for the mark, and for nothing else

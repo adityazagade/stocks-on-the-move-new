@@ -74,6 +74,13 @@ IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
+# What a replay over a store of NSE's daily files says until the account between two runs is built (ADR-039, step 6).
+STORE_NOTE = (
+    "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
+    "before it. A holding keeps its share count through a split, a bonus, a rights issue and a demerger, so its "
+    "value is wrong from that day on, and a share that stops trading is held at its last close for good. "
+    "Quote no figure of this summary."
+)
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -132,7 +139,7 @@ def slippage_rate(turnover: float | None) -> float:
     return SLIPPAGE_THIN
 
 
-def summary_note(conventions: Conventions, charged: str = "flat") -> str:
+def summary_note(conventions: Conventions, charged: str = "flat", caveat: str = SUMMARY_NOTE) -> str:
     """The caveat a summary carries, with the conventions and the charges it was made under (ADR-038, ADR-040)."""
     locked = (
         "an order on a one-price day that moved against it is refused, which is an assumption"
@@ -149,7 +156,7 @@ def summary_note(conventions: Conventions, charged: str = "flat") -> str:
         if charged == "flat"
         else f"the broker's charges as read on {charged.removeprefix('schedule ')}, on every date"
     )
-    return f"{SUMMARY_NOTE} Fills at the run date's {conventions.fill}; {locked}; {slippage}; {fees}."
+    return f"{caveat} Fills at the run date's {conventions.fill}; {locked}; {slippage}; {fees}."
 
 
 # ── the instrument list, saved once by warm-up ───────────────────────────
@@ -431,6 +438,9 @@ class StoreCandles:
         return self.store.sessions(self.store.last)
 
 
+Candles = ReplayCandles | StoreCandles  # what a replay reads: the Kite cache, or a store of NSE's daily files
+
+
 def listed_name(symbol: str, series: str) -> str:
     """A symbol and its series as Kite's list names an instrument: the series after a hyphen, unless it is EQ."""
     if base_symbol(symbol) != symbol:
@@ -488,8 +498,38 @@ def listed_on(store: nse_history.Store, settings: Settings, day: date, held: Ite
                 "a replay cannot tell their shares apart"
             )
         instruments.append(Instrument(company, listed_name(listing.symbol, listing.series), "NSE", "NSE", "EQ"))
-    instruments.append(Instrument(INDEX_TOKEN, settings.index_symbol, settings.index_exchange, "INDICES", "EQ"))
+    instruments.append(store_index(settings))
     return Listed(tuple(instruments), frozenset(listings[company].symbol for company in wanted if wanted[company]))
+
+
+def store_index(settings: Settings) -> Instrument:
+    """The regime index of a store, under the name the settings give it: NSE's own NIFTY 50 (ADR-039)."""
+    return Instrument(INDEX_TOKEN, settings.index_symbol, settings.index_exchange, "INDICES", "EQ")
+
+
+def named_holdings(store: nse_history.Store, listed: Listed, held: Mapping[int, int], day: date) -> dict[str, int]:
+    """The shares held of each company, under the names of a run date: what its portfolio file holds.
+
+    A holding follows its company through a rename, a change of series and
+    a link, as the shares in a demat account do (ADR-039, "The replay").
+    ``listed`` is that date's, made with these holdings. Two holdings that a
+    link has made one company are one holding of both counts.
+    """
+    name = {i.token: i.tradingsymbol for i in listed.instruments}
+    positions: dict[str, int] = {}
+    for company, qty in held.items():
+        now = name[store.heir(company, day)]
+        positions[now] = positions.get(now, 0) + qty
+    return positions
+
+
+def companies_held(listed: Listed, positions: Mapping[str, int]) -> dict[int, int]:
+    """The portfolio a run date left, by company: a name is only that date's, and the next may know another."""
+    company = {i.tradingsymbol: i.token for i in listed.instruments if i.token != INDEX_TOKEN}
+    unknown = sorted(set(positions) - set(company))
+    if unknown:
+        raise ValueError(f"the replay holds {', '.join(unknown)}, which no instrument of its run date names")
+    return {company[name]: qty for name, qty in positions.items()}
 
 
 class ReplayBroker:
@@ -502,7 +542,7 @@ class ReplayBroker:
     refuses an order in it, since nothing traded that day to fill it.
     """
 
-    def __init__(self, instruments: Sequence[Instrument], candles: ReplayCandles, fill: FillAt = "open") -> None:
+    def __init__(self, instruments: Sequence[Instrument], candles: Candles, fill: FillAt = "open") -> None:
         self._instruments = list(instruments)
         self._candles = candles
         self._token_of = {f"{i.exchange}:{i.tradingsymbol}": i.token for i in instruments}
@@ -765,12 +805,24 @@ class Backtest:
     params: StrategyParams
     universe: frozenset[str]
     instruments: Sequence[Instrument]
-    candles: ReplayCandles
+    candles: Candles
     dates: Sequence[date]
     label: str
     conventions: Conventions = DEFAULT_CONVENTIONS
     cash: float | None = None  # the cash the replay starts with; ``None`` is the settings' STARTING_CASH
     benchmarks: tuple[str, ...] = ()  # indices in the cache to measure over the same dates
+    # A store of NSE's daily files (ADR-039). With one, ``candles`` reads it, each run date has its own
+    # instruments and universe, and ``instruments`` holds the regime index alone.
+    store: nse_history.Store | None = None
+
+
+def over_store(
+    store: nse_history.Store, settings: Settings, params: StrategyParams, dates: Sequence[date], label: str, **more: Any
+) -> Backtest:
+    """A replay over a store of NSE's daily files, with a reader of its own (ADR-039, "The replay")."""
+    return Backtest(
+        settings, params, frozenset(), (store_index(settings),), StoreCandles(store), dates, label, store=store, **more
+    )
 
 
 class _Recorder(NoArtifacts):
@@ -885,8 +937,16 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     trades: list[dict[str, Any]] = []
     refusals: list[dict[str, Any]] = []
     days = sessions(bt)
+    held: dict[int, int] = {}  # over a store, the shares held of each company: a name is only a run date's
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
+        listed = None
+        if bt.store is not None:  # the date's own instruments, and the holdings under the names it knows them by
+            listed = listed_on(bt.store, bt.settings, d, held)
+            broker = ReplayBroker(listed.instruments, bt.candles, conventions.fill)
+            universe = StaticUniverse(listed.universe)
+            with quiet():
+                write_portfolio(str(state / "portfolio.csv"), named_holdings(bt.store, listed, held, d))
         broker.as_of = d
         recorder = _Recorder()
         ctx = RunContext(
@@ -909,6 +969,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             write_portfolio(str(state / "portfolio.csv"), pf.positions)
             if recorder.fields.get("resize_performed"):  # a plan does not write the date; the harness carries it
                 save_state(str(state / "strategy_state.json"), {"last_resize_date": d.isoformat()})
+        if listed is not None:
+            held = companies_held(listed, pf.positions)
         # Nothing trades until the next run date: every session up to it is this cash and these holdings at its close.
         until = bt.dates[n] if n < len(bt.dates) else d + timedelta(days=1)
         marks = day_marks(broker, pf.positions, pf.cash, [day for day in days if d <= day < until])
@@ -954,7 +1016,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             )
 
     summary = {
-        "note": summary_note(conventions, charges.label(bt.settings)),
+        "note": summary_note(conventions, charges.label(bt.settings), SUMMARY_NOTE if bt.store is None else STORE_NOTE),
         "label": bt.label,
         "from": bt.dates[0].isoformat(),
         "to": bt.dates[-1].isoformat(),
@@ -980,7 +1042,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "from": bt.dates[0].isoformat(),
                 "to": bt.dates[-1].isoformat(),
                 "run_dates": len(bt.dates),
-                "universe_size": len(bt.universe),
+                "universe_size": len(bt.universe) if bt.store is None else None,  # a store's is each date's own
                 "cash": cash,
                 "conventions": dataclasses.asdict(conventions),
                 "charges": charges.described(bt.settings),

@@ -209,6 +209,7 @@ def test_a_replay_over_the_fixtures_trades_carries_state_and_writes_its_files(re
     assert set(bt.COMPARE_FIELDS) <= set(summary)
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["params"]["lookback_short"] == 21 and "KITE_API_KEY" not in params["settings"]
+    assert params["universe_size"] == len(run.universe) > 30  # the list it ranked on every date
     assert json.loads((tmp_path / "out" / "summary.json").read_text()) == summary
     # the state files it carried between dates stayed inside its own directory
     assert (tmp_path / "out" / "state" / "trades_ledger.csv").exists()

@@ -2111,6 +2111,11 @@ and both comparisons. No replay reads a store yet: `simulate` and
   harness refuses it either way.
 - **The index's volume is 0**, as in Kite's candles.
 
+The owner accepted the first three on 2026-12-28, with one
+clarification: a company back after five sessions away is not
+ranked, and a holding stays open to valuation and to exit. The
+second part builds that.
+
 **On the owner's files**, the store `b750fa22…`:
 
 - **Ten run dates from 2012 to 2026.** 1,504 to 2,663 companies
@@ -2119,7 +2124,8 @@ and both comparisons. No replay reads a store yet: `simulate` and
   read of a store takes 14 seconds: every candle file is read
   once and checked against the manifest. Weekly from 2010 that
   is some ten minutes of reading for a replay. The cache's
-  candles are in memory and cost less.
+  candles are in memory and cost less. The reading is a third of
+  a run date: the second part measured the whole.
 - **Every session's list was made**: 4,213, and none refused.
 - **Something for step 8.** 424 companies first trade in 2026,
   100 of them in April and 154 in August, against 178 in all of
@@ -2138,6 +2144,131 @@ first, and the tests were tightened for both. Three of the 76
 faults of step 4's reader had lost their lines to the window:
 pointed at the new lines, each fails. The other 73 were run
 again and each fails.
+
+**Step 5, second part: the replay over a store.** `simulate`
+replays a store when its `Backtest` holds one, and `over_store`
+assembles such a replay. No command reaches it yet: `main` is as
+it was, and that is the third part. A replay of the Kite cache
+writes what it wrote before: the pinned output has not moved.
+
+- **Each run date has its own instruments.** `listed_on` is asked
+  on every run date, with the companies held, and the run's
+  broker and universe are made from its answer.
+- **The replay keeps its holdings by company.** A name is only a
+  run date's. Before each run the portfolio file is written under
+  that date's names, so a holding follows its company through a
+  rename, a change of series and a link. After the run each name
+  is read back to its company.
+- **The marks between two runs** ask for the same companies as of
+  each session, whatever each has become by then.
+- **The summary says it is no result yet.** In place of the
+  cache's caveat about today's constituents, the note says that a
+  holding keeps its share count through a split, a bonus, a
+  rights issue and a demerger, that a share that stops is held at
+  its last close for good, and that no figure is to be quoted.
+  Step 6 ends both. `params.json` gives the universe no size:
+  each date has its own.
+
+**What becomes of a holding that stops trading, as built.** Two
+rules act on it: the five sessions of the replay's list, and the
+run's own rule that a share needs 127 candles in its window. The
+owner's clarification covers the first.
+
+- **For five sessions after its last trade** the company is still
+  ranked, on its last candles. An order in it is refused as
+  `no_price`.
+- **After that it is not among the ranked.** The run forms its
+  exit on every run date, as `unranked`, and none can fill.
+- **The run's own history rule soon takes over.** The window of
+  127 candles is 202 days of the calendar. In the owner's store
+  it holds 5 to 16 sessions more than the 127, and 11 at the
+  median. A share that has missed more than that is short of
+  history, ranked or not, in the replay and in the weekly run
+  alike. Its exit is `unranked:history`.
+- **If it trades again on a run date**, the exit fills at that
+  open.
+- **A sale for the five sessions alone** is then of a share away
+  for six sessions or more, and no more than the window spares,
+  that is back on a run date. The weekly run would not make it:
+  it has no rule of five sessions, and ranks whatever its list
+  names on the candles Kite gives. None filled on the owner's
+  files to 2019. The stopped-share rules of step 6 are where to
+  look at it again.
+
+**Beyond the Decision's words, in this part.**
+
+- **Two holdings that a link makes one company become one
+  holding** of both counts. NSE's list can name a pair after the
+  new symbol has traded as a company of its own, and a replay
+  can hold both by then. The owner's store has no such link.
+- **A position that no instrument of its date names stops the
+  replay.** None should exist. The cache's replay marks such a
+  name at nothing, and says nothing.
+
+**The plan's test, and what it runs on.** The plan asks that
+every cut of step 4 replay as the whole store does. Step 4's
+fixture cannot show it: its prices are flat, and no rule buys.
+
+- **A second fixture.** Thirty-five weekdays of 2022 with a
+  rising index and shares that trend. One is renamed under its
+  ISIN, one moves to BE, one is named by NSE's list eight
+  sessions late, one splits one into five, one falls, one is
+  away seven sessions, one in BZ has the best score.
+- **The rules' windows are cut to five sessions** for it. No
+  fixture of this size holds the 200 sessions of the regime.
+- **What its replay holds** is asserted first: a buy under each
+  old name and a sale under each new one, a rule's exit that
+  fills, exits that cannot, the two holdings made one, and the
+  BZ share never bought.
+- **Each store that ends on a session**, from the seventh to the
+  last, is replayed beside the whole store over the same run
+  dates: every third session counted back from its last day,
+  and every session too for four cuts about the split and the
+  link. Trades, refusals, daily marks, weekly rows and the last
+  portfolio are equal.
+- **ADR-038's test of the run date, over a store.** The date's
+  close and volume are changed in the price file and the store
+  built again. Trades, refusals and portfolio are the same, on
+  the ex-date of a held share, on a resize with a refused sale,
+  and on the day a share is back and is sold at its open. Only
+  the mark moves.
+
+**On the owner's files.** One weekday, Wednesday, from 2010-10-20
+to 2019-06-28: 455 run dates, the last being the day the cut
+store ends on.
+
+- **The whole store and the store cut at 2019-06-28 replay
+  alike**, byte for byte: 4,654 trades, 2,016 refusals, 2,154
+  daily marks, the weekly rows and the 25 holdings at the end.
+  No date stopped either replay.
+- **Holdings changed their names.** 28 names were sold that were
+  never bought. Each was bought under another name of the same
+  company: 23 changed series, and five changed symbol.
+- **Eight shares stopped while they were held**, and 1,814 of
+  the refusals are their exits. Seven are held to the end and
+  keep seven of the 25 places, which is what step 6's rules end.
+- **Two `unranked:history` exits filled**: one of a share back
+  after 55 sessions away, one of a share that had missed single
+  sessions here and there. No sale filled for the five-session
+  rule alone.
+- **A run date takes 1.5 seconds**, 11 minutes for the 455, and
+  1.4 to 2.4 seconds from 2012 to 2026 as the list grows. Two
+  thirds of it is the rules' own work on each company's
+  candles, and a third the reading. A weekly replay from 2010
+  is some 25 minutes a weekday.
+- **No return is quoted**, and none should be before step 6.
+
+**Left for the third part**: the command and its refusal of a
+range with gaps, `--scheme-fall`, the summary's fields, both
+comparisons, the first date the regime can be judged on, and a
+benchmark that is not the store's index, whose refusal speaks of
+the cache today.
+
+Suite: 1,225 pass, eight of them new. Twenty-eight faults put
+into this part one at a time each fail a test. One passed at
+first: nothing held the universe size a cache replay writes,
+and a test now does. A twenty-ninth was the same program and
+was left out.
 
 ## Notes
 
