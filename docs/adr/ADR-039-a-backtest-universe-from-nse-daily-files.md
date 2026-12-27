@@ -1485,6 +1485,14 @@ On the owner's files, built into a scratch directory on 2026-12-27:
   an id in, so no company's rows are in two files.
 - **The store is 376 MB on disk**, where it was under 1 MB. The
   build takes 69 seconds and 0.84 GB of memory at its peak.
+- **Against the owner's Kite cache, two names from 2025-01-01.**
+  RELIANCE's candles equal the store's on all 492 sessions, prices
+  and volume. INFY's equal it from 2026-11-03. Before that day
+  Kite's prices are 2.2% lower, and before 2026-06-10 4.3% lower.
+  Those are the ex-dates of two dividends, Rs 26 and Rs 25 a share,
+  both in the bundles. The Decision leaves a dividend in the price,
+  so the store is as decided, and Kite's history is scaled for
+  them. `check` cannot ask that such a name's candles equal Kite's.
 
 Suite: 950 pass, 4 of them new. Thirty faults put into the candles
 one at a time each fail a test, and the 82 of the third part still
