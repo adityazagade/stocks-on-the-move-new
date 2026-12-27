@@ -1545,11 +1545,67 @@ On the owner's files, built into two scratch directories on
 - **The build takes 65 seconds**, as before within the noise.
 - **The owner's own build should give the same name**: the scratch
   copy of the list is the owner's, byte for byte. A later fetch
-  brings new days and a new list, and so another name.
+  brings new days and a new list, and a new row in either table
+  under `docs/` changes that table's digest: each gives another
+  name.
 
 Suite: 959 pass, 9 of them new. Thirty-six faults put into the
 manifest one at a time each fail a test, and the 30 of the candles
 and the 82 of the third part still do.
+
+**Step 3, eighth part: the owner's price paid for a rights share.**
+The first of the four kinds of row still owed. The Decision names
+the kind and leaves the row open, so its layout is this build's.
+
+- **The row**: `paid`, the ex-date of the rights record, the record's
+  symbol, nothing under `other`, and under `value` the rupees paid
+  for one share, as 162 or 34.80. A second row for one symbol and
+  date, a price that is not a plain number above zero, or a row with
+  no source is an error, and nothing is built.
+- **What it settles**: the price paid, for the rights record of that
+  company with that ex-date. The ratio stays the record's. With the
+  row an action is not `no_face_value`, `no_premium` or
+  `premium_cut`. A price at or above the last close gives no factor,
+  as any does.
+- **It stands over the record.** Where the premium read whole and a
+  bundle gave the face value, the owner's price is still the one
+  taken: the owner has a source, the build a wording of 25
+  characters.
+- **Two records that differ in their premium alone are one offer**
+  with the owner's price: SKIPPER on 2024-01-12, Rs 194 and Rs 193
+  for one in ten. Two ratios stay a conflict.
+- **It settles nothing else.** An action that fails its count test
+  or holds two ratios stays unresolved, and no price is written.
+- **A row is matched as a record is**: by the company its symbol is
+  on the session the record takes effect on. It may name the symbol
+  before a rename or after it. Two rows that give one company two
+  prices for one date give none.
+- **`factors.csv` marks it in the cell of the records**, after them:
+  `2022-03-05 PRICE PAID 165.5 (owner)`, with `owner` where a
+  record's first bundle goes. No column is added. A store built with
+  no such row has the bytes it had, and the builder's version stays
+  at 1.
+- **A row of the built range that met no record is said** by
+  `build`. One dated outside the range is passed over in silence.
+
+On the owner's files, in scratch, on 2026-12-27:
+
+- **A plain build gives the store of the seventh part**, by its
+  name. The repository's table holds no such row yet.
+- **With a scratch table of five trial rows**, their prices assumed
+  and not from a source: RELIGARE of 2010-01-15 and LAKSHVILAS of
+  2014-07-25 get a factor; ADANIENT of 2010-03-23 gets none, at
+  Rs 475 against a close of Rs 465.70; SKIPPER is no longer a
+  conflict; the fifth, dated a day off, is named as unused. 1,426
+  actions are established where 1,422 were.
+- **175 actions of the plain build wait for such a row**: 143
+  `no_face_value`, 22 `premium_cut`, 9 `no_premium`, and SKIPPER's
+  conflict. Who writes the rows, and from which source, is the
+  owner's to say.
+
+Suite: 1,000 pass, 41 of them new. Thirty-nine faults put into the
+price paid one at a time each fail a test, and the 82 of the third
+part still do.
 
 ## Notes
 

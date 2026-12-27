@@ -1569,7 +1569,24 @@ def test_an_override_row_gives_the_index_of_a_day_under_any_of_its_three_names(t
         date(2018, 1, 2): OWNER,
         date(2012, 1, 2): nh.IndexRow("s&p CNX nifty", 4640.2, 4645.95, 4588.05, 4636.75),
     }
-    assert len(read.links) == 1 and read.unlinked == frozenset()
+    assert len(read.links) == 1 and read.unlinked == frozenset() and read.paid == {}
+
+
+def test_an_override_row_gives_the_price_paid_for_a_rights_share_by_the_records_symbol_and_ex_date(tmp_path):
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "paid,2010-01-15,RELIGARE,,355,the letter of offer\n"
+        "paid, 2023-09-28 , MARSHALL ,, 34.80 ,the same\n"
+        "paid,2010-01-15,ADANIENT,,0.5,a source\n"
+    )
+    read = nh.read_overrides(path)
+    assert read.paid == {
+        ("RELIGARE", date(2010, 1, 15)): F(355),
+        ("MARSHALL", date(2023, 9, 28)): F(174, 5),
+        ("ADANIENT", date(2010, 1, 15)): F(1, 2),
+    }
+    assert read.links == () and read.index == {}
 
 
 def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
@@ -1620,6 +1637,29 @@ def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
         (
             "HEAD\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.5,a\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.6,b\n",
             "line 3: a second index row",
+        ),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,355,\n", "line 2: a row names its source"),
+        (
+            "HEAD\npaid,15-01-2010,RELIGARE,,355,a source\n",
+            "line 2: a price paid needs the ex-date of its rights record",
+        ),
+        ("HEAD\npaid,,RELIGARE,,355,a source\n", "line 2: a price paid needs the ex-date"),
+        ("HEAD\npaid,2010-01-15,,,355,a source\n", "line 2: a price paid names the symbol of its rights record"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,RELIGARE,355,a source\n", "and nothing under other"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,,a source\n", "line 2: a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,0,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,0.00,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,-355,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,RS 355,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,355/-,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,710/2,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,3.5e2,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,inf,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,nan,a source\n", "a price paid gives, under value, the rupees paid"),
+        ("HEAD\npaid,2010-01-15,RELIGARE,,355 345,a source\n", "a price paid gives, under value, the rupees paid"),
+        (
+            "HEAD\npaid,2010-01-15,RELIGARE,,355,a\npaid,2010-01-16,RELIGARE,,1,b\npaid,2010-01-15,RELIGARE,,355,c\n",
+            "line 4: a second price paid for RELIGARE on 2010-01-15",
         ),
     ],
 )
@@ -2152,8 +2192,8 @@ def D(n: int) -> date:
 class Market:
     """The companies and their records, a session at a time, in the order ``build`` feeds them."""
 
-    def __init__(self, changes: Iterable[nh.SymbolChange] = ()) -> None:
-        self.identity, self.actions = nh.Identity(changes), nh.Actions()
+    def __init__(self, changes: Iterable[nh.SymbolChange] = (), paid=None) -> None:
+        self.identity, self.actions = nh.Identity(changes), nh.Actions(paid)
 
     def session(self, n: int, prices, *records, faces=None, isins=None, empty: bool = False) -> None:
         """Session ``n``: each symbol's open and close, then the day's bundle as (symbol, ex-date, wording)."""
@@ -2315,6 +2355,128 @@ def test_a_split_on_the_session_of_a_rights_issue_leaves_its_face_value_unknown(
     market.session(1, {"ACME": (100, 100)})
     (action,) = market.actions.actions
     assert (action.status, action.count, action.rights) == ("no_face_value", F(1, 2), None)
+
+
+@pytest.mark.parametrize(
+    ("wording", "face_before", "new", "held"),
+    [
+        ("RIGHTS 1:5", True, 1, 5),  # no premium
+        ("RIGHTS 1:5 AT PREMIUM", True, 1, 5),
+        ("RIGHTS 10:21 @ PREM  RS 4", True, 10, 21),  # a premium that may be cut
+        (UGRO, False, 50, 189),  # no face value in a bundle before the session
+    ],
+)
+def test_the_owners_price_paid_settles_a_rights_issue_whose_record_does_not_give_it(wording, face_before, new, held):
+    market = Market(paid={("ACME", D(1)): F(162)})
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, wording), faces={"ACME": F(10)} if face_before else None)
+    market.session(1, {"ACME": (190, 190)}, faces={"ACME": F(10)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid, action.owner_paid) == ("ok", F(162), True)
+    assert action.rights == pytest.approx((held * 200 + new * 162) / ((new + held) * 200))
+    assert market.actions.unpriced() == []
+
+
+def test_the_owners_price_stands_over_a_premium_that_read_whole_and_a_face_value_the_bundle_gave():
+    market = Market(paid={("UGROCAP", D(1)): F("165.5")})
+    market.session(0, {"UGROCAP": (200, 200)}, ("UGROCAP", 1, UGRO), faces={"UGROCAP": F(10)})  # Rs 162 by the record
+    market.session(1, {"UGROCAP": (190, 190)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid, action.owner_paid) == ("ok", F("165.5"), True)
+    assert action.rights == pytest.approx((189 * 200 + 50 * 165.5) / (239 * 200))
+
+
+@pytest.mark.parametrize(("price", "factor"), [(200, None), (250, None), ("199.95", (5 * 200 + 199.95) / (6 * 200))])
+def test_the_owners_price_at_or_above_the_last_close_gives_no_factor_and_is_still_the_price_paid(price, factor):
+    market = Market(paid={("ACME", D(1)): F(price)})
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, "RIGHTS 1:5"))
+    market.session(1, {"ACME": (200, 200)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid, action.owner_paid) == ("ok", F(price), True)
+    assert action.rights == (None if factor is None else pytest.approx(factor))
+
+
+@pytest.mark.parametrize(("price", "factor"), [(45, (100 + 45) / 200), (100, None), (150, None)])
+def test_the_owners_price_settles_a_rights_issue_on_the_session_of_a_split_on_the_close_after_the_split(price, factor):
+    market = Market(paid={("ACME", D(1)): F(price)})
+    records = [("ACME", 1, "FV SPLIT RS.10 TO RS.5"), ("ACME", 1, "RIGHTS 1:1 @ PREM RS 40")]
+    market.session(0, {"ACME": (200, 200)}, *records, faces={"ACME": F(10)})
+    market.session(1, {"ACME": (100, 100)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.paid) == ("ok", F(1, 2), F(price))
+    # one new share for each held, at Rs 100 after the split: Rs 150 is above that close, though below the Rs 200
+    assert action.rights == (None if factor is None else pytest.approx(factor))
+
+
+def test_with_the_owners_price_two_records_that_differ_in_their_premium_alone_are_one_offer():
+    """SKIPPER, 2024-01-12: one bundle said a premium of Rs 194 and a later one Rs 193, for one in ten."""
+    records = [("SKIPPER", 2, "RIGHTS 1:10 PRM RS 194/-"), ("SKIPPER", 2, "RIGHTS 1:10 PRM RS 193/-")]
+    market = Market(paid={("SKIPPER", D(2)): F(195)})
+    market.session(0, {"SKIPPER": (260, 259.85)}, records[0])
+    market.session(1, {"SKIPPER": (260, 259.85)}, records[1], faces={"SKIPPER": F(1)})
+    market.session(2, {"SKIPPER": (253, 253)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid, action.owner_paid, len(action.records)) == ("ok", F(195), True, 2)
+    assert action.rights == pytest.approx((10 * 259.85 + 195) / (11 * 259.85))
+
+
+@pytest.mark.parametrize(
+    ("records", "open_", "status"),
+    [
+        ([("ACME", 1, "RIGHTS 1:5 @ PREM RS 40"), ("ACME", 1, "RIGHTS 2:5 @ PREM RS 40")], 190, "conflict"),
+        ([("ACME", 1, "BONUS 1:1"), ("ACME", 1, "RIGHTS 1:5")], 190, "count_test"),
+        ([("ACME", 1, "BONUS 1:1"), ("ACME", 1, "BONUS 1:2"), ("ACME", 1, "RIGHTS 1:5")], 100, "conflict"),
+    ],
+)
+def test_the_owners_price_settles_the_price_and_nothing_else_of_an_action(records, open_, status):
+    market = Market(paid={("ACME", D(1)): F(50)})
+    market.session(0, {"ACME": (200, 200)}, *records, faces={"ACME": F(10)})
+    market.session(1, {"ACME": (open_, open_)})
+    (action,) = market.actions.actions
+    assert (action.status, action.rights, action.paid, action.owner_paid) == (status, None, None, False)
+    assert market.actions.unpriced() == []  # the row met its record: it is the action that is open
+
+
+@pytest.mark.parametrize("named", ["OLD", "NEW"])
+def test_the_owners_price_is_matched_by_the_company_on_the_session_whichever_of_its_symbols_the_row_names(named):
+    market = Market(paid={(named, D(2)): F(50)})
+    market.session(0, {"OLD": (200, 200)}, ("OLD", 2, "RIGHTS 1:1 @ PREM RS 40"), isins={"OLD": ACME})
+    market.session(1, {"NEW": (200, 200)}, isins={"NEW": ACME})  # the same ISIN: the company goes on as NEW
+    market.session(2, {"NEW": (125, 125)}, isins={"NEW": ACME})
+    (action,) = market.actions.actions
+    assert (action.symbol, action.status, action.paid, action.owner_paid) == ("NEW", "ok", F(50), True)
+    assert action.rights == pytest.approx(0.625) and market.actions.unpriced() == []
+
+
+def test_the_owners_price_is_for_the_record_of_its_ex_date_and_one_that_meets_none_is_named():
+    paid = {
+        ("ACME", D(2)): F(50),  # the record's ex-date: the company does not trade that day
+        ("ACME", D(3)): F(60),  # the session it takes effect on is not the record's date
+        ("BETA", D(2)): F(70),  # another company
+        ("GAMMA", D(4)): F(80),  # a bonus that day and no rights record
+        ("NOSUCH", D(2)): F(90),  # a symbol that never traded
+    }
+    market = Market(paid=paid)
+    quiet = {"BETA": (10, 10), "GAMMA": (300, 300)}
+    records = [("ACME", 2, "RIGHTS 1:1 @ PREM RS 40"), ("GAMMA", 4, "BONUS 1:1")]
+    market.session(0, {"ACME": (200, 200), **quiet}, *records)
+    market.session(2, quiet)
+    market.session(3, {"ACME": (125, 125), **quiet})
+    market.session(4, {"ACME": (125, 125), "BETA": (10, 10), "GAMMA": (150, 150)})
+    acme, gamma = market.actions.actions
+    assert (acme.session, acme.ex, acme.status, acme.paid) == (D(3), D(2), "ok", F(50))
+    assert (gamma.status, gamma.count, gamma.paid, gamma.owner_paid) == ("ok", F(1, 2), None, False)
+    assert market.actions.unpriced() == [("BETA", D(2)), ("NOSUCH", D(2)), ("ACME", D(3)), ("GAMMA", D(4))]
+
+
+@pytest.mark.parametrize(("second", "status", "paid"), [(50, "ok", F(50)), (51, "no_face_value", None)])
+def test_two_rows_that_give_one_company_two_prices_for_one_date_give_none(second, status, paid):
+    market = Market(paid={("OLD", D(2)): F(50), ("NEW", D(2)): F(second)})
+    market.session(0, {"OLD": (200, 200)}, ("OLD", 2, "RIGHTS 1:1 @ PREM RS 40"), isins={"OLD": ACME})
+    market.session(1, {"NEW": (200, 200)}, isins={"NEW": ACME})
+    market.session(2, {"NEW": (125, 125)}, isins={"NEW": ACME})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid, action.owner_paid) == (status, paid, paid is not None)
+    assert market.actions.unpriced() == ([] if paid else [("NEW", D(2)), ("OLD", D(2))])
 
 
 @pytest.mark.parametrize(("open_", "ratio"), [(60, 0.6), (95, 0.95), (100, 1.0), (130, 1.3)])
@@ -2894,6 +3056,41 @@ def test_a_store_that_ends_sooner_has_another_manifest_and_the_same_range_built_
     assert cut.manifest != whole.manifest == again.manifest
 
 
+def test_the_store_says_which_price_paid_is_the_owners_where_a_records_first_bundle_goes(capital):
+    files_dir, days = capital
+    table = nh.Overrides(
+        paid={
+            ("UGROCAP", days[4]): F("165.5"),
+            ("UGROCAP", days[5]): F(1),  # no rights record of that date
+            ("ACME", days[2]): F(2),  # a split that day, and no rights record
+            ("UGROCAP", days[0] - timedelta(days=1)): F(3),  # a day before the range: not this build's to name
+            ("UGROCAP", days[-1] + timedelta(days=1)): F(4),  # and a day after it
+        }
+    )
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, overrides=table)
+
+    assert store_rows(files_dir, "factors.csv")[2] == (
+        "2022-03-05,2022-03-05,5,UGROCAP,ok,,0.9639121339,,190,200,2022-03-03,165.5,"
+        "2022-03-05 RIGHTS 50:189 @PRM RS152 (2022-03-02) | 2022-03-05 PRICE PAID 165.5 (owner)"
+    )
+    assert built.unused_paid == (("ACME", days[2]), ("UGROCAP", days[5]))
+    assert sum("owner" in row for row in store_rows(files_dir, "factors.csv")) == 1
+
+
+def test_a_store_cut_at_any_session_holds_the_owners_prices_of_a_longer_one_up_to_its_cut(capital):
+    files_dir, days = capital
+    table = nh.Overrides(paid={("UGROCAP", days[4]): F("165.5")})
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, overrides=table)
+    whole = store_rows(files_dir, "factors.csv")
+    assert "PRICE PAID" in whole[2]
+
+    for cut in days:
+        built = nh.build(files_dir, days[0], cut, funds_before_isin=FUNDS, overrides=table)
+        assert store_rows(files_dir, "factors.csv") == [whole[0], *(r for r in whole[1:] if r[:10] <= cut.isoformat())]
+        # a store that ends before the row's date does not name it: it is not yet of its range
+        assert built.unused_paid == ()
+
+
 def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_one_up_to_its_cut(capital):
     """Between a record and its ex-date, between an ex-date and the next trade, between a record's two dates."""
     files_dir, days = capital
@@ -3210,3 +3407,37 @@ def test_the_build_command_stops_at_a_table_that_changed_while_it_was_read_or_is
     with caplog.at_level("ERROR"):
         assert nh.main(["build"]) == 1
     assert "no funds table at" in caplog.text and "run from the checkout" in caplog.text
+
+
+def test_the_build_command_reads_the_owners_prices_paid_and_names_one_that_met_no_record(
+    command, archive, monkeypatch, tmp_path, caplog
+):
+    start = date(2022, 3, 1)
+    acme = priced("ACME", 200, 200, ACME)
+    days = serve_market(
+        archive,
+        command,
+        start,
+        ([acme], record_file(("ACME", start + timedelta(days=1), "RIGHTS 1:1 @ PREM RS 40")), None),
+        ([priced("ACME", 125, 125, ACME)], record_file(), None),
+    )
+    archive.serve(nh.SYMBOL_CHANGES_URL, (200, the_list(1100)))
+    assert nh.main(["fetch", "--from", start.isoformat(), "--to", days[-1].isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "paid,2022-03-02,ACME,,50,the letter of offer\n"
+        "paid,2022-03-01,ACME,,60,a source\n"
+        "paid,2022-03-09,ACME,,70,a day outside the range\n"
+    )
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    assert store_rows(command, "factors.csv")[1] == (
+        "2022-03-02,2022-03-02,1,ACME,ok,,0.625,,125,200,2022-03-01,50,"
+        "2022-03-02 RIGHTS 1:1 @ PREM RS 40 (2022-03-01) | 2022-03-02 PRICE PAID 50 (owner)"
+    )
+    assert f"The price paid for ACME on 2022-03-01 in {table} is not used" in caplog.text
+    assert "1 actions in factors.csv: 1 established, 0 unresolved" in caplog.text
+    assert caplog.text.count("is not used") == 1 and "2022-03-09" not in caplog.text
