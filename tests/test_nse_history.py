@@ -14,6 +14,7 @@ import io
 import itertools
 import json
 import runpy
+import shutil
 import sys
 import zipfile
 from collections.abc import Iterable
@@ -3840,3 +3841,541 @@ def test_the_build_command_reads_the_owners_records_and_names_each_that_is_not_e
         "at an open of 100 after a close of 100"
     ) in caplog.text
     assert caplog.text.count("makes no action") == 1 and caplog.text.count("is not established") == 1
+
+
+# ── the store, read as of a date ─────────────────────────────────────────────
+
+HISTORY_START = date(2011, 6, 6)  # sixteen days before the files begin to carry an ISIN
+HISTORY_HOLIDAYS = frozenset({5, 6, 12, 13, 19, 20, 26, 27})
+
+
+def H(n: int) -> date:
+    return HISTORY_START + timedelta(days=n)
+
+
+HISTORY_CHANGES = [nh.SymbolChange("OLDCO", "NEWCO", H(3)), nh.SymbolChange("LATEOLD", "LATENEW", H(15))]
+# Each symbol's ISIN, and its open and close over spans of days counted from the start.
+HISTORY_PRICES: dict[str, tuple[str, list[tuple[int, int, float, float]]]] = {
+    "INFY": ("INE009A01021", [(0, 32, 1500, 1500)]),
+    "ACME": (ACME, [(0, 7, 100, 100), (8, 8, 20, 21), (9, 22, 21, 21), (23, 32, 10.5, 10.5)]),  # a split, a bonus
+    "UGROCAP": ("INE583D01011", [(0, 9, 200, 200), (10, 10, 190, 192), (11, 32, 192, 192)]),  # a rights issue
+    "GAMMA": (THIRD, [(0, 13, 50, 50), (14, 14, 40, 41), (15, 32, 41, 41)]),  # a demerger: a fall of 20%
+    "DELTA": ("INE444D01013", [(0, 14, 100, 100), (15, 32, 95, 95)]),  # a scheme: a fall of 5%
+    "EPSILON": ("INE555E01011", [(0, 16, 100, 100), (17, 32, 90, 90)]),  # a demerger: a fall of 10% and no more
+    "ZETA": ("INE666F01018", [(0, 17, 100, 100), (18, 32, 110, 110)]),  # a reduction of capital: a rise
+    "BETA": (OTHER, [(0, 18, 200, 200), (23, 23, 101, 102), (24, 32, 102, 102)]),  # away on its bonus's ex-date
+    "ETA": ("INE777G01016", [(0, 32, 80, 80)]),  # a bonus the open does not show
+    "OLDCO": ("INE888H01014", [(0, 2, 60, 60)]),  # renamed on NSE's list, then split
+    "NEWCO": ("INE888H01014", [(3, 23, 60, 60), (24, 32, 30, 30)]),
+    "PHILIPCARB": ("INE602A01023", [(0, 22, 150, 150)]),  # renamed under the same ISIN
+    "PCBL": ("INE602A01023", [(23, 32, 150, 150)]),
+    "ALOKTEXT": ("INE270A01011", [(0, 18, 10, 10)]),  # renamed with a new face value, two sessions on
+    "ALOKINDS": ("INE270A01029", [(22, 32, 10, 10)]),
+    "FARTEXT": ("INE999Z01010", [(0, 16, 25, 25)]),  # the same issuer eleven sessions on: another company
+    "FARINDS": ("INE999Z01028", [(31, 32, 25, 25)]),
+    "LATEOLD": ("INE121L01017", [(0, 4, 300, 300)]),  # NSE's list names the pair only after the new symbol trades
+    "LATENEW": ("INE121L01017", [(9, 10, 300, 300), (11, 27, 150, 150), (28, 32, 75, 75)]),
+    "GOLDBEES": ("INF732E01102", [(0, 32, 2000, 2000)]),  # a fund: by the table, then by its ISIN
+    "UGROCAP-RE": ("INE583D20011", [(10, 11, 5, 5)]),  # a rights entitlement
+}
+# The day a bundle first carries each record: (symbol, days to its ex-date from the start, wording).
+HISTORY_RECORDS = {
+    3: [("ACME", 8, "FV SPLT FRM RS 10 TO RS 2")],
+    7: [("UGROCAP", 10, UGRO), ("ETA", 9, "BONUS 1:1")],
+    9: [("LATENEW", 11, "BONUS 1:1")],
+    10: [("GAMMA", 14, "DEMERGER"), ("DELTA", 15, "SCHEME OF ARRANGEMENT")],
+    14: [("EPSILON", 17, "DEMERGER"), ("ZETA", 18, "CAPITAL REDUCTION")],
+    17: [("BETA", 21, "BONUS 1:1"), ("ACME", 23, "BONUS 1:1")],
+    21: [("NEWCO", 24, "FV SPLIT RS.10 TO RS.5")],
+    24: [("LATENEW", 28, "FV SPLIT RS.10 TO RS.5")],
+}
+
+
+@pytest.fixture
+def history(tmp_path, archive, sleeps):
+    """Thirty-three days of 2011 across the day the files begin to carry an ISIN: every kind of action and of link."""
+    days = [H(n) for n in range(33)]
+    for n, day in enumerate(days):
+        if n in HISTORY_HOLIDAYS:
+            continue
+        shares = [
+            priced(symbol, open_, close, isin)
+            for symbol, (isin, spans) in HISTORY_PRICES.items()
+            for first, last, open_, close in spans
+            if first <= n <= last
+        ]
+        records = record_file(*((symbol, H(ex), wording) for symbol, ex, wording in HISTORY_RECORDS.get(n, [])))
+        mcap = mcap_file({"UGROCAP": "10.00"}) if n == 7 else None
+        price = old_price_file(*shares, isin=day >= nh.FIRST_ISIN_DAY)
+        serve_day(archive, tmp_path, day, price, bundle(NIFTY_2010, bc=records, mcap=mcap))
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    return tmp_path, days
+
+
+def built_history(files_dir: Path, end: date, **kwargs) -> nh.Store:
+    built = nh.build(files_dir, HISTORY_START, end, funds_before_isin=FUNDS, changes=HISTORY_CHANGES)
+    assert built.written
+    return nh.Store(files_dir / "store", **kwargs)
+
+
+def named(store: nh.Store, symbol: str, day: date) -> int:
+    """The company that trades, or last traded, under a symbol as of a day."""
+    (company,) = [listing.company for listing in store.companies(day).values() if listing.symbol == symbol]
+    return company
+
+
+def closes(store: nh.Store, company: int, day: date) -> dict[int, float]:
+    """A company's closes as of a day, by the days from the start."""
+    return {(candle.day - HISTORY_START).days: candle.close for candle in store.candles(company, day)}
+
+
+def answers(store: nh.Store, day: date) -> tuple:
+    """Everything a store says as of a day."""
+    listed = store.companies(day)
+    of_each = {c: (store.candles(c, day), store.printed(c, day), store.applied(c, day)) for c in listed}
+    return store.sessions(day), store.index(day), listed, of_each
+
+
+def test_the_history_holds_every_kind_of_action_and_of_link_the_reader_is_tested_on(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+
+    assert store.first == days[0] and store.last == days[-1] and len(store.sessions(days[-1])) == 25
+    assert store_rows(files_dir, "links.csv") == [
+        "date,kind,company,old,new,absorbed",
+        "2011-06-09,list,11,OLDCO,NEWCO,",
+        "2011-06-21,list,10,LATEOLD,LATENEW,15",
+        "2011-06-28,issuer,2,ALOKTEXT,ALOKINDS,",
+        "2011-06-29,isin,12,PHILIPCARB,PCBL,",
+    ]
+    assert [row.split(",")[:8] for row in store_rows(files_dir, "factors.csv")[1:]] == [
+        ["2011-06-14", "2011-06-14", "1", "ACME", "ok", "1/5", "", ""],
+        ["2011-06-15", "2011-06-15", "6", "ETA", "count_test", "1/2", "", ""],
+        ["2011-06-16", "2011-06-16", "13", "UGROCAP", "ok", "", "0.960251046", ""],
+        ["2011-06-17", "2011-06-17", "15", "LATENEW", "ok", "1/2", "", ""],
+        ["2011-06-20", "2011-06-20", "8", "GAMMA", "ok", "", "", "0.8"],
+        ["2011-06-21", "2011-06-21", "4", "DELTA", "ok", "", "", "0.95"],
+        ["2011-06-23", "2011-06-23", "5", "EPSILON", "ok", "", "", "0.9"],
+        ["2011-06-24", "2011-06-24", "14", "ZETA", "ok", "", "", "1.1"],
+        ["2011-06-29", "2011-06-29", "1", "ACME", "ok", "1/2", "", ""],
+        ["2011-06-29", "2011-06-27", "3", "BETA", "ok", "1/2", "", ""],
+        ["2011-06-30", "2011-06-30", "11", "NEWCO", "ok", "1/2", "", ""],
+        ["2011-07-04", "2011-07-04", "10", "LATENEW", "ok", "1/2", "", ""],
+    ]
+    listed = store.companies(days[-1])
+    assert len(listed) == 15 and not {"GOLDBEES", "UGROCAP-RE"} & {listing.symbol for listing in listed.values()}
+    # the same issuer eleven sessions on is another company; ten sessions on it would be the same one
+    assert listed[named(store, "FARTEXT", days[-1])].last == H(16) and listed[16].first == H(31)
+
+
+def test_a_store_cut_at_any_session_answers_as_the_whole_store_does_for_every_day_it_holds(history):
+    """ADR-039's property, for the reader: adding later files never changes what an earlier date is told."""
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    whole_dir = files_dir / "whole"
+    shutil.copytree(files_dir / "store", whole_dir)
+    falls = (nh.SCHEME_FALL, 3.0, None)
+    whole = {fall: nh.Store(whole_dir, scheme_fall=fall) for fall in falls}
+    expected = {(fall, day): answers(whole[fall], day) for fall in falls for day in days}
+    assert expected[10.0, days[-1]] != expected[3.0, days[-1]] != expected[None, days[-1]]
+
+    for cut in days:  # each of its 25 sessions, and each holiday: a store may end on one
+        for fall in falls:
+            store = built_history(files_dir, cut, scheme_fall=fall)
+            assert store.last == cut and (store.name == whole[fall].name) == (cut == days[-1])
+            for day in days:
+                if day <= cut:
+                    assert answers(store, day) == expected[fall, day], (cut, fall, day)
+                else:  # a longer store would know more of that day: a shorter one does not answer for it
+                    with pytest.raises(nh.NotHeld, match="is outside the store"):
+                        store.sessions(day)
+
+
+def test_an_earlier_candle_is_scaled_by_the_factors_that_took_effect_after_it_up_to_the_date_and_no_further(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    acme = named(store, "ACME", days[-1])
+
+    before = store.candles(acme, H(7))
+    assert before == store.printed(acme, H(7)) and {candle.close for candle in before} == {100.0}
+
+    split = store.candles(acme, H(8))  # the split takes effect at this day's open
+    assert [(c.open, c.high, c.low, c.close, c.volume) for c in split[:-1]] == [(20.0, 20.0, 20.0, 20.0, 25000.0)] * 6
+    assert split[-1] == nh.Candle(H(8), 20.0, 21.0, 20.0, 21.0, 5000.0, "ACME", "EQ")  # the day itself, as printed
+    assert store.candles(acme, H(22))[: len(split)] == split  # nothing took effect in between
+
+    bonus = closes(store, acme, H(23))  # and the bonus at this one's
+    assert [bonus[n] for n in (0, 1, 4, 7)] == [pytest.approx(10.0)] * 4 and [bonus[n] for n in (8, 9, 22, 23)] == [
+        10.5
+    ] * 4
+    assert closes(store, acme, days[-1]) == {**bonus, **dict.fromkeys((24, 25, 28, 29, 30, 31, 32), 10.5)}
+    volumes = {(c.day - HISTORY_START).days: c.volume for c in store.candles(acme, H(23))}
+    assert (volumes[0], volumes[8], volumes[22], volumes[23]) == (50000.0, 10000.0, 10000.0, 5000.0)
+    assert [(a.session, a.count, a.price) for a in store.applied(acme, days[-1])] == [
+        (H(8), F(1, 5), 0.2),
+        (H(23), F(1, 2), 0.5),
+    ]
+    assert store.applied(acme, H(22)) == store.applied(acme, days[-1])[:1] and store.applied(acme, H(7)) == []
+
+
+def test_a_rights_issue_scales_the_prices_and_leaves_the_volumes_as_they_were(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    ugro = named(store, "UGROCAP", days[-1])
+
+    assert {c.close for c in store.candles(ugro, H(9))} == {200.0}
+    after = store.candles(ugro, days[-1])
+    assert [c.close for c in after if c.day < H(10)] == [pytest.approx(200 * 0.960251046)] * 8
+    assert [c.close for c in after if c.day >= H(10)] == [192.0] * 17
+    assert {c.volume for c in after} == {5000.0}
+    (made,) = store.applied(ugro, days[-1])
+    assert (made.session, made.count, made.rights, made.scheme, made.price) == (H(10), 1, 0.960251046, 1.0, 0.960251046)
+
+
+@pytest.mark.parametrize(
+    ("fall", "paid_for"),
+    [
+        (nh.SCHEME_FALL, {"GAMMA"}),
+        (3.0, {"GAMMA", "DELTA", "EPSILON"}),
+        (5.0, {"GAMMA", "EPSILON"}),  # DELTA fell 5% and no more
+        (9.99, {"GAMMA", "EPSILON"}),
+        (0.0, {"GAMMA", "DELTA", "EPSILON"}),  # every fall, and still no rise
+        (20.0, set()),  # GAMMA fell 20% and no more
+        (None, set()),
+    ],
+)
+def test_a_scheme_is_paid_for_only_where_the_open_fell_more_than_the_replays_setting(history, fall, paid_for):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1], scheme_fall=fall)
+    was = {"GAMMA": (50.0, 0.8), "DELTA": (100.0, 0.95), "EPSILON": (100.0, 0.9), "ZETA": (100.0, 1.1)}
+
+    for symbol, (close, ratio) in was.items():
+        company = named(store, symbol, days[-1])
+        first = store.candles(company, days[-1])[0]
+        if symbol in paid_for:
+            assert first.close == pytest.approx(close * ratio) and first.volume == 5000.0
+            assert [(a.count, a.rights, a.scheme) for a in store.applied(company, days[-1])] == [(1, 1.0, ratio)]
+        else:  # the fall, or the rise, is left in the price
+            assert first.close == close and store.applied(company, days[-1]) == []
+            assert store.candles(company, days[-1]) == store.printed(company, days[-1])
+
+
+def test_an_action_that_is_not_established_scales_nothing(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    eta = named(store, "ETA", days[-1])
+
+    assert [(f.session, f.status, f.count) for f in store.factors if f.company == eta] == [
+        (H(9), "count_test", F(1, 2))
+    ]
+    assert store.applied(eta, days[-1]) == [] and store.candles(eta, days[-1]) == store.printed(eta, days[-1])
+    assert {c.close for c in store.candles(eta, days[-1])} == {80.0}
+
+
+def test_a_record_that_waits_for_its_company_scales_nothing_until_the_session_it_takes_effect_on(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    beta = named(store, "BETA", days[-1])
+
+    for n in (21, 22):  # the ex-date and the day after: BETA does not trade
+        assert {c.close for c in store.candles(beta, H(n))} == {200.0} and store.applied(beta, H(n)) == []
+        assert store.companies(H(n))[beta] == nh.Listing(beta, "BETA", "EQ", H(0), H(18))
+    after = closes(store, beta, H(23))
+    assert {after[n] for n in range(19) if n in after} == {100.0} and after[23] == 102.0
+    assert [a.session for a in store.applied(beta, H(23))] == [H(23)]
+
+
+def test_a_renamed_company_is_one_series_of_candles_under_the_symbols_it_carried(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    company = named(store, "NEWCO", days[-1])
+
+    assert store.companies(H(2))[company] == nh.Listing(company, "OLDCO", "EQ", H(0), H(2))
+    assert store.companies(H(3))[company] == nh.Listing(company, "NEWCO", "EQ", H(0), H(3))
+    assert store.companies(H(5))[company] == nh.Listing(company, "NEWCO", "EQ", H(0), H(4))  # a Saturday
+    rows = store.candles(company, days[-1])
+    assert [c.symbol for c in rows[:4]] == ["OLDCO", "OLDCO", "OLDCO", "NEWCO"]
+    assert {c.close for c in rows if c.day < H(24)} == {30.0} and {c.close for c in rows if c.day >= H(24)} == {30.0}
+    assert {c.close for c in store.candles(company, H(23))} == {60.0}  # the split has not come
+    for symbol, last in (("PCBL", "PHILIPCARB"), ("ALOKINDS", "ALOKTEXT")):
+        one = named(store, symbol, days[-1])
+        assert store.printed(one, days[-1])[0].symbol == last and store.companies(H(18))[one].symbol == last
+
+
+def test_before_a_links_date_the_two_are_two_companies_and_from_it_one_whose_actions_scale_the_candles_of_both(history):
+    """LATENEW trades from 2011-06-15 under an id of its own; NSE's list joins it to LATEOLD on 2011-06-21."""
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    old, new = 10, 15
+
+    # until the link's date: two companies, and the new one's bonus is the new one's alone
+    for n in (11, 14):
+        listed = store.companies(H(n))
+        assert listed[old] == nh.Listing(old, "LATEOLD", "EQ", H(0), H(4)) and listed[new].symbol == "LATENEW"
+        assert store.heir(new, H(n)) == new and store.heir(old, H(n)) == old
+        assert closes(store, old, H(n)) == dict.fromkeys(range(5), 300.0) and store.applied(old, H(n)) == []
+        assert {n: close for n, close in closes(store, new, H(n)).items() if n < 11} == {9: 150.0, 10: 150.0}
+        assert [a.session for a in store.applied(new, H(n))] == [H(11)]
+
+    # from it: one company under the old one's id, and the bonus scales the old symbol's candles too
+    joined = store.companies(H(15))
+    assert new not in joined and joined[old] == nh.Listing(old, "LATENEW", "EQ", H(0), H(15))
+    assert store.heir(new, H(15)) == old and store.heir(old, H(15)) == old
+    as_one = store.candles(old, H(15))
+    assert [(c.day, c.symbol) for c in as_one[:6]] == [*((H(n), "LATEOLD") for n in range(5)), (H(9), "LATENEW")]
+    assert {c.close for c in as_one} == {150.0} and {c.volume for c in as_one if c.day < H(11)} == {10000.0}
+    assert [c.close for c in store.printed(old, H(15))] == [300.0] * 7 + [150.0, 150.0, 150.0]
+    assert [(a.session, a.company) for a in store.applied(old, H(15))] == [(H(11), new)]
+    with pytest.raises(nh.NotHeld, match=f"company {new} is part of company {old} from 2011-06-21"):
+        store.candles(new, H(15))
+    with pytest.raises(nh.NotHeld, match="is part of company"):
+        store.applied(new, days[-1])
+
+    # and a later action of the one company scales them all
+    assert {c.close for c in store.candles(old, days[-1])} == {75.0}
+    assert [(a.session, a.company) for a in store.applied(old, days[-1])] == [(H(11), new), (H(28), old)]
+    assert {c.volume for c in store.candles(old, days[-1]) if c.day < H(11)} == {20000.0}
+
+
+def test_a_joined_company_is_listed_from_the_first_day_of_any_of_its_files_under_the_symbol_of_its_last_candle(
+    history,
+):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    # as if the company had not traded since the link: its last candle is then in the file of the id taken in
+    keep = lambda text: "".join(line for line in text.splitlines(keepends=True) if "LATENEW" not in line)  # noqa: E731
+    store = nh.Store(resigned(files_dir / "store", "candles/10.csv", keep))
+
+    assert store.companies(H(20))[10] == nh.Listing(10, "LATENEW", "EQ", H(0), H(14))
+    assert [c.day for c in store.printed(10, H(20))] == [H(n) for n in (0, 1, 2, 3, 4, 9, 10, 11, 14)]
+
+
+def test_the_sessions_and_the_index_are_those_up_to_the_date_and_a_holiday_knows_what_the_day_before_knew(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+
+    assert store.sessions(H(0)) == [H(0)] and store.sessions(H(4)) == [H(n) for n in range(5)]
+    assert store.sessions(H(6)) == store.sessions(H(4)) and store.sessions(H(7))[-1] == H(7)
+    assert store.index(H(6)) == [
+        (H(n), nh.IndexRow("S&P CNX Nifty", 5200.9, 5238.45, 5167.1, 5232.2)) for n in range(5)
+    ]
+    assert answers(store, H(6)) == answers(store, H(4))
+    assert len(store.companies(H(0))) == 14 and len(store.companies(H(9))) == 15  # LATENEW comes with an id of its own
+    assert len(store.companies(H(15))) == 14 and len(store.companies(H(31))) == 15  # joined; then FARINDS
+
+
+def test_a_store_that_ends_on_a_holiday_answers_for_it_and_for_no_day_after(history):
+    files_dir, days = history
+    store = built_history(files_dir, H(27))  # a Sunday, after a Saturday
+
+    assert store.last == H(27) and store.sessions(H(27))[-1] == H(25)
+    assert answers(store, H(27)) == answers(store, H(26)) == answers(store, H(25))
+    with pytest.raises(nh.NotHeld, match="2011-07-04 is outside the store, which holds 2011-06-06 to 2011-07-03"):
+        store.companies(H(28))
+
+
+def test_the_reader_refuses_a_date_outside_the_store_and_a_company_it_does_not_hold(history):
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+
+    for ask in (store.sessions, store.index, store.companies):
+        for day in (days[0] - timedelta(days=1), days[-1] + timedelta(days=1)):
+            with pytest.raises(nh.NotHeld, match="is outside the store, which holds 2011-06-06 to 2011-07-08"):
+                ask(day)
+    for ask in (store.candles, store.printed, store.applied, store.heir):
+        with pytest.raises(nh.NotHeld, match="is outside the store"):
+            ask(1, days[-1] + timedelta(days=1))
+        with pytest.raises(nh.NotHeld, match="the store holds no company 17"):
+            ask(17, days[-1])
+        with pytest.raises(nh.NotHeld, match="the store holds no company 0"):
+            ask(0, days[-1])
+    assert store.candles(16, H(30)) == [] and 16 not in store.companies(H(30))  # FARINDS has not traded yet
+
+
+def resigned(store_dir: Path, name: str, change) -> Path:
+    """A store with one file changed and its manifest written again: what another builder might have made."""
+    path = store_dir / name
+    path.write_text(change(path.read_text()))
+    nh.write_manifest(store_dir, nh.MadeFrom())
+    return store_dir
+
+
+def test_the_reader_reads_only_a_store_of_its_builders_version_whose_files_are_those_its_manifest_names(history):
+    files_dir, days = history
+    store_dir = files_dir / "store"
+    name = built_history(files_dir, days[-1]).name
+    assert name == sha((store_dir / "manifest.json").read_bytes())
+
+    (store_dir / "candles" / "1.csv").write_text(
+        (store_dir / "candles" / "1.csv").read_text().replace("100.00", "100.01")
+    )
+    store = nh.Store(store_dir)  # the candle files are read as they are asked for
+    assert store.candles(9, days[-1])
+    with pytest.raises(nh.Unreadable, match=r"candles/1.csv is not the file the store's manifest names: build again"):
+        store.candles(1, days[-1])
+    with pytest.raises(nh.Unreadable, match="is not the file the store's manifest names"):
+        nh.Store(store_dir).companies(days[-1])
+
+    built_history(files_dir, days[-1])
+    (store_dir / "factors.csv").write_text((store_dir / "factors.csv").read_text().replace("1/5", "1/4"))
+    with pytest.raises(nh.Unreadable, match=r"factors.csv is not the file the store's manifest names"):
+        nh.Store(store_dir)
+
+    built_history(files_dir, days[-1])
+    manifest_path = store_dir / "manifest.json"
+    whole = manifest_path.read_text()
+    unnamed = json.loads(whole)
+    del unnamed["files"]["links.csv"]  # a file beside the store's own, which its manifest does not name
+    manifest_path.write_text(json.dumps(unnamed))
+    with pytest.raises(nh.Unreadable, match=r"links.csv is not the file the store's manifest names"):
+        nh.Store(store_dir)
+    manifest_path.write_text(whole)
+    assert nh.Store(store_dir).name == name
+    manifest_path.write_text(manifest_path.read_text().replace('"builder": 1', '"builder": 2'))
+    with pytest.raises(nh.Unreadable, match="was built by builder 2 and this reader reads 1: build again"):
+        nh.Store(store_dir)
+    manifest_path.write_text("{}")
+    with pytest.raises(nh.Unreadable, match="is not a store's manifest"):
+        nh.Store(store_dir)
+    manifest_path.unlink()
+    with pytest.raises(nh.Unreadable, match="is not a store's manifest"):
+        nh.Store(store_dir)
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "said"),
+    [
+        ("factors.csv", ",ok,1/5,", ",fine,1/5,", "'fine' is no status of an action"),
+        ("factors.csv", ",ok,1/5,", ",ok,0/5,", "a factor of company 1 on 2011-06-14 is not above zero"),
+        ("factors.csv", ",ok,1/5,", ",ok,-1/5,", "is not above zero"),
+        ("factors.csv", ",ok,1/5,", ",ok,1/0,", "'1/0' of company '1' does not read"),
+        ("factors.csv", ",ok,1/5,", ",ok,a fifth,", "'a fifth' of company '1' does not read"),
+        ("factors.csv", ",0.8,", ",0,", "a factor of company 8 on 2011-06-20 is not above zero"),
+        ("factors.csv", ",0.960251046,", ",-0.96,", "a factor of company 13 on 2011-06-16 is not above zero"),
+        ("factors.csv", ",0.8,", ",a fall,", "scheme is 'a fall'"),
+        ("factors.csv", ",0.8,", ",nan,", "a factor of company 8 on 2011-06-20 is not above zero"),
+        ("factors.csv", ",0.8,", ",inf,", "a factor of company 8 on 2011-06-20 is not above zero"),
+        ("factors.csv", "2011-06-14,2011-06-14,1,", "14-06-2011,2011-06-14,1,", "'14-06-2011' is not a date"),
+        ("factors.csv", "session,ex_date,", "day,ex_date,", "its columns are not session, ex_date, company"),
+        ("links.csv", ",LATENEW,15", ",LATENEW,fifteen", "links.csv: a company's id does not read"),
+        ("links.csv", "date,kind,", "day,kind,", "its columns are not date, kind, company, old, new, absorbed"),
+        (
+            "coverage.csv",
+            "2011-06-06,session,kept,index",
+            "2011-06-06,session,kept,found",
+            "'found' is not what a file was",
+        ),
+        (
+            "coverage.csv",
+            "2011-06-07,session,kept,index\n",
+            "",
+            "index.csv and coverage.csv do not hold the same sessions",
+        ),
+        ("index.csv", ",5232.20,S&P CNX Nifty\n2011-06-07", ",high,S&P CNX Nifty\n2011-06-07", "close is 'high'"),
+        ("index.csv", "2011-06-06,", "2011-06-05,", "index.csv and coverage.csv do not hold the same sessions"),
+    ],
+)
+def test_a_table_of_the_store_that_does_not_read_is_refused_and_never_read_around(history, name, old, new, said):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    path = files_dir / "store" / name
+    assert path.read_text().count(old) >= 1
+
+    with pytest.raises(nh.Unreadable, match=said):
+        nh.Store(resigned(files_dir / "store", name, lambda text: text.replace(old, new, 1)))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("2011-06-08,", "2011-06-07,", "candles/9.csv: 2011-06-07 is not after the row before it"),
+        ("2011-06-08,", "2011-06-06,", "2011-06-06 is not after the row before it"),
+        ("2011-06-08,", "8 June,", "'8 June' is not a date"),
+        ("2011-06-08,1500.00", "2011-06-08,fifteen", "open is 'fifteen'"),
+        ("date,open,", "day,open,", "its columns are not date, open, high, low, close, volume, symbol, series"),
+    ],
+)
+def test_a_candle_file_that_does_not_read_is_refused_when_its_company_is_asked_for(history, old, new, said):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    store = nh.Store(resigned(files_dir / "store", "candles/9.csv", lambda text: text.replace(old, new, 1)))
+
+    assert store.candles(1, days[-1])  # another company's file reads
+    with pytest.raises(nh.Unreadable, match=said):
+        store.candles(9, days[-1])
+
+
+def test_two_candles_of_one_day_for_a_company_and_one_a_link_took_into_it_are_refused(history):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    # as if LATEOLD had traded on 2011-06-15, the first session of LATENEW under its own id
+    extra = "2011-06-10,300.00,300.00,300.00,300.00,5000,LATEOLD,EQ\n"
+    add = lambda text: text.replace(extra, extra + extra.replace("2011-06-10", "2011-06-15"))  # noqa: E731
+    store = nh.Store(resigned(files_dir / "store", "candles/10.csv", add))
+
+    assert len(store.candles(10, H(14))) == 6  # two companies still: each has its own candle of the day
+    with pytest.raises(nh.Unreadable, match="company 10 and one a link took into it both hold a candle of 2011-06-15"):
+        store.candles(10, H(15))
+
+
+def test_a_link_that_takes_a_company_into_itself_is_refused(history):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    loop = lambda text: text + "2011-06-22,list,15,LATENEW,LATEOLD,10\n"  # noqa: E731
+    store = nh.Store(resigned(files_dir / "store", "links.csv", loop))
+
+    assert store.heir(15, H(15)) == 10
+    with pytest.raises(nh.Unreadable, match="links.csv: company 1[05] is taken into itself"):
+        store.heir(15, H(16))
+
+
+def factor(status="ok", count=None, rights=None, scheme=None) -> nh.Factor:
+    return nh.Factor(D(1), 7, "ACME", status, count, rights, scheme, 100.0, 200.0, D(0))
+
+
+@pytest.mark.parametrize(
+    ("row", "fall", "made"),
+    [
+        (factor(count=F(1, 5)), 10.0, (F(1, 5), 1.0, 1.0)),
+        (factor(rights=0.96), 10.0, (1, 0.96, 1.0)),
+        (factor(count=F(1, 2), rights=0.96, scheme=0.8), 10.0, (F(1, 2), 0.96, 0.8)),
+        (factor(scheme=0.8), 10.0, (1, 1.0, 0.8)),
+        (factor(scheme=0.8999999999), 10.0, (1, 1.0, 0.8999999999)),
+        (factor(scheme=0.9), 10.0, None),  # 10% and no more: left in the price
+        (factor(scheme=0.95), 10.0, None),
+        (factor(scheme=0.95), 3.0, (1, 1.0, 0.95)),
+        (factor(scheme=0.97), 3.0, None),
+        (factor(scheme=0.975), 2.5, None),
+        (factor(scheme=0.9749), 2.5, (1, 1.0, 0.9749)),
+        (factor(scheme=0.9999), 0.0, (1, 1.0, 0.9999)),
+        (factor(scheme=1.0), 0.0, None),
+        (factor(scheme=1.1), 0.0, None),  # a rise: shares were cancelled, and the record does not say how many
+        (factor(scheme=0.5), None, None),
+        (factor(count=F(1, 2), scheme=0.95), 10.0, (F(1, 2), 1.0, 1.0)),  # the bonus, and the fall left in the price
+        (factor(count=F(1, 2), scheme=1.2), 10.0, (F(1, 2), 1.0, 1.0)),
+        (factor(rights=0.96, scheme=0.5), None, (1, 0.96, 1.0)),
+        (factor(), 10.0, None),  # a rights issue at or above the close: established, and nothing to apply
+        (factor("count_test", count=F(1, 2)), 10.0, None),
+        (factor("conflict", rights=0.96, scheme=0.5), 10.0, None),
+        (factor("no_face_value", count=F(1, 2)), 10.0, None),
+        (factor("wording", scheme=0.5), 0.0, None),
+    ],
+)
+def test_a_replay_applies_of_an_action_what_is_established_and_a_scheme_only_past_its_fall(row, fall, made):
+    got = nh.applied(row, fall)
+    assert (None if got is None else (got.count, got.rights, got.scheme)) == made
+    if got is not None:
+        assert (got.session, got.company) == (D(1), 7)
+        assert got.price == float(got.count) * got.rights * got.scheme
+
+
+def test_every_status_but_ok_applies_nothing_and_the_default_fall_is_the_decisions_ten_per_cent():
+    for status in get_args(nh.ActionStatus):
+        made = nh.applied(factor(status, count=F(1, 2), rights=0.9, scheme=0.5))
+        assert (made is None) == (status != "ok")
+    assert nh.SCHEME_FALL == 10.0 and nh.applied(factor(scheme=0.85)) == nh.applied(factor(scheme=0.85), 10.0)
+    for bad in (-1.0, 100.0, 250.0):
+        with pytest.raises(ValueError, match="a scheme fall is a percentage from 0 up to 100"):
+            nh.applied(factor(scheme=0.5), bad)
+        with pytest.raises(ValueError, match="a scheme fall is a percentage from 0 up to 100"):
+            nh.Store(Path("no such store"), scheme_fall=bad)  # said before anything is read

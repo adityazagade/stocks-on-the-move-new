@@ -10,7 +10,9 @@ calendar, ``coverage.csv``, which says for each day whether it was a session,
 a holiday or a gap; ``index.csv``, the NIFTY 50 as the exchange printed it;
 the companies, their links and the factors of their corporate actions; and
 each company's candles, unadjusted; and ``manifest.json``, a digest of each of
-those files and of the tables the build was given.
+those files and of the tables the build was given. ``Store`` reads a store
+back as of a date: the companies, the sessions and each company's candles on
+that date's share basis, from nothing of a later day.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
@@ -23,9 +25,11 @@ and writes a cache that can be fetched again.
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import hashlib
 import io
+import itertools
 import json
 import logging
 import math
@@ -35,6 +39,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from array import array
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -1285,6 +1290,7 @@ PURPOSE_WIDTH = 25  # the characters NSE prints of a record's wording
 RECORD_TAIL = ["RECORD_DT", "BC_STRT_DT", "BC_END_DT", "EX_DT", "ND_STRT_DT", "ND_END_DT", "PURPOSE"]
 COUNT_BAND = 0.20  # the widest daily price band: how far an open may lie from the count factor
 REDATED_WITHIN = 60  # days between two ex-dates of one record given a new date
+SCHEME_FALL = 10.0  # per cent: how far below the rebased close an open must lie for a replay to pay for a scheme
 
 
 @dataclass(frozen=True)
@@ -2133,6 +2139,398 @@ def build(
     fresh.replace(store)
     (files_dir / REFUSED_FILE).unlink(missing_ok=True)
     return replace(found_out, written=True, manifest=manifest)
+
+
+# ── the store, read as of a date ─────────────────────────────────────────────
+
+
+class NotHeld(LookupError):
+    """A question a store cannot answer: a date outside its range, or a company it does not hold on that date."""
+
+
+@dataclass(frozen=True)
+class Candle:
+    """One session of one company: as the exchange printed it, or on the share basis of a later date."""
+
+    day: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    symbol: str
+    series: str
+
+
+@dataclass(frozen=True)
+class Listing:
+    """A company as of a date: its first session, its last by then, and the symbol and series of that last one."""
+
+    company: int
+    symbol: str
+    series: str
+    first: date
+    last: date
+
+
+@dataclass(frozen=True)
+class Factor:
+    """A row of ``factors.csv`` as it is read back: an action, what was established of it, and what it was tested on."""
+
+    session: date
+    company: int
+    symbol: str
+    status: str
+    count: Fraction | None
+    rights: float | None
+    scheme: float | None
+    open: float
+    last_close: float
+    last_session: date
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What a replay applies of one action. A factor it has none of, or passes over, is 1."""
+
+    session: date
+    company: int
+    count: Fraction  # the shares held are divided by it, and so is an earlier volume
+    rights: float
+    scheme: float
+
+    @property
+    def price(self) -> float:
+        """What every earlier price is multiplied by."""
+        return float(self.count) * self.rights * self.scheme
+
+
+def _a_fall(scheme_fall: float | None) -> None:
+    if scheme_fall is not None and not 0 <= scheme_fall < 100:
+        raise ValueError(f"a scheme fall is a percentage from 0 up to 100, or None for no scheme: {scheme_fall}")
+
+
+def applied(factor: Factor, scheme_fall: float | None = SCHEME_FALL) -> Applied | None:
+    """What a replay applies of an action of the store; ``None`` where it applies nothing.
+
+    Nothing of an action that is not ``ok``. Of one that is: its count
+    factor, its rights factor, and its scheme ratio only where the open fell
+    more than ``scheme_fall`` per cent below the rebased close. A smaller
+    fall is left in the price and a rise changes nothing: the store keeps the
+    ratio for every scheme record, so ``ok`` does not say "apply it".
+    ``scheme_fall`` of ``None`` pays for no scheme (ADR-039, "Adjustments
+    need a record").
+    """
+    _a_fall(scheme_fall)
+    if factor.status != "ok":
+        return None
+    paid_for = factor.scheme is not None and scheme_fall is not None and factor.scheme < (100 - scheme_fall) / 100
+    made = Applied(
+        factor.session,
+        factor.company,
+        Fraction(1) if factor.count is None else factor.count,
+        1.0 if factor.rights is None else factor.rights,
+        factor.scheme if paid_for and factor.scheme is not None else 1.0,
+    )
+    return None if (made.count, made.rights, made.scheme) == (1, 1.0, 1.0) else made
+
+
+@dataclass
+class _Printed:
+    """One candle file in columns: the days as ordinals, the prices, and from which row each symbol and series holds."""
+
+    days: array[int] = field(default_factory=lambda: array("l"))
+    open: array[float] = field(default_factory=lambda: array("d"))
+    high: array[float] = field(default_factory=lambda: array("d"))
+    low: array[float] = field(default_factory=lambda: array("d"))
+    close: array[float] = field(default_factory=lambda: array("d"))
+    volume: array[float] = field(default_factory=lambda: array("d"))
+    spells: list[tuple[int, str, str]] = field(default_factory=list)
+
+    def named(self, row: int) -> tuple[str, str]:
+        """The symbol and series of a row."""
+        _, symbol, series = self.spells[bisect.bisect_right(self.spells, row, key=lambda spell: spell[0]) - 1]
+        return symbol, series
+
+
+class Store:
+    """A store as a replay of a date may read it: nothing of a later day (ADR-039, "Prices as of the replay date").
+
+    Every question names the date it is asked as of. The answer is made from
+    the candles, links and actions up to that date and from nothing after
+    it, so a store that ends there and one that goes on answer alike. A date
+    outside the store's range is refused: past its end a longer store would
+    know more.
+
+    Candles come on the asking date's share basis. An earlier candle's
+    prices are multiplied by the factors of the actions that took effect
+    after it, up to the date; its volume is divided by their count factors
+    alone. A candle of the date itself is as printed.
+
+    A company that a link took into another is, from the link's date, part
+    of that other: one series of candles, and each one's actions scale the
+    earlier candles of both. Before that date they are two companies.
+
+    Each file is checked against the manifest as it is read, so the store's
+    name stands for what was read.
+    """
+
+    def __init__(self, directory: Path, *, scheme_fall: float | None = SCHEME_FALL) -> None:
+        _a_fall(scheme_fall)
+        self._directory = Path(directory)
+        path = self._directory / MANIFEST_FILE
+        try:
+            body = path.read_bytes()
+            manifest = json.loads(body)
+            builder, self._digests = manifest["builder"], dict(manifest["files"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise Unreadable(f"{path} is not a store's manifest: {brief(exc)}") from None
+        if builder != BUILDER_VERSION:
+            raise Unreadable(
+                f"{self._directory} was built by builder {builder} and this reader reads {BUILDER_VERSION}: build again"
+            )
+        self.name = hashlib.sha256(body).hexdigest()  # what a result names its store by
+        self.scheme_fall = scheme_fall
+
+        try:
+            calendar = [
+                coverage_row(_iso(raw["day"], COVERAGE_FILE), _PRICE_FOUND[raw["price"]], _BUNDLE_FOUND[raw["bundle"]])
+                for raw in self._table(COVERAGE_FILE, COVERAGE_COLUMNS)
+            ]
+        except KeyError as exc:
+            raise Unreadable(
+                f"{self._directory / COVERAGE_FILE}: {exc.args[0]!r} is not what a file was found as"
+            ) from None
+        if not calendar:
+            raise Unreadable(f"{self._directory / COVERAGE_FILE} holds no day")
+        self.first, self.last = calendar[0].day, calendar[-1].day
+        self._sessions = [row.day for row in calendar if row.state == "session"]
+        self._index = [
+            (
+                _iso(raw["date"], INDEX_FILE),
+                IndexRow(
+                    raw["name"], *(_number(raw[name], name, INDEX_FILE) for name in ("open", "high", "low", "close"))
+                ),
+            )
+            for raw in self._table(INDEX_FILE, INDEX_COLUMNS)
+        ]
+        if [day for day, _ in self._index] != self._sessions:
+            raise Unreadable(f"{self._directory}: {INDEX_FILE} and {COVERAGE_FILE} do not hold the same sessions")
+        # each company a link took into another: from which date, and into which
+        try:
+            self._taken = {
+                int(raw["absorbed"]): (_iso(raw["date"], LINKS_FILE), int(raw["company"]))
+                for raw in self._table(LINKS_FILE, LINK_COLUMNS)
+                if raw["absorbed"]
+            }
+        except ValueError:
+            raise Unreadable(f"{self._directory / LINKS_FILE}: a company's id does not read") from None
+        self._applied: dict[int, list[Applied]] = {}
+        self.factors = [_factor(raw) for raw in self._table(FACTORS_FILE, FACTOR_COLUMNS)]
+        for factor in self.factors:
+            made = applied(factor, scheme_fall)
+            if made is not None:
+                self._applied.setdefault(made.company, []).append(made)
+        prefix = CANDLES_DIR + "/"
+        self._ids = sorted(int(name[len(prefix) : -len(".csv")]) for name in self._digests if name.startswith(prefix))
+        self._held = frozenset(self._ids)
+        self._printed: dict[int, _Printed] = {}
+
+    # ── reading ──
+
+    def _text(self, name: str) -> str:
+        """A file of the store, checked against the digest its manifest gives for it."""
+        path = self._directory / name
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            raise Unreadable(f"{path}: {brief(exc)}") from None
+        if hashlib.sha256(body).hexdigest() != self._digests.get(name):
+            raise Unreadable(f"{path} is not the file the store's manifest names: build again")
+        return body.decode()
+
+    def _table(self, name: str, columns: Sequence[str]) -> list[dict[str, str]]:
+        reader = csv.DictReader(io.StringIO(self._text(name), newline=""))
+        if tuple(reader.fieldnames or ()) != tuple(columns):
+            raise Unreadable(f"{self._directory / name}: its columns are not {', '.join(columns)}")
+        return list(reader)
+
+    def _candles_of(self, company: int) -> _Printed:
+        """A company's candle file in columns, read once."""
+        if company not in self._printed:
+            name = f"{CANDLES_DIR}/{company}.csv"
+            printed = _Printed()
+            for raw in self._table(name, CANDLE_COLUMNS):
+                day = _iso(raw["date"], name).toordinal()
+                if printed.days and day <= printed.days[-1]:
+                    raise Unreadable(f"{self._directory / name}: {raw['date']} is not after the row before it")
+                if not printed.spells or printed.spells[-1][1:] != (raw["symbol"], raw["series"]):
+                    printed.spells.append((len(printed.days), raw["symbol"], raw["series"]))
+                printed.days.append(day)
+                for column in ("open", "high", "low", "close", "volume"):
+                    getattr(printed, column).append(_number(raw[column], column, name))
+            self._printed[company] = printed
+        return self._printed[company]
+
+    # ── who a company is on a date ──
+
+    def _within(self, as_of: date) -> None:
+        if not self.first <= as_of <= self.last:
+            raise NotHeld(f"{as_of} is outside the store, which holds {self.first} to {self.last}")
+
+    def heir(self, company: int, as_of: date) -> int:
+        """The company that carries ``company`` as of a date: itself, until a link takes it into another."""
+        self._within(as_of)
+        if company not in self._held:
+            raise NotHeld(f"the store holds no company {company}")
+        passed: set[int] = set()
+        while company in self._taken and self._taken[company][0] <= as_of:
+            if company in passed:
+                raise Unreadable(f"{self._directory / LINKS_FILE}: company {company} is taken into itself")
+            passed.add(company)
+            company = self._taken[company][1]
+        return company
+
+    def _members(self, company: int, as_of: date) -> list[int]:
+        """The ids whose candles are this company's as of a date: its own, and each one a link has taken into it."""
+        if (heir := self.heir(company, as_of)) != company:
+            raise NotHeld(f"company {company} is part of company {heir} from {self._taken[company][0]}")
+        return [
+            company,
+            *(gone for gone in sorted(self._taken) if gone != company and self.heir(gone, as_of) == company),
+        ]
+
+    def _rows(self, company: int, as_of: date) -> list[tuple[_Printed, int]]:
+        """The company's candles up to a date, in date order: each as the file that holds it and its row there."""
+        end = as_of.toordinal()
+        parts = [
+            (printed, bisect.bisect_right(printed.days, end))
+            for printed in map(self._candles_of, self._members(company, as_of))
+        ]
+        if len(parts) == 1:
+            return [(parts[0][0], row) for row in range(parts[0][1])]
+        rows = sorted(((printed.days[row], n, row) for n, (printed, upto) in enumerate(parts) for row in range(upto)))
+        for (day, _, _), (after, _, _) in itertools.pairwise(rows):
+            if day == after:
+                raise Unreadable(
+                    f"{self._directory}: company {company} and one a link took into it both hold a candle of "
+                    f"{date.fromordinal(day)}"
+                )
+        return [(parts[n][0], row) for _, n, row in rows]
+
+    # ── what a replay asks ──
+
+    def sessions(self, as_of: date) -> list[date]:
+        """The sessions up to a date."""
+        self._within(as_of)
+        return self._sessions[: bisect.bisect_right(self._sessions, as_of)]
+
+    def index(self, as_of: date) -> list[tuple[date, IndexRow]]:
+        """The NIFTY 50 of each session up to a date, as the exchange printed it."""
+        return self._index[: len(self.sessions(as_of))]
+
+    def companies(self, as_of: date) -> dict[int, Listing]:
+        """Each company that has traded by a date, by its id. One a link has taken into another is part of that one."""
+        self._within(as_of)
+        end, found = as_of.toordinal(), {}
+        for company in self._ids:
+            if self.heir(company, as_of) != company:
+                continue
+            spans = []
+            for printed in map(self._candles_of, self._members(company, as_of)):
+                if upto := bisect.bisect_right(printed.days, end):
+                    spans.append((printed.days[upto - 1], printed.days[0], printed.named(upto - 1)))
+            if spans:
+                last, _, (symbol, series) = max(spans)
+                first = min(first for _, first, _ in spans)
+                found[company] = Listing(company, symbol, series, date.fromordinal(first), date.fromordinal(last))
+        return found
+
+    def applied(self, company: int, as_of: date) -> list[Applied]:
+        """What took effect for a company up to a date, in order: its own actions and those of each id taken into it."""
+        made = [made for member in self._members(company, as_of) for made in self._applied.get(member, ())]
+        return sorted((one for one in made if one.session <= as_of), key=lambda one: (one.session, one.company))
+
+    def printed(self, company: int, as_of: date) -> list[Candle]:
+        """A company's candles up to a date as the exchange printed them: what its rupee turnover is read from."""
+        return [
+            Candle(
+                date.fromordinal(printed.days[row]),
+                printed.open[row],
+                printed.high[row],
+                printed.low[row],
+                printed.close[row],
+                printed.volume[row],
+                *printed.named(row),
+            )
+            for printed, row in self._rows(company, as_of)
+        ]
+
+    def candles(self, company: int, as_of: date) -> list[Candle]:
+        """A company's candles up to a date, on that date's share basis."""
+        actions = self.applied(company, as_of)
+        took_effect = [made.session.toordinal() for made in actions]
+        # what a candle before each action is scaled by: the factors of that action and of every one after it
+        price, count = [1.0], [Fraction(1)]
+        for made in reversed(actions):
+            price.append(price[-1] * made.price)
+            count.append(count[-1] * made.count)
+        price.reverse()
+        shares = [float(factor) for factor in reversed(count)]
+        candles = []
+        for printed, row in self._rows(company, as_of):
+            behind = bisect.bisect_right(took_effect, printed.days[row])  # the actions this candle already shows
+            by, per = price[behind], shares[behind]
+            candles.append(
+                Candle(
+                    date.fromordinal(printed.days[row]),
+                    printed.open[row] * by,
+                    printed.high[row] * by,
+                    printed.low[row] * by,
+                    printed.close[row] * by,
+                    printed.volume[row] / per,
+                    *printed.named(row),
+                )
+            )
+        return candles
+
+
+def _iso(text: str, where: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise Unreadable(f"{where}: {text!r} is not a date") from None
+
+
+def _factor(raw: Mapping[str, str]) -> Factor:
+    """A row of ``factors.csv``, read back."""
+    where = FACTORS_FILE
+
+    def number(name: str) -> float | None:
+        return _number(raw[name], name, where) if raw[name] else None
+
+    if raw["status"] not in get_args(ActionStatus):
+        raise Unreadable(f"{where}: {raw['status']!r} is no status of an action")
+    try:
+        count = Fraction(raw["count"]) if raw["count"] else None
+        company = int(raw["company"])
+    except (ValueError, ZeroDivisionError):
+        raise Unreadable(f"{where}: {raw['count']!r} of company {raw['company']!r} does not read") from None
+    rights, scheme = number("rights"), number("scheme")
+    if any(value is not None and not (value > 0 and math.isfinite(value)) for value in (count, rights, scheme)):
+        raise Unreadable(f"{where}: a factor of company {company} on {raw['session']} is not above zero")
+    return Factor(
+        _iso(raw["session"], where),
+        company,
+        raw["symbol"],
+        raw["status"],
+        count,
+        rights,
+        scheme,
+        _number(raw["open"], "open", where),
+        _number(raw["last_close"], "last_close", where),
+        _iso(raw["last_session"], where),
+    )
 
 
 def too_recent(files_dir: Path, start: date, end: date) -> list[date]:

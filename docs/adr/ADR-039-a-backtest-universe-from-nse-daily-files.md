@@ -307,6 +307,15 @@ to make it, and none unmakes it.
   date of one that failed its test, a link, the index's prices for
   a session whose bundle the archive lacks. Each row names its
   source.
+- **A record of the owner's** is the row for three of those: the
+  factor NSE's records miss, the late record and the true date. It
+  is written in the wording NSE's record would carry. It takes
+  effect at the open of its date and on no later session, and is
+  put to the count test as any record. On that session its ratio
+  stands over NSE's ratios of its kind, where two would be a
+  conflict. A record of NSE's that says the same within 60 days,
+  for that date or another, makes no action, whether or not the
+  owner's then makes one.
 - **Dividends** are left in the price.
 - **No factor is read from a close, or from a later session.**
 
@@ -1685,8 +1694,92 @@ Suite: 1,053 pass, 53 of them new. Fifty-five faults put into the
 owner's record one at a time each fail a test, and the 39 of the
 price paid and the 82 of the third part still do.
 
-With this part every table of the store is built. Step 4, the
-reader of candles as of a date, is next.
+With this part every table of the store is built. The owner has
+since accepted the four rules of the owner's record that went
+beyond the Decision; they are in it now, and under Notes.
+
+**Step 4: the store, read as of a date.** `Store` in
+`nse_history.py` reads a store back for a replay. Every question
+names the date it is asked as of, and the answer is made from
+nothing after it.
+
+- **What it answers**: the sessions and the NIFTY 50 up to a date;
+  the companies that have traded by it, each with its first and
+  last session and the symbol and series of the last; a company's
+  candles as printed and on the date's share basis; and the
+  actions applied to reach that basis.
+- **The basis**: a candle's prices are multiplied by the factors of
+  the actions whose session lies after it and on or before the
+  date. Its volume is divided by their count factors alone. The
+  session an action took effect on is what counts, not its
+  ex-date. A candle of the date itself is as printed.
+- **What is applied of an action** is one function, for step 6 to
+  share. Nothing unless it is `ok`. The count and the rights
+  factor. The scheme ratio only where it lies below 1 less the
+  replay's setting, 10% by default. At the setting itself, above
+  it, for a rise, or with the setting off, the ratio is passed
+  over and the rest of the action stands.
+- **A link that took one id into another** joins the two from its
+  date: one series of candles, and each one's actions scale the
+  earlier candles of both. Before that date they are two
+  companies. From it the id taken in is refused, and the reader
+  says which company carries it. The owner's files hold no such
+  link; the fixture does.
+- **A date outside the store is refused.** Past its end a longer
+  store would know more of that day. A store may end on a holiday
+  and answers for it.
+- **Beyond the Decision, and this build's**: the reader checks
+  each file against the manifest as it reads it, and refuses one
+  that differs and a store of another builder's version. It sits
+  in `nse_history.py`, on the standard library alone, and gives
+  plain rows. The frames a replay wants are step 5's, which will
+  have to let the harness import the module.
+
+The plan's test, on a fixture built for it:
+
+- **Thirty-three days of June and July 2011**, across the day the
+  files begin to carry an ISIN. A split and a bonus of one
+  company; a rights issue; four schemes, a fall of 20%, of 5%, of
+  10% and a rise; a bonus whose company is away on its ex-date; an
+  action that fails its test; a rename by each of the three
+  rules, with 21 sessions after the first; the same issuer eleven
+  sessions on, which is another company; a link that takes in an
+  id; a fund and a rights entitlement.
+- **The store is cut at each of the 33 days**, at three scheme
+  settings, and each cut is asked for every day it holds. The
+  sessions, the index, the companies, the candles scaled and
+  printed and the actions applied equal the whole store's. A day
+  the cut does not hold is refused.
+- **Values worked by hand** stand beside it, since a reader that
+  scaled nothing would pass that test: each kind of factor, each
+  scheme at seven settings, the day before and the day of each
+  action, and the joined company before and after its link.
+
+On the owner's files, in scratch, on 2026-12-27:
+
+- **A store cut at 2019-06-28 against the whole one**, as of
+  twelve dates. Every answer is equal for every company: 2,003
+  companies and 3,471,760 candles on the last of them. The day
+  after the cut is refused.
+- **Kite as a witness for the direction and the boundary.** Of
+  the splits and bonuses since 2025-01-15 with no other factor,
+  140 are of a name in the owner's Kite cache. On the days before
+  the action, 134 agree with Kite's candles within 0.5% on every
+  close. Five differ by 2 to 7.5%: Kite has a further small step
+  the store has no count for, TECHM's each July among them, as
+  INFY's dividends showed in the sixth part.
+- **The sixth is AGIIL.** Its price halves on 2025-02-07, from a
+  close of 1,785.55 to an open of 905.00. Kite scales it. No
+  bundle from 2025-01-10 to 2025-02-12 carries a record of it, and
+  the store has none. It is a factor NSE's records miss: a row for
+  the owner's table, once a source is found.
+- **Cost**: the store opens in 0.02 s. The first question that
+  needs every company reads the 3,291 candle files in 11 s, and
+  the process holds 0.5 GB. Scaling all 7,024,663 candles to the
+  last day takes 6.5 s.
+
+Suite: 1,122 pass, 69 of them new. Seventy-six faults put into
+the reader one at a time each fail a test.
 
 ## Notes
 
@@ -1899,3 +1992,17 @@ NSE's daily index file, `ind_close_all_02012018.csv`. That file's
 row for 2018-01-03 equals the bundle's in all four prices, and Kite
 has the same close for 2018-01-02. Amended in place of a
 superseding ADR, as before.
+
+**Amended on 2026-12-27 with the owner's consent: the owner's
+record.** The Decision named three uses of the overrides table
+that make or move an action, and left their rows open. Step 3's
+ninth part built one kind of row for them, with four rules beyond
+the Decision's letter. One kind covers the three uses, in NSE's
+wording. The owner's ratio settles two ratios of NSE's, which the
+Decision calls a conflict. The row acts on its date and on no
+later session. NSE's record of the same is set aside within 60
+days, even where the row then makes no action. The build came
+first, and the owner accepted the four rules afterwards. They are
+now in *Adjustments need a record*. Amended in place of a
+superseding ADR, as before. Whether a row may waive the count
+test is still open.
