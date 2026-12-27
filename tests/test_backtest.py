@@ -53,8 +53,7 @@ def replay(tmp_path, make_settings):
     universe_lines = (GOLDEN / "nifty500.txt").read_text().split()
     (cache / "universe-nifty500.txt").write_text("# saved 2026-09-13\n" + "\n".join(universe_lines) + "\n")
     meta = json.loads((GOLDEN / "meta.json").read_text())
-    wanted_settings = {k: v for k, v in meta["settings"].items() if k != "charge_model"}  # the default: the schedule
-    settings = make_settings(**wanted_settings, cache_dir=cache, runs_dir=tmp_path / "runs")
+    settings = make_settings(**meta["settings"], cache_dir=cache, runs_dir=tmp_path / "runs")
     universe = set((GOLDEN / "nifty500.txt").read_text().split())
     instruments = bt.load_instruments(cache / bt.INSTRUMENTS_FILE)
     wanted = bt.universe_instruments(instruments, universe, settings)

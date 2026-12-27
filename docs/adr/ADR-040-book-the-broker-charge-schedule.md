@@ -391,13 +391,35 @@ What was built, step by step:
      subject.
 
    Checked: 595 tests pass, and `ruff` and `uv run ty check` are clean.
+4. **The golden files** (2026-12-27), after step 5 and once the owner
+   had read the diff. The golden test's settings no longer name `flat`,
+   and its files were regenerated under the schedule. That `flat`
+   books as before was shown against the old files at `16f48ec`.
+   - **Across the 16 trade rows only `fees_pct` and `cash_delta`
+     changed**, and `est_cost` and `cash_after` in the eight rows of
+     `candidates.csv` that have them. No quantity, price, side,
+     decision or action moved, in either week.
+   - **One change the Consequences did not name.** `risk_qty` and
+     `cap_qty` moved in the two rows of the even week's `sizing.csv`,
+     by five parts in a hundred thousand. They are the unrounded
+     sizes, and the exits before the rebalance left Rs 57.65 more
+     cash: CLIFF's sale of Rs 1.93 lakh is charged Rs 215.28 where the
+     flat fee took Rs 289.10. `target_qty` is the same.
+   - **The small sale shows.** 500 IDEAX-BE for Rs 3,680 is charged
+     Rs 19.16 where it was Rs 5.52, and its `fees_pct` reads 0.52%.
+   - The golden test now asserts that `run.json` names the schedule
+     with its date and rates.
 5. **Docs** (2026-12-27), ahead of step 4. `ONBOARDING.md` has the
    charges in place of the flat fee where it describes booking, the
    withdrawal step and the backtest's costs, and names `charges.py`
    among the modules, as `README.md` does.
 
-Steps 4 and 6 are not done yet. The golden test still names `flat`: its
-files are regenerated only once the owner has read their diff.
+Checked after step 4: 595 tests pass, and `ruff` and `uv run ty check`
+are clean.
+
+Step 6, the validation, is not done yet: it needs the owner's first
+live day with a delivery sale in it, the contract note for that day and
+Zerodha's funds statement. This ADR stays Accepted until then.
 
 ## Notes
 

@@ -25,7 +25,6 @@
     "min_volume": 10000,
     "max_atr_pct": 0.1,
     "exit_multiple": 5.0,
-    "charge_model": "flat",
     "allow_kite_execution": false
   },
   "portfolio_before": {

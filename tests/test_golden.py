@@ -134,4 +134,6 @@ def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, upda
         pd.testing.assert_frame_equal(actual, expected, check_exact=False, rtol=1e-9, check_dtype=False, obj=name)
     meta_out = json.loads((actual_dir / "run.json").read_text())
     assert meta_out["status"] == "completed"
+    assert meta_out["charges"]["model"] == "schedule"  # the default, with its date and rates beside it (ADR-040)
+    assert set(meta_out["charges"]) == {"model", "read_on", "source", "buy_rate", "sell_rate", "dp_charge"}
     assert meta_out["resize_performed"] is (config == "even_week")
