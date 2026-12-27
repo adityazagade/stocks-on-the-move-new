@@ -388,7 +388,14 @@ session, and to no others. A share bought on that session gets nothing.
 - **A session is a day with both**: a price file that holds a row the
   store keeps, and a bundle that holds the NIFTY 50's row. The row is
   known by one of three names, S&P CNX Nifty, CNX Nifty and Nifty 50,
-  and a bundle must hold exactly one of them.
+  and a bundle must hold exactly one of them. The same row twice,
+  equal in every column, is one row.
+- **A bundle is a day's only if its files are named for that day.**
+  NSE's archive holds another day's bundle under two dates. Such a
+  bundle is not read for the day it stands under, and that day is
+  what it would be had the archive held none: a holiday without a
+  price file, `missing` with one. A session whose records or face
+  values are named for another day is `unreadable`.
 - **`coverage.csv` gives each day one of four states**: `session`;
   `holiday`, when it has neither; `missing`, when it has one without
   the other or a request failed; `unreadable`. It says what was found
@@ -1338,10 +1345,10 @@ found a third that it had passed.
   the NIFTY 50's row twice, the same in every column, where the
   Decision asks for exactly one. Read as one it gives the close
   Kite has, 15,863.15. Two rows that differ are still `many_index`.
-- **Both rules are the build's own reading** of *One calendar, and
-  a refusal*: a bundle of another day counted as none, and the
-  same row twice as one. The Decision is not amended until the
-  owner agrees.
+- **Both rules were the build's own reading** of *One calendar,
+  and a refusal*: a bundle of another day counted as none, and
+  the same row twice as one. The owner has since accepted both,
+  and the Decision is amended.
 - **Checked on the owner's files**, built into a scratch directory:
   4,212 sessions, 1,989 holidays and one day missing. The sessions
   are the research kit's without 2018-01-02 and with 2026-12-24.
@@ -1578,3 +1585,15 @@ Implementation Status, under *The link window, by rule*. ADR-001
 asks for a superseding ADR to change an Accepted decision. This ADR
 is still being built and the owner approved amending it in place,
 so the change is recorded here.
+
+**Amended on 2026-12-27 with the owner's consent: two readings of
+the calendar rule.** The owner's download showed a bundle that holds
+the NIFTY 50's row twice, 2022-03-07, and two dates under which
+NSE's archive holds another day's bundle, 2018-01-02 and 2024-04-06.
+The build was changed first, in the commit that got the owner's
+refused build through, and the owner accepted both readings
+afterwards: the same row twice is one row, and a bundle named for
+another day is none of the day's. Both are now in *One calendar, and
+a refusal*. As with the link windows, the Decision is amended in
+place of a superseding ADR. 2018-01-02 is still refused: it has a
+price file and no bundle of its own.
