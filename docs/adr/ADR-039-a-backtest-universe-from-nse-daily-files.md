@@ -38,7 +38,7 @@ comparisons, and it is largest where the owner's question is: how wide
 the universe should be, and how far back a test may go.
 
 **These figures are indicative.** They come from a build in the research
-kit that has three faults, found in review and set out below. The
+kit that has seven faults, found in review and set out below. The
 direction is not in doubt; the sizes are to be measured again on the
 build this ADR decides.
 
@@ -51,8 +51,9 @@ NSE does publish what is needed, though not as a constituents list:
 - a **corporate-action file** in each day's "PR" bundle: splits, bonuses,
   consolidations, rights, demergers.
 
-The research build read about 4,300 files and 1 GB for the 4,212
-sessions from 2010-01-04 to 2026-12-23: 3,939 symbols, 3,507 companies
+The research build read about 4,300 price files, 0.4 GB, and two small
+files from each day's bundle, for the 4,212 sessions from 2010-01-04
+to 2026-12-23: 3,939 symbols, 3,507 companies
 once 432 renames are linked, 849 of them absent from Kite's list. Its
 store leaves out the 236 symbols under which rights entitlements trade
 for a few days: 3,703 symbols, 3,271 companies, 613 of them absent from
@@ -91,7 +92,22 @@ the Kite panel.
    the record lacks. The build guesses a face value between Rs 1 and
    Rs 10 and lets the price move decide.
 
-**Three facts of the files the first draft passed over:**
+6. **Whether a symbol is a fund depends on later files.** Its parser
+   drops a symbol's whole history once any file shows it under a
+   fund's ISIN, one that begins `INF`. The files carry no ISIN before
+   2011-06-22. Read alone, the file of 2010-05-16, a Sunday session
+   for gold funds, keeps 7 securities; read with the files of 2011 it
+   keeps none. Of the 1,585 symbols in the kept series before that
+   date, 32 are funds by a later file. Two more, FTCPOF3YDV and
+   FTCPOF3YGR, stopped trading in May 2010 and never carry an ISIN;
+   they are named like two of the 32, and the parser keeps them as
+   companies.
+7. **It drops a rights entitlement by the length of its life**: a
+   symbol ending in `-RE` with fewer than 90 rows in the whole store.
+   None of the 236 has more than 18, but the test reads the store's
+   end.
+
+**Facts of the files the earlier drafts passed over:**
 
 - **A share can stop trading and start again.** FORCEMOT did not trade
   for 76 sessions after 2023-10-25, when it closed at Rs 3,352.35, and
@@ -103,6 +119,24 @@ the Kite panel.
   on 2026-01-01 and `BZ` on 2026-01-02.
 - **A missing file looks like a day on which nothing traded.** Nothing
   in the first draft told one from the other.
+- **A record can fall on a day its company does not trade.** Ten
+  recorded splits and bonuses do. ABMINTLTD's bonus of 5:1 is recorded
+  for 2017-03-15, and the share next traded on 2017-03-16.
+- **Records share a date.** A split and a bonus 72 times. Once a bonus
+  and a demerger: AHLEAST on 2022-10-06, with a bonus of 1:2. Its last
+  close of Rs 350.35 is Rs 233.57 after the bonus, and it opened at
+  Rs 185.00.
+- **A record is published ahead, nearly always.** Of 1,462 recorded
+  splits, bonuses and consolidations, 1,457 are in a bundle dated
+  before the ex-date and 5 first in the bundle of the ex-date itself.
+  Of 341 rights records 3 are first in that bundle; of 351 scheme
+  records 3, and 1 later still.
+- **The last close and the day's price can be on two bases.**
+  SHAKTIPUMP closed at Rs 4,724.30 on 2024-11-22 and traded at one
+  price, Rs 826.75, on 2024-11-25, the ex-date of a 5:1 bonus. Against
+  the close as printed that is a fall, and the replay's locked-day
+  rule refuses a sale. Against Rs 787.38, the same close after the
+  bonus, it is a rise of 5%, and the rule refuses a purchase.
 
 The harness cannot book a share that stops trading as it stands: the
 executor refuses an order for a name with no candle, `record_trade`
@@ -118,6 +152,11 @@ replay over it. One property governs the design:
 > ends on a date, and a store that goes on past it, give the same
 > decisions, holdings, cash and equity up to that date, byte for byte.
 
+So what the store holds for a session is made from the files of that
+session and of earlier ones, and from tables kept in the repository. No
+rule reads the length of a company's life, its last session, or what a
+later file says of its symbol.
+
 ### The module
 
 `nse_history.py`, with three commands behind
@@ -128,7 +167,8 @@ replay over it. One property governs the design:
   a time, paced, resumable, and it asks for nothing it already holds.
   It asks for every calendar day: the exchange has held sessions on
   weekends. It records whether the archive said it has no such file
-  or the request failed. It keeps a copy of the symbol-change list.
+  or the request failed. It keeps each bundle whole, and a copy of
+  the symbol-change list.
 - **`build`**: the store under `NSE_FILES_DIR/store/`, described below.
 - **`check`**: the reports the owner reads before trusting a store,
   listed under Validation.
@@ -145,14 +185,26 @@ imports the module.
 - **Candles as the exchange printed them**, one file per company:
   open, high, low, close, volume, with the symbol and series of each
   session. No price in the store is adjusted.
-- **`factors.csv`**: one row per capital change: company, ex-date,
-  factor, the record it was read from, the overnight move it explains,
-  and whether the factor came from the record or from a price.
+- **`factors.csv`**: one row per action: company, ex-date, the session
+  it took effect, its count, rights and scheme factors, the records
+  it was read from, and the open and last close it was tested on.
 - **`companies.csv`**: an id per company, every symbol and series it
   carried with the dates, its first and last session.
 - **`coverage.csv`**: one row per day asked for, with what was found.
 - **Kept**: the main board's equity series, `EQ`, `BE` and `BZ`. Left
   out: funds and ETFs, the SME platform, debt, rights entitlements.
+- **Each row is classed by itself.** A fund's unit by its own ISIN,
+  which begins `INF`. A rights entitlement by its symbol, which ends
+  in `-RE`. A row with no ISIN is kept.
+- **Before 2011-06-22 the files carry no ISIN**, and a symbol is a
+  fund's when `docs/nse-funds-before-isin.csv` names it, each row
+  with its source: for 32 symbols the first file that shows it under
+  a fund's ISIN. The table is fixed in the repository, so a longer
+  store classes those days as a shorter one does.
+- **85 symbols of those days never carry an ISIN**: they stopped
+  trading before the files had one. `check` lists them. They are
+  companies unless the table says otherwise, and FTCPOF3YDV and
+  FTCPOF3YGR go into it once a source for them is found.
 
 ### A company is who it was known to be
 
@@ -188,87 +240,127 @@ to make it, and none unmakes it.
 
 ### Adjustments need a record
 
-- **Splits, bonuses and consolidations**: the factor NSE recorded, on
-  the ex-date NSE recorded, or on the company's first session after
-  it when it does not trade that day. `build` tests the factor against
-  that session's open over the last close, within a day's band, and
-  against no later price. A record that fails is listed as unresolved
-  and not applied.
-- **Why that open is read.** The run of the ex-date decides before the
-  open, and this test uses the open. It tells a true record from a
-  wrong one, which the holder of that morning knew from the company's
-  notice; the research build found 109 records the price did not show
-  and 13 recorded twice. It is the second and last thing read from the
-  run date's row before the fill, after the series.
-- **Rights issues**: the ex-rights factor needs the ratio and the price
-  paid, and rests on the last close. Where the record gives only a
-  premium it is unresolved and not applied. `check` lists it with the
-  factor at a face value of Rs 1 and of Rs 10, so that the owner sees
-  which ones matter. A price paid at or above the last close gives no
-  factor.
-- **Schemes, demergers and capital reductions**: the record gives no
-  ratio, so the factor is the open over the last close, on the
-  record's ex-date or the company's first session after it. It is
-  applied only when that open is more than 10% below the last close.
-  A smaller fall is left in the price, as the day's own move would
-  be. A rise is listed as unresolved: shares were cancelled, and the
-  record does not say how many.
+- **A record is used when a bundle dated before the session it takes
+  effect on carries it.** One first published on that session or
+  later is listed as late and not applied.
+- **The records of one company that take effect on one session are
+  one action.** A record repeated for each series, or under another
+  wording, counts once.
+- **The count factor** of an action is its split or consolidation
+  ratio times its bonus ratio. Two different ratios of one kind are a
+  conflict, and the action is unresolved.
+- **The rights factor** needs the ratio and the price paid, and is
+  taken on the last close after the count factor. NSE's record gives
+  a premium. The price paid is the premium plus the face value, where
+  a bundle dated before the session gives the face value; the bundle
+  of 2026-12-22 does, in its market-capitalisation file. Otherwise
+  the action is unresolved, and `check` lists it with the factor at a
+  face value of Rs 1 and of Rs 10, so that the owner sees which ones
+  matter. A price paid at or above that close gives no factor.
+- **The scheme factor**, for a scheme, a demerger or a capital
+  reduction, is the session's open over the last close after the
+  factors before it. The record gives no ratio. It is applied only
+  when the open is more than 10% below that close. A smaller fall is
+  left in the price, as the day's own move would be. A rise is
+  unresolved: shares were cancelled, and the record does not say how
+  many.
+- **The count factor is tested at the session's open.** The open over
+  the last close must lie within 20% of the factor, the widest daily
+  band, and nearer to the factor than to 1. Without the second half a
+  bonus of 1:10 passes on any quiet morning. Where a scheme record
+  shares the session only a higher open fails: the open then holds
+  the scheme's fall as well. An action that fails is listed as
+  unresolved, and nothing of it is applied.
+- **The rights factor has no such test.** It lies too near 1 for an
+  open to tell it from the day's own move. It rests on the record.
+- **A record given a new date.** Where the bundles carry two records
+  of one company, of one kind and ratio, with ex-dates within 60 days
+  of each other, the one first published later stands. Published
+  before the other's session, it withdraws the other. Published after
+  the other took effect, it is a repeat: listed, not applied. For a
+  scheme the kind alone is compared.
+- **A record is not dropped for leaving the bundles.** The bundles
+  carry a record for some days and then stop, whether or not it holds.
 - **Nothing else.** A large move with no record stays in the price,
   whatever its size, and `check` lists it as unexplained.
 - **`docs/nse-overrides.csv`**, in the repository and empty at first:
   what the owner has checked against a source. A factor NSE's records
-  miss, the price paid in a rights issue, the true date of a record
-  that failed its test, a link. Each row names its source.
+  miss, the price paid in a rights issue, a late record, the true
+  date of one that failed its test, a link. Each row names its
+  source.
 - **Dividends** are left in the price.
-- **No factor is read from a close.** One that comes from a price comes
-  from that session's open.
+- **No factor is read from a close, or from a later session.**
+
+### When an action takes effect
+
+- **On the first session, on or after the ex-date, on which the
+  company trades.** Until then nothing changes: not the count of a
+  holding, not its mark at the last close, not a candle. A store that
+  ends inside that wait holds the record and applies nothing.
+- **At that session's open, before a run of that session.** A
+  replay's decision reads the run date's open (ADR-038): it is the
+  quote behind the equity and the cash test. An action is established
+  from the same open, so the run sees one basis throughout: the
+  earlier candles scaled, the new count, the cash, and the open as
+  its quote. It reads no more of its own date than ADR-038 lets it.
+- **The run date's close and volume still change no decision and no
+  fill of that date**, the test ADR-038 set.
 
 ### Prices as of the replay date
 
 - **On a run date the rules see candles on that date's share basis.**
-  An earlier candle is scaled by the factors whose ex-dates lie after
+  An earlier candle is scaled by the factors that took effect after
   it, up to the run date and no further. Volumes are scaled the other
-  way. That is the candle the live run would have fetched that
-  morning.
-- **A factor known before the open is in force from its ex-date**: a
-  split, a bonus, a consolidation, and a rights issue, whose factor
-  rests on the last close. **A factor read from the open is in force
-  from the next session**: no run sees a ratio before the open that
-  made it.
+  way, by the count factor alone: a rights issue or a demerger leaves
+  the number of shares a holder has as it was.
+- **Every price a session compares is on that session's basis.** The
+  last close that marks a holding, the previous close of the
+  locked-day test, the candles of the gap filter and of the trailing
+  stop. On SHAKTIPUMP's ex-date the locked-day test reads Rs 787.38,
+  refuses a purchase and fills a sale.
+- **A one-price session whose factor comes from its own open** shows
+  no direction: the open is the rebased close by construction. No
+  order in that company fills that session; it is refused as
+  `locked`.
+- **A holding marked at its last close is on that close's basis.** No
+  factor takes effect on a session without a trade, so the count and
+  the close never part.
+- **The rupee turnover behind the slippage tier** is read from the
+  candles as printed.
 - **Nothing else needs rebasing.** The ledgers keep the prices of their
-  own dates, the state file keeps only the last resize date, and the
-  trailing stop is computed from the candles. No report pairs a sale
-  with its purchase, and the slippage tier reads close times volume,
-  which a split leaves as it was.
+  own dates, the state file keeps only the last resize date, and no
+  report pairs a sale with its purchase.
 
 ### What a holder receives
 
-It goes to the shares held at the last close before the ex-date, and to
-no others. A share bought on the ex-date gets nothing; a share sold
-that morning has already had its due.
+It goes to the shares held at the last close before the action's
+session, and to no others. A share bought on that session gets nothing.
 
-- **A split, bonus or consolidation changes the count.** Before the
-  ex-date's run, the shares held are divided by the factor and rounded
-  down. The fraction of a new share is paid in cash at the last close
-  times the factor. The run then decides and trades on the new basis.
-- **A rights issue, a scheme, a demerger or a capital reduction pays
-  cash.** The count stays. The holder is credited the last close, less
-  that close times the factor, on each share. For a demerger that is
-  the fall at the open. The factor is below 1, so the credit is never
-  negative. The cash arrives at that session's open, after the
-  morning's orders, and the next run can spend it.
+- **The count first.** The shares held are divided by the count factor
+  and rounded down. The fraction of a new share is paid in cash, at
+  the last close times the count factor.
+- **Then cash on each share of the new count**: the last close on the
+  new basis, less that close times the rights and scheme factors. For
+  AHLEAST that is three shares for every two held, and Rs 48.57 on
+  each: Rs 233.57 less the open of Rs 185.00.
+- **Both are in place before the session's run**, which can sell the
+  new count and spend the cash.
 - **What that assumes.** That a rights entitlement is sold at its
   theoretical value, and the shares of a demerged company at the fall
   they caused. Neither sale is charged.
-- **So an order formed that morning is right as it stands.** A sale of
-  the whole holding, or of part, sells shares that have had their
-  cash; a purchase buys shares that are owed none.
+- **And that new shares can be sold at once.** They cannot. A bonus
+  share is credited and cleared for trading some days after the
+  record date: two working days for issues announced from 2024-10-01,
+  under SEBI's circular of 2024-09-16, and more before. The replay
+  lets the whole new count be sold from the action's session. The
+  summary counts the sales that sold more than the old count within
+  seven sessions of a split or bonus, and their value.
 
 ### One calendar, and a refusal
 
 - **`coverage.csv` gives each day one of five states**: `session`
   (price file and PR bundle both read), `holiday` (the archive says it
-  has no price file, or the file holds no row of a kept series),
+  has no price file, or the file holds no row the store keeps),
   `missing` (the request failed, or the regime index disagrees),
   `unreadable`, and `no_actions` (prices read, the PR bundle not).
 - **The regime index is the second witness**, as far back as the cache
@@ -297,12 +389,12 @@ that morning has already had its due.
   does not. The exchange announces a change of series before it takes
   effect and Kite's list carries it that morning, so this is what the
   live run knows. The `BZ` rule (ADR-034) reads that series. Of the
-  run date's row only this, and the open that tests a recorded
-  split, is read before the fill.
+  run date's row a decision reads this, the open, and whether the
+  company trades, and nothing else.
 - **A holding follows its company** through a rename or a change of
   series, as the shares in a demat account do.
-- **The regime index** still comes from the Kite cache. The price files
-  hold no index.
+- **The regime index** still comes from the Kite cache. The daily
+  price files hold no index. The bundle does; see Notes.
 
 ### A share that stops trading
 
@@ -328,6 +420,10 @@ count completed sessions, and both act at a close.
   no cash comes.
 - **A write-off stands.** If the company trades again later it is a
   candidate like any other.
+- **A record that falls inside a halt waits** for the first session of
+  trading, as any record does. The mark keeps the old count and the
+  old close together. If the holding is written off first, the record
+  never reaches it.
 - **Where it shows.** A row in `closures.csv` for each write-down, each
   return to trading and each write-off. `trades.csv` holds none of
   them, and the trade count does not include them. `summary.json` gains
@@ -344,7 +440,8 @@ demerger, a write-down, a write-off.
 
 - **The harness walks the sessions between two runs in order** and
   applies each session's events to the replay's own portfolio and
-  cash.
+  cash: an action at the open, a write-down or a write-off at the
+  close.
 - **The daily marks read the account of their own session.**
 - **A new count is written to the replay's portfolio file; cash goes
   into the replay's cash ledger**, as a row whose note names the
@@ -375,6 +472,10 @@ demerger, a write-down, a write-off.
 - **Both comparisons learn the new fields**: `backtest compare`, and
   the console's own list in `ui/research.py`, which ADR-031 keeps
   apart from the harness.
+- **A summary counts what the rules left in the price**: the holdings
+  that were held through an unresolved or a late action of their
+  company. `events.csv` lists each, so that a result resting on one
+  can be seen to.
 
 ## Consequences
 
@@ -388,6 +489,8 @@ demerger, a write-down, a write-off.
 - A missing file stops a build instead of passing for a quiet day.
 - Who a company is on a date does not depend on where the store ends.
 - A trade on an ex-date neither makes nor loses the holder's due.
+- Every factor takes effect by one rule of timing, and every price a
+  session compares is on one basis.
 - ADR-023's note on a name whose candles end, "stays held with no price
   ... a total loss", is replaced under `--source nse` by a stated rule
   with a dial, and a halt that ends is no longer booked as a loss.
@@ -398,12 +501,15 @@ demerger, a write-down, a write-off.
   layouts, the dated links, the corporate-action reader, the as-of
   reader, the walk of the account between runs, the stopped-trading
   event, the tests' fixture files.
-- **More is left for the owner to settle by hand.** The research build
-  placed 1,135 recorded factors on the ex-date or beside it, and 205
-  rights issues by its guess. How many of the first fail the test on
-  the ex-date alone, and how many of the second give no price, is not
-  counted. Each that does stays in the price until a row in the
-  overrides file names a source.
+- **More is left for the owner to settle by hand.** Of 1,146 recorded
+  splits, bonuses and consolidations that the parsed files can test,
+  1,080 pass at their own session's open and 66 do not; 3 more give
+  two ratios of one kind. Of 341 rights records, how many give a
+  price paid is not counted. Twelve records are late: 5 splits or
+  bonuses, 3 rights issues, 4 schemes. Each of these stays in the
+  price until a row in the overrides file names a source.
+- **A new share is sold before it could be.** The size of that is not
+  measured here; each replay counts its own cases.
 - **Cash for a demerger is not the shares.** The holder of the parent
   no longer follows the company that left.
 - **It errs the other way.** An unrecorded split now stays in the price
@@ -412,7 +518,8 @@ demerger, a write-down, a write-off.
   the day are the candidates. Each has to be read, and the real ones
   entered in `docs/nse-overrides.csv`.
 - **The figures in Context cannot be reproduced to rounding.** The new
-  build differs from the research build on purpose, in three rules.
+  build differs from the research build on purpose, in most of its
+  rules.
 - A replay cannot adjust one panel once: it scales each company's
   candles on each run date. Slower, by how much is not measured.
 - NSE's archive has changed its paths and its file format inside the
@@ -428,8 +535,9 @@ demerger, a write-down, a write-off.
 - A written-down holding still fills one of `MAX_POSITIONS` until it is
   written off, as it would in the account.
 - The build starts in January 2010. Earlier files were not tried.
-- About 1 GB on disk, and some 12,400 requests to NSE's archive for the
-  first fetch, most of them for days with no file.
+- About 2 GB on disk, most of it the bundles kept whole, and some
+  12,400 requests to NSE's archive for the first fetch, most of them
+  for days with no file.
 
 ### Neutral
 
@@ -462,8 +570,8 @@ demerger, a write-down, a write-off.
 **Cons:**
 
 - The repository would decide on a store it cannot rebuild or test, made
-  by scripts no ADR governs. The three faults in Context were found in
-  such scripts.
+  by scripts no ADR governs. The faults in Context were found in such
+  scripts.
 
 ### Option 3: Buy a point-in-time dataset
 
@@ -528,6 +636,24 @@ The first draft's rule.
   closed at Rs 1,676 some weeks before it opened at Rs 4,400. Of the
   187 halts that ended, 95 ended within 124 sessions.
 
+### Option 8: Let an action take effect after its session's run
+
+The run decides on the old basis, and the count and the candles change
+after that morning's orders.
+
+**Pros:**
+
+- A run would know nothing that a decision made the evening before
+  could not.
+
+**Cons:**
+
+- The replay has no such run. It quotes every name at the run date's
+  open, so the run would hold the old count at the new price, and its
+  equity, which sizes every other position, would be wrong by the
+  factor.
+- An order sized on the old basis fills on the new one.
+
 ## Implementation Plan
 
 1. **Prerequisites**: ADR-038, Implemented, so that a result on the new
@@ -536,33 +662,56 @@ The first draft's rule.
    pacing, `coverage.csv` and its five states; tested against a fake
    fetch, no network.
 3. **Build**, two or three commits: both file formats, the dated links,
-   the factors from records, the overrides file, the manifest, the
-   refusal on an incomplete range. Tested on small fixture files that
-   hold a rename on NSE's list, a rename by ISIN, a symbol used again,
-   a change of ISIN, a split, a bonus, a rights issue with its price
-   and one without, a demerger, a record whose move falls a day late,
-   a large move with no record, a missing day and a delisting.
+   the actions from records, the two tables in `docs/`, the manifest,
+   the refusal on an incomplete range. Tested on small fixture files
+   that hold:
+   - a rename on NSE's list, a rename by ISIN, a symbol used again, a
+     change of ISIN;
+   - a fund before the files carry an ISIN and after, and a rights
+     entitlement;
+   - a split, a bonus, a split and a bonus on one date, two ratios of
+     one kind on one date;
+   - a rights issue with its price and one without;
+   - a demerger, a bonus and a demerger on one date with AHLEAST's
+     prices, a fall of less than 10% beside a scheme record;
+   - a record on a day its company does not trade, a record first
+     published on its ex-date, a record whose move falls a day late;
+   - a large move with no record, a missing day and a delisting.
+
    Changing one candle changes the manifest's digest.
 4. **Candles as of a date**, one commit: the reader that scales a
-   company's candles to a date's basis. Its test cuts a fixture store
-   at a date, extends another past it with a later split, and asks for
-   the same companies and candles from both. For a rename, by ISIN
-   and by NSE's list, the cut falls 1, 5 and 11 sessions after the new
-   symbol's first: the three stores name the same companies on every
-   session they share.
+   company's candles to a date's basis. Its test cuts the fixture
+   store at every one of its sessions and asks each cut for the
+   companies, the sessions and the candles of the days it holds: all
+   agree with the whole store. That covers a later split, a rename 1,
+   5 and 11 sessions before the cut, a record waiting for its
+   company's next trade, and the day the files begin to carry an
+   ISIN.
 5. **`--source nse`** in the harness, one commit: the instruments of a
    date, the series in force, holdings that follow their company, the
    fields in the summary, and both comparisons. Its test is the
-   property itself: the two fixture stores of step 4 replay to the
-   same decisions, holdings, cash and equity up to the cut.
+   property itself: every cut of step 4 replays to the decisions,
+   holdings, cash and equity of the whole store, up to its cut.
 6. **The account between two runs**, one or two commits: the walk, what
    a holder receives, the write-down, the return to trading, the
    write-off, `events.csv` and `closures.csv`. Tested on:
-   - a whole sale and a part sale on an ex-date, which keep what the
-     holder was due;
-   - a purchase on an ex-date, which is credited nothing;
+   - a whole sale, a part sale and a purchase on an action's session:
+     the holder of the last close keeps the due, and the purchase is
+     credited nothing;
+   - a bonus and a demerger on one session: the count first, then
+     cash on the rebased close, and no value made or lost;
+   - a record on a day without a trade: a store cut on the ex-date
+     and one that goes on give the same count and equity up to the
+     cut;
+   - SHAKTIPUMP's prices: on a one-price session after a bonus a
+     purchase is refused as locked and a sale fills;
+   - a one-price session whose factor comes from its open: neither
+     side fills;
+   - a record inside a halt, and a holding written off before it;
    - a capital change between two weekly runs, after which the daily
      equity and the next run's cash agree;
+   - a sale of more than the old count within seven sessions of a
+     bonus, which the summary counts;
    - a recovery of 0, of a half and of 1;
    - trading that resumes on the 250th session, which is not written
      off, and on the 251st, which is.
@@ -572,7 +721,9 @@ The first draft's rule.
    - **The data.** `coverage.csv` holds only `session` and `holiday`
      from 2010-01-04 to 2026-12-23, and 4,212 sessions. The files as
      parsed hold 3,939 symbols; the store, without the 236 symbols of
-     rights entitlements, holds 3,703. The research build links them
+     rights entitlements, holds 3,703. A symbol the new rule classes
+     otherwise than the research parser, fund or share, is listed.
+     The research build links them
      into 3,271 companies with 432 links. The new rules may link
      otherwise: each company or link that differs is listed with its
      reason. `check` lists every factor beside the move it explains,
@@ -678,8 +829,73 @@ such a day is now a `holiday`. Its six new findings:
 6. **The digest missed the candles.** Now a manifest of the whole
    store, and both comparisons.
 
+**Revised a third time on 2026-12-27 after a third review**, of the
+draft at `3bb3941`. It found five of the second's six findings
+resolved, and the entitlements of an ex-date resolved for ordinary
+cases. Its five new ones:
+
+1. **A record on a day without a trade.** The ten such records were
+   counted here, ABMINTLTD, AROGRANITE and UEL among them. The draft
+   named the session of the first trade in one place and the ex-date
+   in two others. Now *When an action takes effect*: one session, and
+   nothing before it.
+2. **The locked-day rule read two bases.** SHAKTIPUMP's prices and the
+   executor's test were read here. Now *Prices as of the replay date*.
+3. **Two records on one date were taken one by one.** AHLEAST's two
+   records and its prices were read here; it is the only session with
+   a count record and a scheme record. Now one action: the count
+   factor first, the rest on the rebased close.
+4. **The parser classed funds by later files.** Read in
+   `bhav_parse.py`, and the files to 2011-07-31 were parsed again:
+   the 7 securities of 2010-05-16 are gold funds without an ISIN, and
+   the 14 of 2012-11-11 carry a fund's ISIN. Now the row's own ISIN,
+   and a fixed table for the days without one.
+5. **New shares were sellable at once.** They still are, and it is now
+   said and counted. SEBI's circular CIR/CFD/PoD/2024/122 was read
+   in press reports of it, not in the original; Zerodha's support
+   pages give about two working days for the credit and some days
+   more for trading approval.
+
+Found while checking it, and not in the review:
+
+- **The draft's timing rested on a wrong premise.** It kept a factor
+  read from the open out of that session's run, as if the run decided
+  before the open. ADR-038 has the replay's decision read the run
+  date's open. Left as it was, the run of a demerger's session would
+  have valued the holding at the fallen price without the cash, and
+  sized every other position from that equity. Now every factor is in
+  force for its session's run, and Option 8 says why not after.
+- **The rights-entitlement test read the store's end** (item 7 in
+  Context). Now the symbol alone.
+- **A factor near 1 passed the test by chance.** Within 20% alone,
+  1,111 of the 1,146 pass, and 25 of them have a factor within 20% of
+  1. Asked to be nearer the factor than 1, 7 of those 25 pass.
+- **A record given a new date was used twice over.** One company,
+  kind and ratio under two ex-dates within 60 days: 27 times for a
+  split or bonus, 5 for a rights issue, 9 for a scheme. In 23, 3 and
+  4 of them the later record is published before the earlier
+  ex-date. A stale split fails its test; a stale rights record has no
+  test to fail. ALANKIT's bonus of 1:1 on 2016-10-19 and its split in
+  half on 2016-12-15 are two real actions of one factor, which is
+  why the kind is compared.
+- **Reading only the last bundle before the ex-date was tried and
+  dropped.** It lacks 46 count actions. Of the 30 the files can test,
+  5 pass: real, and gone from the bundles early.
+- **The fund table was first counted over six weeks of files** and
+  came to 31. Against the whole range it is 32.
+- **A record first published on its ex-date** was in force that
+  morning. Now it is late.
+- **The bundle's `Pd` file carries the NIFTY 50's own row**: seen in
+  the bundles of 2010-01-04, 2016-01-06, 2021-10-27 and 2026-12-22.
+  The first draft said the files hold no index. Reading the regime
+  index from it would end the need for the Kite cache under
+  `--source nse`. Not decided here: only four bundles were opened.
+
 What we do not know:
 
+- **From when the bundles carry the face value.** The one of
+  2021-10-27 has no market-capitalisation file; the one of 2026-12-22
+  has.
 - **How far the faults moved the figures in Context.** Which of the 171
   moves were real losses was not counted: the research store's
   adjustment log is no longer on disk.
@@ -710,11 +926,16 @@ Put to the owner, with the answer this draft assumes:
    Assumed: yes, and a separate ADR if the owner wants it mended.
 8. **A rights issue or a demerger pays cash**, and the count of shares
    stays. Assumed as written. The other way, more shares of the
-   parent, needs every order of that morning scaled with the holding.
-9. **A recorded split is applied on its ex-date, tested by that
-   morning's open.** Assumed as written. The other way waits a session
-   for the open to confirm, and a run on the ex-date then sells half
-   a holding it meant to close.
+   parent, makes the holding larger than the rules sized it.
+9. **An action is in force for its session's run**, read from that
+   session's open. Assumed as written; Option 8 is the other way.
 10. **A demerger is paid for only when the open falls by more than
     10%.** Assumed as written. The research build used 3%. A lower
     bar pays the holder for an ordinary bad open beside a record.
+11. **New shares are sellable from the action's session**, and the
+    summary counts the cases. Assumed as written. The other way holds
+    the new shares back for some sessions, and needs a second count
+    beside every holding.
+12. **The regime index from NSE's own bundle**, in place of the Kite
+    cache. Not assumed. It needs every bundle read for the index row,
+    whose name changed inside the period.
