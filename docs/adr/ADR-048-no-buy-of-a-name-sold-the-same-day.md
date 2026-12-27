@@ -1,6 +1,6 @@
 # ADR-048: No buy of a name sold the same day
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-25
 - **Last Updated**: 2026-12-27
 - **Author**: Aditya Zagade
@@ -217,8 +217,9 @@ Sell for a withdrawal only what the rebalance would trim.
 
 ## Implementation Status
 
-Accepted by the owner on 2026-12-27, as written. Built that day. Not
-yet Implemented: the owner's plan run of step 3 is still to come.
+Accepted by the owner on 2026-12-27, as written. Built that day, and
+Implemented that day on the owner's plan run, which is recorded at the
+end of this section.
 
 What was built:
 
@@ -246,6 +247,35 @@ Checked on 2026-12-27: 602 tests pass with the golden files unmoved,
 and `ruff` and `uv run ty check` are clean. A replay of 4.5 years of
 NIFTY 500 on the owner's cache wrote the same files byte for byte with
 the guard as without it.
+
+The owner's plan run of 2026-12-27, `runs/2026-12-27/145245-plan`, ran
+the code as built (`e04ca7d`) with `PLAN_ONLY=1` and `CHARGE_MODEL=flat`
+and completed. The plan before the change is that of 2026-12-25,
+`runs/2026-12-25/124418-plan`, on `310e602`. Both read the candles of
+24 December, the last session before each.
+
+| Compared | Result |
+| --- | --- |
+| `orders.csv` | 25 buys, the same in symbol, order type, limit, quantity and status |
+| `trades.csv` | the same in quantity, price, fee and cash |
+| `candidates.csv` | 63 names visited, the same decision for each |
+| Cash and equity after | the same in both, to the paisa |
+| `exits.csv` and `sizing.csv` | empty in both |
+
+No order differs, which is what step 3 asked.
+
+**What this plan could not show.** The account held nothing and the
+ledger holds no sale. Of the 63 names the buys visited, 62 went through
+the guard's test and none was barred. The rebalance had no holding to
+size. That the guard stops the buy it is for rests on the tests.
+
+**The one difference between the two plans is not the code's.** Two
+names, MASKINVEST and ASTAR, had exactly the 127 candles a name needs
+in the first plan's window and 126 in the second's, which begins two
+days later and gained no session. Both went from `below_ma100` to
+`history`; neither was buyable in either plan. With 2,354 names ranked
+in place of 2,356, the names below the two move up in `rank` and in
+`pct_rank`. None of the 63 decisions changed.
 
 ## Notes
 
