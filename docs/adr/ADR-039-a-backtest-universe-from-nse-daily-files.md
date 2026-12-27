@@ -1346,9 +1346,10 @@ found a third that it had passed.
   price file carries its own day in its rows: read once for this,
   and not a check the build makes.
 - **2018-01-02 is a session with no bundle of its own**, so `build`
-  refuses the range until the owner settles it. `--allow-gaps`
-  builds without the session. Kite's index history has its close,
-  10,442.20.
+  refused the range. `--allow-gaps` builds without the session.
+  Kite's index history has its close, 10,442.20. The owner has
+  since settled the day with a row for the index: the fifth part
+  below.
 - **The same row twice is one row.** The bundle of 2022-03-07 holds
   the NIFTY 50's row twice, the same in every column, where the
   Decision asks for exactly one. Read as one it gives the close
@@ -1403,6 +1404,42 @@ ISIN. `RENAME_WINDOW` and `ISSUER_WINDOW` are the two constants.
 Suite: 922 pass, 10 of them new. Twelve faults put into the two
 windows one at a time each fail a test, and the 82 of the third
 part still do.
+
+**Step 3, fifth part: the owner's row for a missing index.** The
+owner chose, and the Decision is amended. `docs/nse-overrides.csv`
+holds its first row.
+
+- **The row**: `index`, the day, the index's name under `symbol` as
+  NSE wrote it, nothing under `other`, and under `value` the open,
+  the high, the low and the close. A row whose low and high do not
+  bound its open and close, a second row for a day, or one with no
+  source is an error, and nothing is built.
+- **Where it stands**: on a day whose price file holds a company's
+  row and for which the archive holds no bundle, or another day's.
+  `coverage.csv` then says `session`, `kept`, `owner_index`, and the
+  day has the note `no_records`. Beside a bundle of the day's own it
+  is never used, whatever that bundle holds, nor where the request
+  failed or its "no such file" is too recent.
+- **A row of the built range that is not used is said**, with what
+  the day is. One outside the range is passed over in silence.
+- **2018-01-02**: 10,477.55, 10,495.20, 10,404.65, 10,442.20, from
+  NSE's daily index file of that day, read on 2026-12-27. The same
+  file's row for 2018-01-03 equals that day's bundle in all four
+  prices. Its change of 6.65 points is the close less the close of
+  2018-01-01's bundle.
+- **On the owner's files a plain `build` now goes through**: 4,213
+  sessions and 1,989 holidays, no day missing or unreadable. The
+  links, the actions and every company's spells are those of the
+  build that left the day out; one `no_records` note is added.
+- **Against the research kit's Kite history**, which ends on
+  2026-12-23: the two calendars hold the same 4,212 sessions. 4,158
+  closes agree to the paisa. 53 differ by 5 or 6 paise, all in 2013
+  and 2015. The kit's last day differs by 66 points; whether its
+  candle was taken before the close was not looked into. `check`
+  makes this comparison against the owner's cache in step 8.
+
+Suite: 946 pass, 24 of them new. Twenty-six faults put into the row
+and its use one at a time each fail a test.
 
 ## Notes
 
@@ -1603,8 +1640,8 @@ refused build through, and the owner accepted both readings
 afterwards: the same row twice is one row, and a bundle named for
 another day is none of the day's. Both are now in *One calendar, and
 a refusal*. As with the link windows, the Decision is amended in
-place of a superseding ADR. 2018-01-02 is still refused: it has a
-price file and no bundle of its own.
+place of a superseding ADR. 2018-01-02 was still refused then: it
+has a price file and no bundle of its own.
 
 **Amended on 2026-12-27 with the owner's consent: the index of a
 session whose bundle the archive lacks.** NSE's archive holds no

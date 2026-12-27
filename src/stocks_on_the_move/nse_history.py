@@ -24,6 +24,7 @@ import argparse
 import csv
 import io
 import logging
+import math
 import re
 import shutil
 import time
@@ -32,7 +33,7 @@ import urllib.request
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -142,7 +143,10 @@ Sleep = Callable[[float], None]
 # ``too_recent``: the archive said it has no such file, too soon after the day for that to stand.
 PriceFound = Literal["kept", "none_kept", "absent", "too_recent", "failed", "unreadable"]
 # ``other_day``: the archive gave, for this day, a bundle whose files are named for another one.
-BundleFound = Literal["index", "no_index", "many_index", "other_day", "absent", "too_recent", "failed", "unreadable"]
+# ``owner_index``: it holds no bundle of the day's own, and a row of the owner's table gives the index.
+BundleFound = Literal[
+    "index", "no_index", "many_index", "other_day", "owner_index", "absent", "too_recent", "failed", "unreadable"
+]
 State = Literal["session", "holiday", "missing", "unreadable"]
 
 # Each value by its own spelling, to read one back from a file as the type it is.
@@ -485,7 +489,8 @@ def day_state(price: PriceFound, bundle: BundleFound) -> State:
     """One of four states from what the day's two files hold (ADR-039, "One calendar, and a refusal").
 
     A session has both: a price file with a row the store keeps, and a bundle
-    with exactly one NIFTY 50 row. A holiday has neither, and a bundle of
+    with exactly one NIFTY 50 row, or the owner's row where the archive holds
+    no bundle of the day's own. A holiday has neither, and a bundle of
     another day is none of this one's. A file in hand that cannot be read, a
     bundle with two such rows that differ among them, is ``unreadable``.
     Everything else is ``missing``: a request that failed, a "no such file"
@@ -495,7 +500,7 @@ def day_state(price: PriceFound, bundle: BundleFound) -> State:
         return "unreadable"
     if price in ("failed", "too_recent") or bundle in ("failed", "too_recent"):
         return "missing"
-    if price == "kept" and bundle == "index":
+    if price == "kept" and bundle in ("index", "owner_index"):
         return "session"
     if price in ("none_kept", "absent") and bundle in ("no_index", "absent", "other_day"):
         return "holiday"
@@ -748,9 +753,19 @@ class Surveyed:
 
 
 def survey_day(
-    files_dir: Path, day: date, log: Mapping[tuple[date, Kind], Asked], funds_before_isin: frozenset[str]
+    files_dir: Path,
+    day: date,
+    log: Mapping[tuple[date, Kind], Asked],
+    funds_before_isin: frozenset[str],
+    owner_index: Mapping[date, IndexRow] | None = None,
 ) -> Surveyed:
-    """Read the day's price file and its bundle, and say which of the four states the day is in."""
+    """Read the day's price file and its bundle, and say which of the four states the day is in.
+
+    ``owner_index`` is the owner's row for the NIFTY 50, by day. One is used
+    only where the archive holds no bundle of the day's own and the price
+    file holds a company's row: never beside a bundle's own row, nor where a
+    request failed or its answer is too recent to stand.
+    """
     price_state, bundle_state = files_of(files_dir, day, log)
     price: PriceFound
     bundle: BundleFound
@@ -795,6 +810,9 @@ def survey_day(
         except Unreadable as exc:
             logger.warning("%s", exc)
             bundle = "unreadable"
+    if price == "kept" and bundle in ("absent", "other_day") and owner_index and day in owner_index:
+        logger.info("%s: the NIFTY 50 is the owner's row in %s; no record is read for the day", day, OVERRIDES_TABLE)
+        bundle, index, records = "owner_index", owner_index[day], None
     listed = None if records is None else tuple(records)
     return Surveyed(coverage_row(day, price, bundle), index, tuple(shares), listed, faces)
 
@@ -885,21 +903,44 @@ def same_issuer(one: str, other: str) -> bool:
 
 @dataclass(frozen=True)
 class Overrides:
-    """What ``docs/nse-overrides.csv`` settles about links: the ones that hold, and the pairs never to link."""
+    """What ``docs/nse-overrides.csv`` settles: the links that hold, the pairs never to link, an index row."""
 
     links: tuple[SymbolChange, ...] = ()
     unlinked: frozenset[tuple[str, str]] = frozenset()
+    # the NIFTY 50's row for a session whose bundle the archive lacks, by its day
+    index: Mapping[date, IndexRow] = field(default_factory=dict)
+
+
+def _owner_index(when: str, name: str, other: str, value: str, where: str) -> tuple[date, IndexRow]:
+    """An ``index`` row of the owner's table: its day, and the NIFTY 50's row as the owner's source gives it."""
+    try:
+        day = date.fromisoformat(when)
+    except ValueError:
+        raise Unreadable(f"{where}: an index row needs its day, as YYYY-MM-DD") from None
+    shown = " ".join(name.split())
+    if shown.lower() not in INDEX_NAMES or other:
+        raise Unreadable(f"{where}: an index row names the NIFTY 50 under symbol, as NSE did, and nothing under other")
+    try:
+        open_, high, low, close = (float(price) for price in value.split())
+    except ValueError:
+        raise Unreadable(f"{where}: an index row gives four prices under value: open, high, low and close") from None
+    if not (0 < low <= min(open_, close) and max(open_, close) <= high and math.isfinite(high)):
+        raise Unreadable(f"{where}: the low and the high of an index row must bound its open and its close")
+    return day, IndexRow(shown, open_, high, low, close)
 
 
 def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
     """The owner's rows: ``link`` makes ``other`` the company ``symbol`` goes on as, from the row's date.
 
-    ``no_link`` keeps the rules from linking the two. Nothing in this file
-    is passed over: a row of a kind not known here, one with no source or a
-    date that does not read is an error, and nothing is built.
+    ``no_link`` keeps the rules from linking the two. ``index`` gives the
+    NIFTY 50's open, high, low and close, under ``value``, for a session
+    whose bundle the archive lacks. Nothing in this file is passed over: a
+    row of a kind not known here, one with no source or a date that does
+    not read is an error, and nothing is built.
     """
     links: list[SymbolChange] = []
     unlinked: set[tuple[str, str]] = set()
+    index: dict[date, IndexRow] = {}
     with path.open(newline="", encoding="utf-8-sig") as handle:
         rows = list(csv.reader(handle))
     if not rows or tuple(cell.strip() for cell in rows[0]) != OVERRIDE_COLUMNS:
@@ -911,9 +952,15 @@ def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
         where = f"{path}, line {number}"
         if len(cells) != len(OVERRIDE_COLUMNS):
             raise Unreadable(f"{where}: {len(cells)} fields where {len(OVERRIDE_COLUMNS)} are wanted")
-        kind, when, symbol, other, _value, source = cells
+        kind, when, symbol, other, value, source = cells
         if not source:
             raise Unreadable(f"{where}: a row names its source")
+        if kind == "index":
+            day, row = _owner_index(when, symbol, other, value, where)
+            if day in index:
+                raise Unreadable(f"{where}: a second index row for {day}")
+            index[day] = row
+            continue
         if not symbol or not other or symbol == other:
             raise Unreadable(f"{where}: a {kind or 'row'} names the new symbol and, under other, the old one")
         if kind == "no_link":
@@ -925,7 +972,7 @@ def read_overrides(path: Path = OVERRIDES_TABLE) -> Overrides:
                 raise Unreadable(f"{where}: a link needs the date it holds from, as YYYY-MM-DD") from None
         else:
             raise Unreadable(f"{where}: this build does not know the kind {kind!r}")
-    return Overrides(tuple(links), frozenset(unlinked))
+    return Overrides(tuple(links), frozenset(unlinked), index)
 
 
 class Identity:
@@ -1607,6 +1654,7 @@ class Built:
     links: tuple[Link, ...] = ()
     notes: tuple[Note, ...] = ()
     unused: tuple[SymbolChange, ...] = ()  # the owner's links that never came into force
+    unused_index: tuple[CoverageRow, ...] = ()  # the days of the range whose index row of the owner's was not used
     actions: tuple[Action, ...] = ()
     record_notes: tuple[RecordNote, ...] = ()
     waiting: tuple[Record, ...] = ()  # records whose company has not traded on or after the ex-date
@@ -1748,7 +1796,7 @@ def build(
     index: list[tuple[date, IndexRow]] = []
     spells: dict[tuple[int, str, str], tuple[date, date]] = {}
     for day in days_between(start, end):
-        found = survey_day(files_dir, day, log, funds_before_isin)
+        found = survey_day(files_dir, day, log, funds_before_isin, settled.index)
         coverage.append(found.coverage)
         if found.coverage.state != "session" or found.index is None:
             continue  # the rules count sessions, and only a session's rows are a company's candles
@@ -1769,6 +1817,7 @@ def build(
         "links": tuple(identity.links),
         "notes": tuple(identity.notes),
         "unused": tuple(identity.unused()),
+        "unused_index": tuple(row for row in coverage if row.day in settled.index and row.bundle != "owner_index"),
         "actions": tuple(actions.actions),
         "record_notes": tuple(actions.notes),
         "waiting": tuple(actions.waiting()),
@@ -1985,6 +2034,16 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         logger.info("%d notes on records in %s: %s", len(built.record_notes), RECORD_NOTES_FILE, said)
     if built.waiting:
         logger.info("%d records wait in %s for their company to trade", len(built.waiting), WAITING_FILE)
+    for row in built.unused_index:
+        logger.warning(
+            "The index row of %s in %s is not used: the day is %s (%s, %s), and a row stands only where the "
+            "archive holds no bundle of the day's own beside a price file",
+            row.day,
+            OVERRIDES_TABLE,
+            row.state,
+            row.price,
+            row.bundle,
+        )
     for change in built.unused:
         logger.warning(
             "The link %s to %s of %s in %s never came into force: %s has not traded with %s gone",

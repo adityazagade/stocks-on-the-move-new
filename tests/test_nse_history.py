@@ -410,18 +410,29 @@ STATES = {
     ("failed", "other_day"): "missing",
     ("unreadable", "other_day"): "unreadable",
     ("too_recent", "other_day"): "missing",
+    # the owner's row for the index stands in for a bundle the archive lacks: with a price file, a session
+    ("kept", "owner_index"): "session",
+    ("none_kept", "owner_index"): "missing",
+    ("absent", "owner_index"): "missing",
+    ("failed", "owner_index"): "missing",
+    ("unreadable", "owner_index"): "unreadable",
+    ("too_recent", "owner_index"): "missing",
 }
 
 
 def test_the_state_of_a_day_for_every_pair_of_findings():
     pairs = set(itertools.product(get_args(nh.PriceFound), get_args(nh.BundleFound)))
-    assert set(STATES) == pairs and len(pairs) == 48
+    assert set(STATES) == pairs and len(pairs) == 54
     assert {pair: nh.day_state(*pair) for pair in pairs} == STATES
     assert set(STATES.values()) == set(get_args(nh.State))
 
 
 def test_only_a_day_with_both_files_whole_is_a_session_and_only_one_with_neither_a_holiday():
-    assert [pair for pair, state in STATES.items() if state == "session"] == [("kept", "index")]
+    assert [pair for pair, state in STATES.items() if state == "session"] == [
+        ("kept", "index"),
+        ("kept", "owner_index"),
+    ]
+    assert all(STATES[price, "owner_index"] == STATES[price, "index"] for price in get_args(nh.PriceFound))
     holidays = {pair for pair, state in STATES.items() if state == "holiday"}
     assert holidays == set(itertools.product(("none_kept", "absent"), ("no_index", "absent", "other_day")))
     assert all(STATES[price, "other_day"] == STATES[price, "absent"] for price in get_args(nh.PriceFound))
@@ -910,6 +921,8 @@ def test_a_bundle_whose_price_file_does_not_read_is_unreadable(tmp_path, body, s
 # ── the calendar and the index, built ────────────────────────────────────────
 
 FUNDS = frozenset({"GOLDBEES"})
+# The NIFTY 50 of 2018-01-02 as NSE's daily index file gives it: the archive holds no bundle of the day's own.
+OWNER = nh.IndexRow("Nifty 50", 10477.55, 10495.2, 10404.65, 10442.2)
 STORE_FILES = [
     "companies.csv",
     "coverage.csv",
@@ -1503,6 +1516,24 @@ def test_the_symbol_change_list_reads_as_nse_writes_it_and_says_what_it_could_no
 def test_the_overrides_table_in_the_repository_has_its_header_and_reads():
     assert nh.OVERRIDES_TABLE.read_text().splitlines()[0] == "kind,date,symbol,other,value,source"
     assert isinstance(nh.read_overrides(), nh.Overrides)  # whatever rows the owner has added, each one reads
+    # NSE's archive holds no bundle of its own for this session: the row is from NSE's index file of the day
+    assert nh.read_overrides().index[date(2018, 1, 2)] == OWNER
+
+
+def test_an_override_row_gives_the_index_of_a_day_under_any_of_its_three_names(tmp_path):
+    path = tmp_path / "overrides.csv"
+    path.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "index,2018-01-02,Nifty 50,,10477.55 10495.20 10404.65 10442.20,NSE's index file of the day\n"
+        "index,2012-01-02, s&p  CNX nifty ,,4640.2  4645.95 4588.05 4636.75,the same\n"
+        "link,2025-06-19,WAAREEINDO,INDOSOLAR,,NSE symbol-change list of 17-JUN-2025\n"
+    )
+    read = nh.read_overrides(path)
+    assert read.index == {
+        date(2018, 1, 2): OWNER,
+        date(2012, 1, 2): nh.IndexRow("s&p CNX nifty", 4640.2, 4645.95, 4588.05, 4636.75),
+    }
+    assert len(read.links) == 1 and read.unlinked == frozenset()
 
 
 def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
@@ -1531,6 +1562,29 @@ def test_an_override_row_makes_a_link_from_its_date_or_parts_a_pair(tmp_path):
         ("HEAD\nfactor,2025-06-19,NEW,OLD,0.5,a source\n", "line 2: this build does not know the kind 'factor'"),
         ("HEAD\nlink,2025-06-19,NEW,OLD,a source\n", "line 2: 5 fields where 6 are wanted"),
         ("HEAD\nno_link,,NEW,OLD,,a source\nLink,2025-06-19,A,B,,a source\n", "line 3: this build does not know"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.5,\n", "line 2: a row names its source"),
+        ("HEAD\nindex,02-01-2018,Nifty 50,,1 2 0.5 1.5,a source\n", "line 2: an index row needs its day"),
+        ("HEAD\nindex,,Nifty 50,,1 2 0.5 1.5,a source\n", "line 2: an index row needs its day"),
+        ("HEAD\nindex,2018-01-02,Nifty Next 50,,1 2 0.5 1.5,a source\n", "line 2: an index row names the NIFTY 50"),
+        ("HEAD\nindex,2018-01-02,,,1 2 0.5 1.5,a source\n", "line 2: an index row names the NIFTY 50"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,NIFTY,1 2 0.5 1.5,a source\n", "and nothing under other"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 0.5,a source\n", "line 2: an index row gives four prices under value"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.5 3,a source\n", "an index row gives four prices"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 - 1.5,a source\n", "an index row gives four prices"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,,a source\n", "an index row gives four prices"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 1.2 1.5,a source\n", "line 2: the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 1.4 0.5 1.5,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1.5 1.4 0.5 1,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1.5 2 1.2 1,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 0.5 2 1.5,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 0 1.5,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 2 -0.5 1.5,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 inf 0.5 1.5,a source\n", "the low and the high of an index row"),
+        ("HEAD\nindex,2018-01-02,Nifty 50,,1 nan 0.5 1.5,a source\n", "the low and the high of an index row"),
+        (
+            "HEAD\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.5,a\nindex,2018-01-02,Nifty 50,,1 2 0.5 1.6,b\n",
+            "line 3: a second index row",
+        ),
     ],
 )
 def test_nothing_in_the_overrides_table_is_passed_over(tmp_path, text, said):
@@ -2706,6 +2760,111 @@ def test_a_session_whose_bundle_repeats_the_index_row_whole_is_a_session(tmp_pat
     built = nh.build(tmp_path, day, day, funds_before_isin=FUNDS)
     assert built.written and built.sessions == 1 and built.refused == []
     assert store_rows(tmp_path, "index.csv")[1:] == ["2022-03-07,25570.90,25609.55,25247.85,25465.20,Nifty 50"]
+
+
+def state_of(survey: nh.Surveyed) -> tuple[str, str, str]:
+    return survey.coverage.state, survey.coverage.price, survey.coverage.bundle
+
+
+def test_the_owners_row_is_the_index_of_a_session_whose_bundle_the_archive_lacks(tmp_path, archive, sleeps):
+    """NSE's archive gives the bundle of 2019-01-02 for 2018-01-02, a session; its index file has the day's row."""
+    other, none = date(2018, 1, 2), date(2018, 1, 3)
+    serve_day(archive, tmp_path, other, old_price_file(INFY), bundle(NIFTY_2026), of=date(2019, 1, 2))
+    serve_day(archive, tmp_path, none, old_price_file(INFY), None)
+    run(tmp_path, archive, sleeps, other, none)
+    rows = {other: OWNER, none: nh.IndexRow("Nifty 50", 10482.65, 10503.6, 10429.55, 10443.2)}
+    log = nh.read_log(tmp_path / nh.LOG_FILE)
+    for day in (other, none):
+        survey = nh.survey_day(tmp_path, day, log, FUNDS, rows)
+        assert state_of(survey) == ("session", "kept", "owner_index")
+        # the index is the owner's row, the prices are the price file's, and no record is read
+        assert survey.index == rows[day] and survey.records is None and [s.symbol for s in survey.shares] == ["INFY"]
+        assert nh.survey_day(tmp_path, day, log, FUNDS).coverage.state == "missing"  # with no row
+        another = {day + timedelta(days=7): OWNER}
+        assert nh.survey_day(tmp_path, day, log, FUNDS, another).coverage.state == "missing"  # or another day's
+
+    assert not nh.build(tmp_path, other, none, funds_before_isin=FUNDS).written
+    built = nh.build(tmp_path, other, none, funds_before_isin=FUNDS, overrides=nh.Overrides(index=rows))
+    assert built.written and built.sessions == 2 and built.refused == [] and built.unused_index == ()
+    assert store_rows(tmp_path, "index.csv")[1:] == [
+        "2018-01-02,10477.55,10495.20,10404.65,10442.20,Nifty 50",
+        "2018-01-03,10482.65,10503.60,10429.55,10443.20,Nifty 50",
+    ]
+    assert store_rows(tmp_path, "coverage.csv")[1:] == [
+        "2018-01-02,session,kept,owner_index",
+        "2018-01-03,session,kept,owner_index",
+    ]
+    assert store_rows(tmp_path, "record-notes.csv")[1:] == ["2018-01-02,no_records,,,,", "2018-01-03,no_records,,,,"]
+    assert store_rows(tmp_path, "companies.csv")[1:] == ["1,INFY,EQ,2018-01-02,2018-01-03"]
+    assert nh.read_coverage(tmp_path / "store" / "coverage.csv") == built.coverage  # the state reads back
+
+
+def test_the_owners_row_stands_only_beside_a_price_file_where_the_archive_holds_no_bundle_of_the_days_own(
+    tmp_path, archive, sleeps
+):
+    days = [date(2018, 1, n) for n in range(1, 8)]
+    own, saturday, gold_only, failed, no_index, two_rows, soon = days
+    serve_day(archive, tmp_path, own, old_price_file(INFY), bundle(NIFTY_2026))
+    serve_day(archive, tmp_path, saturday, None, bundle(NIFTY_2026), of=date(2019, 1, 2))
+    serve_day(archive, tmp_path, gold_only, old_price_file(GOLDBEES), None)
+    serve_day(archive, tmp_path, failed, old_price_file(INFY), None)
+    archive.serve(nh.wanted(tmp_path, failed)[-1].url, (500, b""))
+    serve_day(archive, tmp_path, no_index, old_price_file(INFY), bundle())
+    serve_day(archive, tmp_path, two_rows, old_price_file(INFY), bundle(NIFTY_2026, NIFTY_2010))
+    serve_day(archive, tmp_path, soon, old_price_file(INFY), None)
+    run(tmp_path, archive, sleeps, own, two_rows)
+    run(tmp_path, archive, sleeps, soon, soon, today=soon + timedelta(days=1))
+    rows = dict.fromkeys(days, OWNER)
+    log = nh.read_log(tmp_path / nh.LOG_FILE)
+    surveys = [nh.survey_day(tmp_path, day, log, FUNDS, rows) for day in days]
+    assert [state_of(survey) for survey in surveys] == [
+        ("session", "kept", "index"),  # never beside a bundle's own row
+        ("holiday", "absent", "other_day"),  # nor without a price file
+        ("holiday", "none_kept", "absent"),  # nor with one that holds no company's row
+        ("missing", "kept", "failed"),  # nor where the request failed
+        ("missing", "kept", "no_index"),  # nor for a bundle of the day's own with no index row
+        ("unreadable", "kept", "many_index"),  # or with two
+        ("missing", "kept", "too_recent"),  # nor where "no such file" came too soon to stand
+    ]
+    assert surveys[0].index is not None and surveys[0].index.close == 25465.2  # the bundle's row, not the owner's
+    assert all(survey.index is None for survey in surveys[1:])
+    built = nh.build(tmp_path, own, soon, funds_before_isin=FUNDS, overrides=nh.Overrides(index=rows))
+    assert [row.day for row in built.unused_index] == days and not built.written
+    part = nh.build(tmp_path, own, saturday, funds_before_isin=FUNDS, overrides=nh.Overrides(index=rows))
+    assert [row.day for row in part.unused_index] == [own, saturday]  # a row outside the range is not spoken of
+
+
+def test_the_build_command_reads_the_owners_index_row_and_says_when_one_is_not_used(
+    command, archive, monkeypatch, tmp_path, caplog
+):
+    own, lacking = date(2018, 1, 1), date(2018, 1, 2)
+    serve_day(archive, command, own, old_price_file(INFY), bundle(NIFTY_2026))
+    serve_day(archive, command, lacking, old_price_file(INFY), bundle(NIFTY_2026), of=date(2019, 1, 2))
+    assert nh.main(["fetch", "--from", own.isoformat(), "--to", lacking.isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text("kind,date,symbol,other,value,source\n")
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+    monkeypatch.setattr(nh.read_overrides, "__defaults__", (table,))
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 1  # a price file and no bundle of its own
+    assert f"{lacking} (missing: kept, other_day)" in caplog.text
+
+    table.write_text(
+        "kind,date,symbol,other,value,source\n"
+        "index,2018-01-01,Nifty 50,,1 2 0.5 1.5,a source\n"
+        "index,2018-01-02,Nifty 50,,10477.55 10495.20 10404.65 10442.20,NSE's index file of the day\n"
+        "index,2018-01-09,Nifty 50,,1 2 0.5 1.5,a day outside the range\n"
+    )
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    assert f"2018-01-02: the NIFTY 50 is the owner's row in {table}; no record is read for the day" in caplog.text
+    assert f"The index row of 2018-01-01 in {table} is not used: the day is session (kept, index)" in caplog.text
+    assert "2018-01-09" not in caplog.text and "2 sessions, 0 holidays, 0 missing, 0 unreadable" in caplog.text
+    assert store_rows(command, "index.csv")[1:] == [
+        "2018-01-01,25570.90,25609.55,25247.85,25465.20,Nifty 50",
+        "2018-01-02,10477.55,10495.20,10404.65,10442.20,Nifty 50",
+    ]
 
 
 def test_a_bundle_with_no_index_row_is_not_asked_for_its_records(week):
