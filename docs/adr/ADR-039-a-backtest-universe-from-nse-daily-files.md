@@ -304,7 +304,8 @@ to make it, and none unmakes it.
 - **`docs/nse-overrides.csv`**, in the repository and empty at first:
   what the owner has checked against a source. A factor NSE's records
   miss, the price paid in a rights issue, a late record, the true
-  date of one that failed its test, a link. Each row names its
+  date of one that failed its test, a link, the index's prices for
+  a session whose bundle the archive lacks. Each row names its
   source.
 - **Dividends** are left in the price.
 - **No factor is read from a close, or from a later session.**
@@ -396,6 +397,13 @@ session, and to no others. A share bought on that session gets nothing.
   what it would be had the archive held none: a holiday without a
   price file, `missing` with one. A session whose records or face
   values are named for another day is `unreadable`.
+- **Where the archive holds no bundle of the day's own**, a row of
+  `docs/nse-overrides.csv` may give the NIFTY 50's open, high, low
+  and close, with its source. With a price file the day is then a
+  session, and `coverage.csv` says `owner_index`. No record is read
+  for it. The row is never used beside a bundle's own row, nor
+  where a request failed or its answer is too recent to stand.
+  2018-01-02 is such a day, and its row is from NSE's index file.
 - **`coverage.csv` gives each day one of four states**: `session`;
   `holiday`, when it has neither; `missing`, when it has one without
   the other or a request failed; `unreadable`. It says what was found
@@ -1597,3 +1605,13 @@ another day is none of the day's. Both are now in *One calendar, and
 a refusal*. As with the link windows, the Decision is amended in
 place of a superseding ADR. 2018-01-02 is still refused: it has a
 price file and no bundle of its own.
+
+**Amended on 2026-12-27 with the owner's consent: the index of a
+session whose bundle the archive lacks.** NSE's archive holds no
+bundle of its own for 2018-01-02, a session with a price file. The
+owner chose a row of the overrides table over `--allow-gaps` and
+over a new download. The row gives the NIFTY 50's four prices from
+NSE's daily index file, `ind_close_all_02012018.csv`. That file's
+row for 2018-01-03 equals the bundle's in all four prices, and Kite
+has the same close for 2018-01-02. Amended in place of a
+superseding ADR, as before.
