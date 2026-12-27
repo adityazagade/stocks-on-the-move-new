@@ -357,8 +357,42 @@ What was built, step by step:
      10, and Rs 980 at a bid of Rs 95 sells 11.
 
    Checked: 591 tests pass, and `ruff` and `uv run ty check` are clean.
+3. **The backtest** (2026-12-27). The replay's cash test asks the same
+   function as the booking, with the fill's own slippage rate, and the
+   pin of step 2 is lifted: a replay books the schedule unless
+   `CHARGE_MODEL=flat`. A summary's `charges` field holds `flat` or
+   `schedule 2026-12-25`, its note says the same in words, and
+   `params.json` holds the model with its rates. `cost_per_year`,
+   `BEFORE_ADR_038` and the console's copy are untouched. What the
+   build settled and showed:
+   - **The pinned fixture names `flat` itself** and did not move, in
+     its four tables or its summary. The other replay tests run under
+     the schedule.
+   - **`flat` is still the old replay.** 4.5 years of NIFTY 500 with
+     12 positions, on the owner's cache under the old conventions,
+     wrote the same four tables byte for byte as the code before
+     ADR-038 did.
+   - **No slower.** Three such replays side by side took 79 seconds,
+     as four took 78 before: the ledger is read once a run date.
+   - **What the schedule changes in that replay**, under ADR-038's
+     conventions and Rs 1 lakh:
 
-Steps 3 to 6 are not built yet.
+     | | `flat` | `schedule` |
+     | --- | --- | --- |
+     | Return a year | 15.2% | 14.3% |
+     | Cost a year, of equity | 1.2% | 2.3% |
+     | Deepest fall, daily marks | 16.2% | 15.7% |
+     | Trades | 1,129 | 1,127 |
+
+     Buys were charged Rs 2,233 where the flat fee took Rs 2,821, and
+     sales Rs 10,418 where it took Rs 2,797. 394 of the 553 sales were
+     under Rs 5,000, 340 of them trims of the size rebalance, and
+     their charges came to 1.05% of their value. That is ADR-043's
+     subject.
+
+   Checked: 595 tests pass, and `ruff` and `uv run ty check` are clean.
+
+Steps 4 to 6 are not built yet.
 
 ## Notes
 

@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from fakes import FakeBroker, business_days, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
 from stocks_on_the_move.broker import Instrument, Order
+from stocks_on_the_move.charges import SCHEDULE, charges, label
 from stocks_on_the_move.context import RunContext, TradeIntent
 from stocks_on_the_move.execution import live_value, trade
 from stocks_on_the_move.ledger import write_portfolio
@@ -52,7 +53,8 @@ def replay(tmp_path, make_settings):
     universe_lines = (GOLDEN / "nifty500.txt").read_text().split()
     (cache / "universe-nifty500.txt").write_text("# saved 2026-09-13\n" + "\n".join(universe_lines) + "\n")
     meta = json.loads((GOLDEN / "meta.json").read_text())
-    settings = make_settings(**meta["settings"], cache_dir=cache, runs_dir=tmp_path / "runs")
+    wanted_settings = {k: v for k, v in meta["settings"].items() if k != "charge_model"}  # the default: the schedule
+    settings = make_settings(**wanted_settings, cache_dir=cache, runs_dir=tmp_path / "runs")
     universe = set((GOLDEN / "nifty500.txt").read_text().split())
     instruments = bt.load_instruments(cache / bt.INSTRUMENTS_FILE)
     wanted = bt.universe_instruments(instruments, universe, settings)
@@ -69,8 +71,11 @@ def build(
     overrides=(),
     conventions: bt.Conventions = bt.DEFAULT_CONVENTIONS,
     cash: float | None = None,
+    charge_model: str | None = None,
 ) -> bt.Backtest:
     settings, instruments, universe, candles, index_token = replay
+    if charge_model is not None:
+        settings = bt._changed(settings, charge_model=charge_model)
     dates = bt.run_dates(candles.trading_days(index_token), start, end, settings.trading_weekday)
     params = bt.parse_overrides(overrides, StrategyParams.from_settings(settings))
     return bt.Backtest(settings, params, frozenset(universe), instruments, candles, dates, label, conventions, cash)
@@ -116,7 +121,6 @@ def tiny_replay(
     candles = bt.ReplayCandles({i.token: frames[i.tradingsymbol] for i in instruments})
     broker = bt.ReplayBroker(instruments, candles, conventions.fill)
     candles.as_of = broker.as_of = day
-    overrides.setdefault("charge_model", "flat")  # as simulate pins it until the replay's cash test asks (ADR-040)
     ctx = make_context(broker, now=lambda: datetime.combine(day, dtime(10), tzinfo=bt.IST), plan_only=True, **overrides)
     ctx.candles = candles
     ctx.executor = bt.ReplayExecutor(ctx, broker, conventions)
@@ -201,7 +205,8 @@ def test_a_replay_over_the_fixtures_trades_carries_state_and_writes_its_files(re
     assert trades and {t["reason"] for t in trades} >= {"new_position"}
     assert all(t["date"] in {d.isoformat() for d in run.dates} for t in trades)
     assert summary["weeks"] == 8 and summary["trades"] == len(trades)
-    assert summary["note"] == bt.summary_note(run.conventions) and summary["note"].startswith(bt.SUMMARY_NOTE)
+    assert summary["note"] == bt.summary_note(run.conventions, label(run.settings))
+    assert summary["note"].startswith(bt.SUMMARY_NOTE)
     assert set(bt.COMPARE_FIELDS) <= set(summary)
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["params"]["lookback_short"] == 21 and "KITE_API_KEY" not in params["settings"]
@@ -264,7 +269,9 @@ def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_pat
     checked first. ``--update-golden`` rewrites the pinned files; review the diff.
     """
     _, instruments, _, candles, _ = replay
-    run = build(replay, date(2026, 7, 8), date(2026, 9, 23), "pinned", conventions=bt.OLD_CONVENTIONS)
+    run = build(
+        replay, date(2026, 7, 8), date(2026, 9, 23), "pinned", conventions=bt.OLD_CONVENTIONS, charge_model="flat"
+    )  # the flat fee, as every replay was charged before ADR-040
     summary = bt.simulate(run, tmp_path / "out")  # every Wednesday the fixture index allows
     summary.pop("note")  # prose about the conventions, not a number
 
@@ -383,13 +390,13 @@ def test_a_fill_names_its_turnovers_rate_and_the_booking_takes_it_once(make_cont
     frames = {"THIN": candles_frame(thin, end=RUN_DAY), "DEEP": candles_frame(liquid, end=RUN_DAY)}
     ctx, _ = tiny_replay(make_context, frames)
     ctx.portfolio.cash = 100_000.0
-    fees = ctx.settings.fees_pct
+    fee = charges("BUY", 1_000.0)  # the schedule's charge on each buy (ADR-040)
 
     fills = [trade(ctx, intent(sym, "BUY", 10)) for sym in ("THIN", "DEEP")]
 
     assert [f is not None and f.slippage_pct for f in fills] == [0.0100, 0.0005]
     assert [t["slippage_pct"] for t in ctx.portfolio.trades] == ["0.010000", "0.000500"]
-    spent = 10 * 100.0 * (1 + fees + 0.0100) + 10 * 100.0 * (1 + fees + 0.0005)  # each rate once, beside the charge
+    spent = 1_000.0 * (1 + 0.0100) + fee + 1_000.0 * (1 + 0.0005) + fee  # each rate once, beside the charge
     assert ctx.portfolio.cash == pytest.approx(100_000.0 - spent)
 
     doubled = dataclasses.replace(bt.DEFAULT_CONVENTIONS, slippage_scale=2.0)
@@ -403,7 +410,7 @@ def test_a_buy_the_cash_covers_before_slippage_and_not_after_is_refused(make_con
     frames = {"THIN": candles_frame([(100.0, 101.0, 99.0, 100.0, 1_000)] * 31, end=RUN_DAY)}
     ctx, _ = tiny_replay(make_context, frames)
     s = ctx.settings
-    flat_cost = 10 * 100.0 * (1 + s.fees_pct + s.slippage_pct)
+    flat_cost = 1_000.0 * (1 + s.slippage_pct) + charges("BUY", 1_000.0)  # at the flat SLIPPAGE_PCT
     ctx.portfolio.cash = flat_cost + 3.0  # the live check passes it; at the tier's 1% it costs about 9.5 more
 
     order = intent("THIN", "BUY", 10)
@@ -420,8 +427,7 @@ def test_a_buy_the_cash_covers_before_slippage_and_not_after_is_refused(make_con
 def test_the_cash_test_is_the_bookings_even_where_the_flat_setting_would_ask_for_more(make_context):
     liquid = {"DEEP": candles_frame([(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31, end=RUN_DAY)}  # the 0.05% tier
     ctx, _ = tiny_replay(make_context, liquid, slippage_pct=0.02)
-    s = ctx.settings
-    booked = 10 * 100.0 * (1 + s.fees_pct + 0.0005)
+    booked = 1_000.0 * (1 + 0.0005) + charges("BUY", 1_000.0)
     ctx.portfolio.cash = booked + 1.0  # short of the 2% the live test would count, enough for what is booked
 
     fill = trade(ctx, intent("DEEP", "BUY", 10))
@@ -571,17 +577,86 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
         "locked": "refuse",
         "slippage": "tiered",
         "slippage_scale": 1.0,
-        "charges": "flat",
+        "charges": f"schedule {SCHEDULE.read_on.isoformat()}",  # with the day its rates were read (ADR-040)
         "weekday": "wed",
         "measured_from": "starting_cash",
     }
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
+    assert f"the broker's charges as read on {SCHEDULE.read_on.isoformat()}, on every date" in summary["note"]
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["cash"] == 250_000.0 and params["conventions"] == dataclasses.asdict(bt.DEFAULT_CONVENTIONS)
+    assert params["charges"] == {
+        "model": "schedule",
+        "read_on": SCHEDULE.read_on.isoformat(),
+        "source": SCHEDULE.source,
+        "buy_rate": SCHEDULE.rate("BUY"),
+        "sell_rate": SCHEDULE.rate("SELL"),
+        "dp_charge": SCHEDULE.dp_charge,
+    }
     (first,) = read_table(tmp_path / "out" / "equity.csv")
     assert float(first["equity"]) == pytest.approx(250_000.0, rel=0.02)  # the cash it was given, less a day's trading
     assert (tmp_path / "out" / "refusals.csv").exists()
+
+
+def test_a_replay_under_the_flat_fee_says_so(replay, tmp_path):
+    day = date(2026, 7, 8)
+    summary = bt.simulate(build(replay, day, day, charge_model="flat"), tmp_path / "out")
+    assert summary["charges"] == "flat" and summary["note"].endswith("; flat charges.")
+    params = json.loads((tmp_path / "out" / "params.json").read_text())
+    assert params["charges"] == {"model": "flat", "fees_pct": replay[0].fees_pct}
+    assert {t["fees_pct"] for t in read_table(tmp_path / "out" / "trades.csv")} == {f"{replay[0].fees_pct:.6f}"}
+
+
+def test_the_replays_cash_test_asks_the_schedule(make_context):
+    liquid = {"DEEP": candles_frame([(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31, end=RUN_DAY)}  # the 0.05% tier
+    order = intent("DEEP", "BUY", 10)
+
+    ctx, _ = tiny_replay(make_context, liquid)
+    ctx.portfolio.cash = 1_001.80  # the schedule and the tier ask Rs 1,001.69 for Rs 1,000 of stock
+    fill = trade(ctx, order)
+    assert fill is not None and fill.filled == 10
+    assert ctx.portfolio.cash == pytest.approx(1_001.80 - 1_000.0 * 1.0005 - charges("BUY", 1_000.0))
+
+    ctx, _ = tiny_replay(make_context, liquid, charge_model="flat")
+    ctx.portfolio.cash = 1_001.80  # FEES_PCT and the tier ask Rs 1,002.00
+    assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == "no_cash"
+
+
+def test_two_sales_of_one_stock_on_one_run_date_book_one_dp_charge(make_context):
+    liquid = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31
+    frames = {"DEEP": candles_frame(liquid, end=RUN_DAY), "WIDE": candles_frame(liquid, end=RUN_DAY)}
+    ctx, _ = tiny_replay(make_context, frames)
+    ctx.portfolio.positions = {"DEEP": 30, "WIDE": 30}
+
+    for sym in ("DEEP", "DEEP", "WIDE"):
+        assert trade(ctx, intent(sym, "SELL", 10)) is not None
+
+    first, second, other = (float(t["qty"]) * float(t["price"]) * float(t["fees_pct"]) for t in ctx.portfolio.trades)
+    assert first - second == pytest.approx(SCHEDULE.dp_charge, abs=0.005)  # the stock's first sale of the date pays it
+    assert other == pytest.approx(first, abs=0.005)  # and another stock pays its own
+
+
+def test_compare_says_when_two_replays_were_charged_differently():
+    made = {
+        "fill": "open",
+        "locked": "refuse",
+        "slippage": "tiered",
+        "slippage_scale": 1.0,
+        "measured_from": "starting_cash",
+    }
+    flat = {**made, "charges": "flat"}
+    read_in_2026 = {**made, "charges": "schedule 2026-12-25"}
+    read_in_2027 = {**made, "charges": "schedule 2027-04-01"}
+
+    assert bt.made_differently([read_in_2026, read_in_2026]) == []
+    assert bt.made_differently([flat, read_in_2026]) == ["charges"]
+    assert bt.made_differently([read_in_2026, read_in_2027]) == ["charges"]  # a rate change moves the date
+    line = bt.differently_line([read_in_2026, read_in_2027])
+    assert line is not None and "differ in charges" in line and "before ADR-038" not in line
+    old = {"cagr": 0.1}  # a summary from before ADR-038 says nothing, and is read as the flat fee
+    assert "charges" in bt.made_differently([old, read_in_2026])
+    assert "charges" not in bt.made_differently([old, flat])
 
 
 @pytest.mark.parametrize("cash", [0.0, -5.0])

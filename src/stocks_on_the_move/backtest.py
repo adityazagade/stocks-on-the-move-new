@@ -11,7 +11,9 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   ``ReplayExecutor`` fills an intent in full at that date's open or refuses
   it: on a day with one price that moved against the order, in a name with no
   candle that day, or when the cash does not cover it. Charges are booked as
-  a paper run books them and slippage by the name's turnover. The harness
+  a paper run books them, by the broker's schedule of today on every date
+  unless ``CHARGE_MODEL=flat`` (ADR-040), and slippage by the name's
+  turnover. The harness
   carries the positions and the trade ledger to the next date in files under
   its output directory, and marks the account at every session's close.
   ``--set NAME=VALUE`` overrides a ``StrategyParams`` field; ``--fill``,
@@ -50,9 +52,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from stocks_on_the_move import charges
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
 from stocks_on_the_move.broker import Broker, Candle, Instrument, Order, OrderStatus, Quote
 from stocks_on_the_move.candles import before, window
+from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent
 from stocks_on_the_move.execution import sendable
 from stocks_on_the_move.ledger import TRADE_COLUMNS, save_state, write_portfolio
@@ -127,8 +131,8 @@ def slippage_rate(turnover: float | None) -> float:
     return SLIPPAGE_THIN
 
 
-def summary_note(conventions: Conventions) -> str:
-    """The caveat a summary carries, with the conventions it was made under (ADR-038)."""
+def summary_note(conventions: Conventions, charged: str = "flat") -> str:
+    """The caveat a summary carries, with the conventions and the charges it was made under (ADR-038, ADR-040)."""
     locked = (
         "an order on a one-price day that moved against it is refused, which is an assumption"
         if conventions.locked == "refuse"
@@ -139,7 +143,12 @@ def summary_note(conventions: Conventions) -> str:
         if conventions.slippage == "tiered"
         else "the flat SLIPPAGE_PCT on every name"
     )
-    return f"{SUMMARY_NOTE} Fills at the run date's {conventions.fill}; {locked}; {slippage}; flat charges."
+    fees = (
+        "flat charges"
+        if charged == "flat"
+        else f"the broker's charges as read on {charged.removeprefix('schedule ')}, on every date"
+    )
+    return f"{SUMMARY_NOTE} Fills at the run date's {conventions.fill}; {locked}; {slippage}; {fees}."
 
 
 # ── the instrument list, saved once by warm-up ───────────────────────────
@@ -465,7 +474,7 @@ class ReplayExecutor:
                 return None
         rate = self.slippage(intent.symbol)
         if intent.side == "BUY":
-            need = intent.quantity * price * (1.0 + ctx.settings.fees_pct + rate)
+            need = buy_cost(ctx.settings, price, intent.quantity, rate)
             if need > pf.cash + 1e-6:  # the amount the booking will take, slippage included
                 pf.refusals[intent] = "no_cash"
                 return None
@@ -642,7 +651,6 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
     return _changed(
         settings,
         starting_cash=cash,
-        charge_model="flat",  # until the replay's own cash test asks the charge function (ADR-040, step 3)
         plan_only=True,
         allow_kite_execution=False,
         kill_switch=False,
@@ -788,7 +796,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             )
 
     summary = {
-        "note": summary_note(conventions),
+        "note": summary_note(conventions, charges.label(bt.settings)),
         "label": bt.label,
         "from": bt.dates[0].isoformat(),
         "to": bt.dates[-1].isoformat(),
@@ -817,6 +825,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "universe_size": len(bt.universe),
                 "cash": cash,
                 "conventions": dataclasses.asdict(conventions),
+                "charges": charges.described(bt.settings),
                 "benchmarks": list(bt.benchmarks),
                 "params": dataclasses.asdict(bt.params),
                 "settings": settings_snapshot(bt.settings),
@@ -838,7 +847,7 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         "locked": c.locked,
         "slippage": c.slippage,
         "slippage_scale": c.slippage_scale,
-        "charges": "flat",  # FEES_PCT on every trade; the broker's schedule is ADR-040's
+        "charges": charges.label(bt.settings),  # flat, or the schedule and the day its rates were read (ADR-040)
         "weekday": WEEKDAYS[bt.settings.trading_weekday],
         "measured_from": "starting_cash",  # where the return and the falls start; "first_mark" before ADR-038
     }
