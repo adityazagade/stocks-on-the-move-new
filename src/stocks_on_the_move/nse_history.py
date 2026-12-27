@@ -2477,23 +2477,34 @@ class Store:
             *(gone for gone in sorted(self._taken) if gone != company and self.heir(gone, as_of) == company),
         ]
 
-    def _rows(self, company: int, as_of: date) -> list[tuple[_Printed, int]]:
-        """The company's candles up to a date, in date order: each as the file that holds it and its row there."""
-        end = as_of.toordinal()
+    def _rows(
+        self, company: int, as_of: date, since: date | None = None, last: int | None = None
+    ) -> list[tuple[_Printed, int]]:
+        """The company's candles up to a date, in date order: each as the file that holds it and its row there.
+
+        ``since`` leaves out the ones before a day, and ``last`` all but that
+        many at the end. Neither changes which company the rows are of.
+        """
+        if last is not None and last < 0:
+            raise ValueError(f"the last {last} candles of a company cannot be asked for")
+        end, start = as_of.toordinal(), 0 if since is None else since.toordinal()
         parts = [
-            (printed, bisect.bisect_right(printed.days, end))
+            (printed, bisect.bisect_left(printed.days, start), bisect.bisect_right(printed.days, end))
             for printed in map(self._candles_of, self._members(company, as_of))
         ]
         if len(parts) == 1:
-            return [(parts[0][0], row) for row in range(parts[0][1])]
-        rows = sorted(((printed.days[row], n, row) for n, (printed, upto) in enumerate(parts) for row in range(upto)))
+            printed, first, upto = parts[0]
+            return [(printed, row) for row in range(first if last is None else max(first, upto - last), upto)]
+        rows = sorted(
+            (printed.days[row], n, row) for n, (printed, first, upto) in enumerate(parts) for row in range(first, upto)
+        )
         for (day, _, _), (after, _, _) in itertools.pairwise(rows):
             if day == after:
                 raise Unreadable(
                     f"{self._directory}: company {company} and one a link took into it both hold a candle of "
                     f"{date.fromordinal(day)}"
                 )
-        return [(parts[n][0], row) for _, n, row in rows]
+        return [(parts[n][0], row) for _, n, row in (rows if last is None else rows[max(0, len(rows) - last) :])]
 
     # ── what a replay asks ──
 
@@ -2528,8 +2539,11 @@ class Store:
         made = [made for member in self._members(company, as_of) for made in self._applied.get(member, ())]
         return sorted((one for one in made if one.session <= as_of), key=lambda one: (one.session, one.company))
 
-    def printed(self, company: int, as_of: date) -> list[Candle]:
-        """A company's candles up to a date as the exchange printed them: what its rupee turnover is read from."""
+    def printed(self, company: int, as_of: date, *, since: date | None = None, last: int | None = None) -> list[Candle]:
+        """A company's candles up to a date as the exchange printed them: what its rupee turnover is read from.
+
+        ``since`` gives only those on or after a day, and ``last`` only that many at the end.
+        """
         return [
             Candle(
                 date.fromordinal(printed.days[row]),
@@ -2540,11 +2554,16 @@ class Store:
                 printed.volume[row],
                 *printed.named(row),
             )
-            for printed, row in self._rows(company, as_of)
+            for printed, row in self._rows(company, as_of, since, last)
         ]
 
-    def candles(self, company: int, as_of: date) -> list[Candle]:
-        """A company's candles up to a date, on that date's share basis."""
+    def candles(self, company: int, as_of: date, *, since: date | None = None, last: int | None = None) -> list[Candle]:
+        """A company's candles up to a date, on that date's share basis.
+
+        ``since`` gives only those on or after a day, and ``last`` only that
+        many at the end. Each is scaled as it is among all of them: by every
+        action that took effect after it, up to the date.
+        """
         actions = self.applied(company, as_of)
         took_effect = [made.session.toordinal() for made in actions]
         # what a candle before each action is scaled by: the factors of that action and of every one after it
@@ -2555,7 +2574,7 @@ class Store:
         price.reverse()
         shares = [float(factor) for factor in reversed(count)]
         candles = []
-        for printed, row in self._rows(company, as_of):
+        for printed, row in self._rows(company, as_of, since, last):
             behind = bisect.bisect_right(took_effect, printed.days[row])  # the actions this candle already shows
             by, per = price[behind], shares[behind]
             candles.append(

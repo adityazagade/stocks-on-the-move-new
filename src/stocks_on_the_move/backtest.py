@@ -50,9 +50,10 @@ from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
-from stocks_on_the_move import charges
+from stocks_on_the_move import charges, nse_history
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
 from stocks_on_the_move.broker import Broker, Candle, Instrument, Order, OrderStatus, Quote
 from stocks_on_the_move.candles import before, window
@@ -332,6 +333,163 @@ class ReplayCandles:
 
     def trading_days(self, token: int) -> list[date]:
         return sorted(self._closes.get(token, {}))
+
+
+# ── the same, read from a store built of NSE's daily files (ADR-039) ─────
+INDEX_TOKEN = -1  # the NIFTY 50 of a store: a company's id is 1 or more, and 0 is the pipeline's "no token"
+RANKED_WITHIN = 5  # a company is ranked on a date when it traded in this many sessions before it
+CANDLE_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
+
+
+def _frame(rows: Sequence[tuple[date, float, float, float, float, float]]) -> pd.DataFrame:
+    """Candles as a file of the cache gives them: a row a day, dated at that day's midnight in India."""
+    if not rows:
+        return _empty_frame()
+    days, *prices = zip(*rows, strict=True)
+    frame = pd.DataFrame(dict(zip(CANDLE_COLUMNS[1:], prices, strict=True)), dtype=float)
+    frame.insert(0, "date", pd.DatetimeIndex(np.array(days, dtype="datetime64[D]")).tz_localize("Asia/Kolkata"))
+    return frame
+
+
+class StoreCandles:
+    """What ``ReplayCandles`` gives, read from a store of NSE's daily files as of each date asked (ADR-039).
+
+    A token is a company's id, and ``INDEX_TOKEN`` is the NIFTY 50. Every
+    answer is the store's own as of the date it is asked for, and nothing is
+    kept between two questions: no candle, link or action of a later day can
+    be in one. No price is multiplied here. ``get`` and ``close_before`` read
+    the store's candles on that date's share basis; the bar, the mark and the
+    turnover read them as printed ("Prices as of the replay date").
+
+    A company a link has taken into another is read as that other from the
+    link's date: a holding follows its company. One that had not traded by
+    the date is not held, which is what a store that ends on it would say.
+    """
+
+    def __init__(self, store: nse_history.Store) -> None:
+        self.store = store
+        self.as_of: date | None = None
+
+    def _company(self, token: int, day: date) -> int:
+        """The company a token is on a day: itself, or the one a link has taken it into by then."""
+        company = self.store.heir(token, day)
+        if not self.store.printed(company, day, last=1):
+            raise nse_history.NotHeld(f"company {token} has not traded by {day}")
+        return company
+
+    def get(self, token: int, days: int, *, must_answer: bool = False) -> pd.DataFrame:
+        """The candles of the window before ``as_of``, on ``as_of``'s share basis. ``must_answer`` means nothing."""
+        if self.as_of is None:
+            return _empty_frame()
+        start_d, end_d = window(days, self.as_of - timedelta(days=1))
+        if token == INDEX_TOKEN:
+            index = self.store.index(self.as_of)
+            return _frame([(d, r.open, r.high, r.low, r.close, 0.0) for d, r in index if start_d <= d <= end_d])
+        candles = self.store.candles(self._company(token, self.as_of), self.as_of, since=start_d)
+        return _frame([(c.day, c.open, c.high, c.low, c.close, c.volume) for c in candles if c.day <= end_d])
+
+    def bar_on(self, token: int, day: date) -> Bar | None:
+        """The day's open, high, low and close as printed; ``None`` when the name has no candle that day."""
+        if token == INDEX_TOKEN:
+            index = self.store.index(day)
+            if not index or index[-1][0] != day:
+                return None
+            row = index[-1][1]
+            return row.open, row.high, row.low, row.close
+        found = self.store.printed(self._company(token, day), day, since=day)
+        return (found[0].open, found[0].high, found[0].low, found[0].close) if found else None
+
+    def close_on(self, token: int, day: date) -> float | None:
+        bar = self.bar_on(token, day)
+        return None if bar is None else bar[3]
+
+    def close_before(self, token: int, day: date) -> float | None:
+        """The close of the name's last candle before ``day``, on ``day``'s share basis: its previous close."""
+        if token == INDEX_TOKEN:
+            earlier = [row.close for on, row in self.store.index(day)[-2:] if on < day]
+        else:
+            earlier = [c.close for c in self.store.candles(self._company(token, day), day, last=2) if c.day < day]
+        return earlier[-1] if earlier else None
+
+    def mark_price(self, token: int, day: date) -> float | None:
+        """The close on ``day`` as printed, or the last one before it when the name did not trade that day."""
+        if token == INDEX_TOKEN:
+            index = self.store.index(day)
+            return index[-1][1].close if index else None
+        return self.store.printed(self._company(token, day), day, last=1)[-1].close
+
+    def turnover_before(self, token: int, day: date, sessions: int = TURNOVER_SESSIONS) -> float | None:
+        """Mean rupees traded a day over the name's last ``sessions`` candles before ``day``, as printed."""
+        rows = self.store.printed(self._company(token, day), day, last=sessions + 1)
+        traded = [c.close * c.volume for c in rows if c.day < day][-sessions:]
+        return float(np.array(traded).mean()) if traded else None
+
+    def trading_days(self, token: int) -> list[date]:
+        """The store's sessions. Only the index is asked for its days: a company's are read as of a date."""
+        if token != INDEX_TOKEN:
+            raise ValueError("only the regime index of a store is asked for its trading days")
+        return self.store.sessions(self.store.last)
+
+
+def listed_name(symbol: str, series: str) -> str:
+    """A symbol and its series as Kite's list names an instrument: the series after a hyphen, unless it is EQ."""
+    if base_symbol(symbol) != symbol:
+        raise ValueError(
+            f"the symbol {symbol} cannot name an instrument: it ends as a series does, or is not in capitals"
+        )
+    return symbol if series == "EQ" else f"{symbol}-{series}"
+
+
+@dataclass(frozen=True)
+class Listed:
+    """What a run date may trade under ``--source nse`` (ADR-039, "The replay")."""
+
+    instruments: tuple[Instrument, ...]  # each company that is ranked, each one held, and the regime index
+    universe: frozenset[str]  # the symbols of the ranked ones
+
+
+def listed_on(store: nse_history.Store, settings: Settings, day: date, held: Iterable[int] = ()) -> Listed:
+    """The instruments of a run date: each company that traded in the five sessions before it, and each one held.
+
+    A company is named by the symbol and series of its row of that date, or
+    of its last session when it does not trade on it. Only those that traded
+    in the five sessions before the date are ranked. A holding outside them
+    still has its instrument, under the company it has become, so that it is
+    quoted and marked. The rules know a share by its symbol: two instruments
+    of one date under one symbol stop the replay.
+    """
+    sessions = store.sessions(day)
+    upto = len(sessions) - (1 if sessions and sessions[-1] == day else 0)
+    before = sessions[max(0, upto - RANKED_WITHIN) : upto]
+    listings = store.companies(day)
+    wanted: dict[int, bool] = {}  # each company to list, and whether it is ranked
+    for company, listing in listings.items():
+        if not before or listing.last < before[0]:
+            continue
+        if listing.last < day:
+            wanted[company] = True
+        else:  # it trades on the date itself: the candle before that one says
+            earlier = store.printed(company, day, last=2)[:-1]
+            if earlier and earlier[0].day >= before[0]:
+                wanted[company] = True
+    for token in held:
+        company = store.heir(token, day)
+        if company not in listings:
+            raise nse_history.NotHeld(f"company {token} has not traded by {day}")
+        wanted.setdefault(company, False)
+    instruments: list[Instrument] = []
+    named: dict[str, int] = {}
+    for company in sorted(wanted):
+        listing = listings[company]
+        other = named.setdefault(listing.symbol, company)
+        if other != company:
+            raise ValueError(
+                f"on {day} the companies {other} and {company} of the store both go by {listing.symbol}: "
+                "a replay cannot tell their shares apart"
+            )
+        instruments.append(Instrument(company, listed_name(listing.symbol, listing.series), "NSE", "NSE", "EQ"))
+    instruments.append(Instrument(INDEX_TOKEN, settings.index_symbol, settings.index_exchange, "INDICES", "EQ"))
+    return Listed(tuple(instruments), frozenset(listings[company].symbol for company in wanted if wanted[company]))
 
 
 class ReplayBroker:

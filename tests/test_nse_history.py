@@ -629,11 +629,31 @@ def test_the_module_reaches_neither_the_broker_nor_a_ledger_nor_kite():
     assert "kiteconnect" not in names
 
 
-def test_nothing_else_in_the_package_imports_the_module():
-    """ADR-039: never part of a run. The weekly run, the console and the harness are all of the package today."""
+def brought_in_by(name: str) -> set[str]:
+    """Every module of this package that importing ``name`` brings in, itself among them."""
+    seen: set[str] = set()
+    todo = [name]
+    while todo:
+        one = todo.pop()
+        if one in seen:
+            continue
+        seen.add(one)
+        files = [SRC / f"{one}.py"] if (SRC / f"{one}.py").is_file() else sorted((SRC / one).rglob("*.py"))
+        for file in files:
+            todo.extend(package_imports(file))
+    return seen
+
+
+def test_only_the_harness_imports_the_module_and_neither_a_run_nor_the_console_brings_it_in():
+    """ADR-039: never part of a run. Only ``backtest run --source nse`` reads a store."""
     others = [py for py in sorted(SRC.rglob("*.py")) if py.name != "nse_history.py"]
     assert len(others) > 15
-    assert [py.name for py in others if "nse_history" in package_imports(py)] == []
+    assert [py.name for py in others if "nse_history" in package_imports(py)] == ["backtest.py"]
+    # the two commands the package installs: the weekly run and the console
+    run, console = brought_in_by("momentum"), brought_in_by("ui")
+    assert {"pipeline", "rules", "broker", "candles", "universe"} <= run and "ui" in console and len(console) > 3
+    assert not {"backtest", "nse_history"} & (run | console)
+    assert {"backtest", "nse_history", "pipeline"} <= brought_in_by("backtest")  # and the walk does find them
 
 
 # ── what a file holds (step 3) ───────────────────────────────────────────────
@@ -1753,8 +1773,7 @@ RENAMES = [
 ]
 
 
-@pytest.fixture
-def renames(tmp_path, archive, sleeps):
+def serve_renames(files_dir: Path, archive: FakeArchive, sleeps: list[float]) -> list[date]:
     """Twelve days of 2022 in which symbols change by every rule, one comes back, and two days are holidays."""
     infy, carb = share("INFY", "INE009A01021"), share("PHILIPCARB", ACME)
     sessions = [
@@ -1771,9 +1790,15 @@ def renames(tmp_path, archive, sleeps):
         [infy, share("PCBL", ACME), share("LATENEW", "INE555E01011")],  # 2022-01-20: the list's date for LATENEW
         [infy, share("PCBL", ACME), share("LATENEW", "INE555E01011"), share("DTIL", "INE666F01018")],
     ]
-    days = serve_sessions(archive, tmp_path, date(2022, 1, 10), *sessions)
-    run(tmp_path, archive, sleeps, days[0], days[-1])
-    return tmp_path, days
+    days = serve_sessions(archive, files_dir, date(2022, 1, 10), *sessions)
+    run(files_dir, archive, sleeps, days[0], days[-1])
+    return days
+
+
+@pytest.fixture
+def renames(tmp_path, archive, sleeps):
+    """The files of ``serve_renames``, fetched."""
+    return tmp_path, serve_renames(tmp_path, archive, sleeps)
 
 
 def test_the_store_names_each_company_its_symbols_and_series_and_dates_each_link(renames):
@@ -4301,8 +4326,7 @@ HISTORY_RECORDS = {
 }
 
 
-@pytest.fixture
-def history(tmp_path, archive, sleeps):
+def serve_history(files_dir: Path, archive: FakeArchive, sleeps: list[float]) -> list[date]:
     """Thirty-three days of 2011 across the day the files begin to carry an ISIN: every kind of action and of link."""
     days = [H(n) for n in range(33)]
     for n, day in enumerate(days):
@@ -4317,9 +4341,15 @@ def history(tmp_path, archive, sleeps):
         records = record_file(*((symbol, H(ex), wording) for symbol, ex, wording in HISTORY_RECORDS.get(n, [])))
         mcap = mcap_file({"UGROCAP": "10.00"}) if n == 7 else None
         price = old_price_file(*shares, isin=day >= nh.FIRST_ISIN_DAY)
-        serve_day(archive, tmp_path, day, price, bundle(NIFTY_2010, bc=records, mcap=mcap))
-    run(tmp_path, archive, sleeps, days[0], days[-1])
-    return tmp_path, days
+        serve_day(archive, files_dir, day, price, bundle(NIFTY_2010, bc=records, mcap=mcap))
+    run(files_dir, archive, sleeps, days[0], days[-1])
+    return days
+
+
+@pytest.fixture
+def history(tmp_path, archive, sleeps):
+    """The files of ``serve_history``, fetched."""
+    return tmp_path, serve_history(tmp_path, archive, sleeps)
 
 
 def built_history(files_dir: Path, end: date, **kwargs) -> nh.Store:
@@ -4426,6 +4456,38 @@ def test_an_earlier_candle_is_scaled_by_the_factors_that_took_effect_after_it_up
         (H(23), F(1, 2), 0.5),
     ]
     assert store.applied(acme, H(22)) == store.applied(acme, days[-1])[:1] and store.applied(acme, H(7)) == []
+
+
+def test_a_window_of_a_companys_candles_is_the_end_of_all_of_them_each_scaled_as_it_is_there(history):
+    """A replay reads a few months of each company on every run date: the same candles, and fewer of them."""
+    files_dir, days = history
+    store = built_history(files_dir, days[-1])
+    asked = 0
+    for day in days:
+        for company in store.companies(day):
+            for read in (store.candles, store.printed):
+                whole = read(company, day)
+                for since in (None, H(0), H(9), H(15), day, day + timedelta(days=1)):
+                    kept = [candle for candle in whole if since is None or candle.day >= since]
+                    assert read(company, day, since=since) == kept
+                    for last in (0, 1, 2, 5, 100):
+                        assert read(company, day, since=since, last=last) == kept[len(kept) - min(last, len(kept)) :]
+                        asked += 1
+    assert asked > 10_000
+
+    acme = named(store, "ACME", days[-1])  # a split at the ninth day's open, a bonus at the twenty-fourth's
+    assert [(c.day, c.close) for c in store.candles(acme, H(8), last=2)] == [(H(7), 20.0), (H(8), 21.0)]
+    assert [c.close for c in store.candles(acme, H(23), since=H(7))[:2]] == [pytest.approx(10.0), 10.5]
+    assert [c.close for c in store.printed(acme, H(23), since=H(7))[:2]] == [100.0, 21.0]
+    assert store.candles(acme, H(23), since=H(24)) == [] == store.printed(acme, H(23), last=0)
+    old = named(store, "LATENEW", days[-1])  # two files from the link's date: its own, and the one taken in
+    joined = [H(n) for n in (4, 9, 10, 11, 14, 15, 16)]
+    assert [c.day for c in store.printed(old, H(16), since=H(4))] == joined
+    assert [c.day for c in store.candles(old, H(16), since=H(4), last=3)] == joined[-3:]
+    assert [c.day for c in store.candles(old, H(16), last=8)] == [H(3), *joined]
+    for read in (store.candles, store.printed):
+        with pytest.raises(ValueError, match="the last -1 candles of a company cannot be asked for"):
+            read(acme, days[-1], last=-1)
 
 
 def test_a_rights_issue_scales_the_prices_and_leaves_the_volumes_as_they_were(history):

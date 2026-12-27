@@ -1946,8 +1946,10 @@ for the cases to be measured first.
   its company has traded past the date, a repeat after the same
   took effect, set aside for the owner's record of the same.
 
-The owner accepted the first three on 2026-12-27. The fourth was
-not put to the owner. It makes no exception for such a record.
+The owner accepted the first three on 2026-12-27, and the fourth
+on 2026-12-28: a record dated by its record date follows the
+rules of lateness, of repeats and of the owner's override as one
+with an ex-date does.
 
 **What this does not mend.**
 
@@ -2047,6 +2049,95 @@ after the index row: eleven of kind `link` and one of kind
   rows, and a test holds them to it.
 
 Suite: 1,198 pass, one of them new.
+
+**Step 5, first part: the candles and the instruments of a run
+date.** Step 5 is built in three parts. This one reads a store for
+a run date. The second is the replay: each date's own list, a
+holding that follows its company, and the plan's test of every
+cut. The third is the command: the refusal, the summary's fields
+and both comparisons. No replay reads a store yet: `simulate` and
+`main` are as they were.
+
+- **The store's reader takes a window.** `candles` and `printed`
+  take `since`, a first day, and `last`, a count from the end. A
+  candle in a window is scaled as it is among all of them, by
+  every action up to the date. A replay reads about 130 candles
+  of each company on each run date, and a company's whole
+  history is 2,100 on average.
+- **No price is multiplied outside the reader.** The harness asks
+  for a window and gives it the shape of a file of the cache. So
+  its test is equality with the reader's own answer, less the
+  date's row, and step 4's property is its own.
+- **`StoreCandles`** answers what the replay asks of the Kite
+  cache, as of the date asked. The rules' candles are the window
+  the weekly run reads, ending the day before the run date, on
+  the run date's share basis. The bar of the date is as printed.
+  The previous close is on the date's basis. The mark and the
+  rupee turnover are as printed.
+- **Nothing is kept between two questions.** The replays of
+  `--weekdays` share one source, and each starts again at its
+  first date: no basis of one can stay for the next.
+- **A token is a company's id.** The index's is -1: ids start at
+  1, and 0 is the pipeline's "no token". A token is followed to
+  the company a link has taken it into by the day asked.
+- **`listed_on` gives the instruments of a date**: each company
+  that traded in the five sessions before it, under the symbol
+  and series the Decision names, with `-BE` or `-BZ` after the
+  symbol as Kite writes them. A company the replay holds has its
+  instrument whenever it last traded, under the company it has
+  become, and is not ranked for being held. The universe is the
+  symbols of the ranked ones.
+
+**Beyond the Decision's words, in this part.**
+
+- **The five sessions are the ones before the date.** A company
+  that trades on the run date after six sessions away is not
+  ranked that day. The Decision lets a decision read, of the
+  date's row, the name, the open and whether the company trades.
+  It does not let that rank it.
+- **Two instruments of a date under one symbol stop the
+  replay.** The rules know a share by its symbol, with or
+  without its series. In the owner's store no session ranks two
+  companies under one symbol, and no company's last symbol is
+  ever another's later. So it cannot happen there, holdings
+  included.
+- **A symbol that ends as a series does is refused**, since
+  `ACME-BE` would read as ACME in `BE`. Sixteen symbols of the
+  owner's store hold a hyphen, as BAJAJ-AUTO does, and none ends
+  so.
+- **A company that has not traded by the date is not held.** The
+  reader names the heir of an id that first trades later, where
+  a store cut at the date refuses the id. No replay asks. The
+  harness refuses it either way.
+- **The index's volume is 0**, as in Kite's candles.
+
+**On the owner's files**, the store `b750fa22…`:
+
+- **Ten run dates from 2012 to 2026.** 1,504 to 2,663 companies
+  are ranked. Their candles, 190,000 to 350,000 of them, are
+  read in 0.5 to 0.9 seconds; the list takes about 0.02. The first
+  read of a store takes 14 seconds: every candle file is read
+  once and checked against the manifest. Weekly from 2010 that
+  is some ten minutes of reading for a replay. The cache's
+  candles are in memory and cost less.
+- **Every session's list was made**: 4,213, and none refused.
+- **Something for step 8.** 424 companies first trade in 2026,
+  100 of them in April and 154 in August, against 178 in all of
+  2025. The check of the data should say what they are.
+
+**The import rule changed, as planned.** Only `backtest.py`
+imports the module. Neither the weekly run nor the console
+brings in the module or the harness, and a test walks their
+imports to hold that. The two fixture stores of the reader's
+tests are now served by plain functions, so that the harness's
+tests build the same ones.
+
+Suite: 1,217 pass, 19 of them new. Sixty-six faults put into
+this part one at a time each fail a test. Two of them passed at
+first, and the tests were tightened for both. Three of the 76
+faults of step 4's reader had lost their lines to the window:
+pointed at the new lines, each fails. The other 73 were run
+again and each fails.
 
 ## Notes
 
@@ -2284,6 +2375,6 @@ bonuses, subject to the opening-price test; a failed test stays
 unresolved; rights issues and schemes are left out; the cases
 measured first. Implementation Status has the measurement, and
 names the four rules that are the build's and not the owner's
-words. The owner has since accepted three of them, named there.
+words. The owner has since accepted all four.
 Now in *Adjustments need a record* and *When an action takes
 effect*. Amended in place of a superseding ADR, as before.
