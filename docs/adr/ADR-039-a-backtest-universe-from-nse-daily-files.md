@@ -1,6 +1,6 @@
 # ADR-039: A backtest universe with the delisted companies, from NSE's daily files
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-27
 - **Author**: Aditya Zagade
@@ -815,6 +815,11 @@ after that morning's orders.
   `out/survivorship/gate1_from_2010.log`, `store_build.log`,
   `validate2.log` and `validate2_2010_2015.log` (the counts above)
 
+## Implementation Status
+
+Accepted by the owner on 2026-12-27, after three reviews and the
+owner's answers to the twelve questions in Notes. Not yet built.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the
@@ -955,8 +960,8 @@ What we do not know:
 - **How many halts end.** The count of 187 is by ISIN, and a share's
   ISIN changes when its face value does, so it is a floor.
 
-**Answered by the owner on 2026-12-27.** The twelve questions the
-drafts put, and the answers. The ADR is still Proposed.
+**Answered by the owner on 2026-12-27**, before acceptance. The twelve
+questions the drafts put, and the answers.
 
 As the draft assumed:
 
