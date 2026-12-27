@@ -391,8 +391,13 @@ What was built, step by step:
      subject.
 
    Checked: 595 tests pass, and `ruff` and `uv run ty check` are clean.
+5. **Docs** (2026-12-27), ahead of step 4. `ONBOARDING.md` has the
+   charges in place of the flat fee where it describes booking, the
+   withdrawal step and the backtest's costs, and names `charges.py`
+   among the modules, as `README.md` does.
 
-Steps 4 to 6 are not built yet.
+Steps 4 and 6 are not done yet. The golden test still names `flat`: its
+files are regenerated only once the owner has read their diff.
 
 ## Notes
 

@@ -34,6 +34,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `indicators.py` | the pure computations on prices and the `Snapshot` built once per instrument |
 | `params.py` | `StrategyParams`: the code's constants and the operator's knobs in one frozen value |
 | `execution.py` | prices, order placement, the wait for a fill, booking |
+| `charges.py` | the broker's charge schedule and what a trade does to cash under `CHARGE_MODEL` (ADR-040) |
 | `universe.py` | the symbols the strategy may hold, and the price bands that say which may be opened (ADR-034) |
 | `ledger.py` | the portfolio snapshot and the two ledgers |
 | `reporting.py` | the artifact tables' columns and row builders |
@@ -203,7 +204,7 @@ behind each step.
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034) |
-| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative |
+| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first; each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
 | 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `safe_buy` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034) |
@@ -426,12 +427,34 @@ broker's average price, never the requested quantity at the price seen. A
 `Fill` with zero filled means the order was sent and came to nothing; `None`
 from `trade`, `safe_buy` or `safe_sell` means nothing was sent at all.
 
-**Fees and slippage are booked at trade time.** `record_trade` debits
-`price * (1 + FEES_PCT + slippage)` on buys and credits
-`price * (1 - FEES_PCT - slippage)` on sells, where `slippage` is
-`SLIPPAGE_PCT` for a paper fill and zero for a live one, whose average price
-already contains it. The ledger is the model of the account, not a broker
-statement.
+**Charges and slippage are booked at trade time** (ADR-040).
+`record_trade` books what the broker charges on an NSE delivery trade,
+from the schedule in `charges.py`: 0.1187% of a buy's value, and 0.1037%
+of a sale's plus a DP charge of Rs 15.34 on a stock's first sale of the
+day. Slippage is booked beside it: `SLIPPAGE_PCT` for a paper fill and
+zero for a live one, whose average price already contains it.
+
+- **`CHARGE_MODEL=flat`** books `FEES_PCT` on every trade, as every row
+  was booked before. `FEES_PCT` is read under `flat` only.
+- **`fees_pct` in the ledger is the row's own figure**: its charges over
+  its value, to ten decimals under the schedule. A Rs 2,000 sale reads
+  0.87%. `cash_delta` is the authority; cash is its sum.
+- **The DP charge is booked once for a stock and a date**, counting the
+  ledger's rows of that date, so a second run of the day does not pay it
+  twice.
+- **Planning asks the same functions.** `gross_cost_for_buy` and
+  `net_proceeds_for_sell` add `SLIPPAGE_PCT` as a cushion, so what a step
+  expects a trade to cost is what the ledger then books.
+- **The schedule knows delivery trades only.** A stock bought and sold
+  on one day is charged intraday brokerage by Zerodha. The ledger books
+  delivery charges and logs a WARNING naming the stock. The broker also
+  takes a second DP charge for a sale in the auction market, and on a
+  settlement holiday. Account-level debits, the annual maintenance
+  charge for one, go into the cash ledger by hand.
+- **A rate that changes** is changed in `charges.py` with its date and
+  the table in `tests/test_charges.py`, in a commit that names ADR-040.
+
+The ledger is the model of the account, not a broker statement.
 
 **Order type depends on the NSE series.** Plain `EQ` names use market orders
 priced from a batched `ltp()`. Series in `NO_MARKET_SERIES` (`BE`, `BZ`,
@@ -596,9 +619,13 @@ full at that date's open, or is refused:
 A refused order is a row of `refusals.csv`. The holding or the cash stays,
 and the next run decides again. Slippage is booked beside the charge at a
 rate that follows the name's 20-day mean turnover, from 0.05% a side at
-Rs 50 crore a day to 1% below Rs 50 lakh. Charges are the flat `FEES_PCT`
-until ADR-040. A replay needs cash to start with, from `--cash` or
-`STARTING_CASH`, and stops without it.
+Rs 50 crore a day to 1% below Rs 50 lakh. Charges are the broker's
+schedule as a live run books it (ADR-040), today's rates on every date
+of the replay; `CHARGE_MODEL=flat` books `FEES_PCT`. The summary's
+`charges` row reads `flat` or `schedule` with the day the rates were
+read, and `compare` says when two results differ in it. A replay needs
+cash to start with, from `--cash` or `STARTING_CASH`, and stops without
+it.
 
 The result lands under `runs/backtests/<from>_<to>-<label>/`: `equity.csv`
 and `weekly.csv` at the close of each run date, `equity_daily.csv` at the

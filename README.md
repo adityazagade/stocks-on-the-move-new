@@ -145,6 +145,7 @@ src/stocks_on_the_move/
   indicators.py   the pure computations on prices and the per-instrument Snapshot (ADR-021)
   params.py       StrategyParams: the code's constants and the operator's knobs
   execution.py    prices, order placement, the wait for a fill, booking (ADR-019)
+  charges.py      the broker's charge schedule and what a trade does to cash (ADR-040)
   universe.py     the symbols the strategy may hold
   ledger.py       the portfolio snapshot, the two ledgers and the state file, all under runs/ (ADR-029)
   reporting.py    the artifact tables' columns and row builders
