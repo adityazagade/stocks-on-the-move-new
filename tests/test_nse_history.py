@@ -8,12 +8,15 @@ zips are made in memory.
 from __future__ import annotations
 
 import ast
+import csv
 import io
 import itertools
 import runpy
 import sys
 import zipfile
+from collections.abc import Iterable
 from datetime import date, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import get_args
 
@@ -637,8 +640,57 @@ def new_price_file(*rows, segment: str = "CM") -> bytes:
     return zipped("BhavCopy_NSE_CM_0_0_0_20261222_F_0000.csv", "\n".join(lines) + "\n")
 
 
-def bundle(*index_rows, member: str = "Pd040110.csv", head: str = PD_HEAD) -> bytes:
-    """A PR bundle: its price file with the index rows given, two other indices, a security, and files beside it."""
+BC_HEAD = "SERIES,SYMBOL,SECURITY,RECORD_DT,BC_STRT_DT,BC_END_DT,EX_DT,ND_STRT_DT,ND_END_DT,PURPOSE"
+
+
+def record_file(*records, head: str = BC_HEAD) -> str:
+    """A bundle's corporate-action file: a dividend, a bond's interest, then (symbol, ex-date, wording[, series]).
+
+    A date is written as NSE wrote it until 2025, 14/01/2010; a string goes in as it is, and ``None`` is a blank.
+    A fifth entry is the record date, which is the ex-date when it is not given.
+    """
+    lines = [
+        head,
+        "EQ,INFY,INFOSYS LIMITED,08/01/2010,,,07/01/2010,,,INTERIM DIVIDEND-RS.10/-",
+        "N1,NHAI,NHAI 8.2% TAX FREE, SR 1,25/01/2010,,,22/01/2010,,,INTEREST PAYMENT",  # a comma in its name
+        "",
+    ]
+    for symbol, ex, wording, *more in records:
+        when, recorded = (
+            day.strftime("%d/%m/%Y") if isinstance(day, date) else day or ""
+            for day in (ex, more[1] if more[1:] else ex)
+        )
+        lines.append(f"{more[0] if more else 'EQ'},{symbol},A NAME,{recorded},,,{when},,,{wording}")
+    return "\n".join(lines) + "\n"
+
+
+MCAP_HEAD = (
+    "Trade Date,Symbol,Series,Security Name,Category,Last Trade Date,Face Value(Rs.),Issue Size,"
+    "Close Price/Paid up value(Rs.),Market Cap(Rs.)              "
+)
+
+
+def mcap_file(faces: dict[str, str], head: str = MCAP_HEAD) -> str:
+    lines = [head]
+    for symbol, face in faces.items():
+        lines.append(
+            f"05 JUL 2024,{symbol},EQ,A NAME      ,Listed    ,05 JUL 2024,          {face},  352865,  224.70,  7929.45 "
+        )
+    return "\n".join(lines) + "\n"
+
+
+def bundle(
+    *index_rows,
+    member: str = "Pd040110.csv",
+    head: str = PD_HEAD,
+    bc: str | None = record_file(),
+    mcap: str | None = None,
+) -> bytes:
+    """A PR bundle: its price file with the index rows given, two other indices, a security, and files beside it.
+
+    ``bc`` is its corporate-action file, or ``None`` for a bundle without one; ``mcap`` its market-capitalisation
+    file, which the bundles of the first years do not have.
+    """
     lines = [head]
     for name, o, h, low, c in index_rows:
         lines.append(
@@ -655,6 +707,11 @@ def bundle(*index_rows, member: str = "Pd040110.csv", head: str = PD_HEAD) -> by
         archive.writestr("Readme.txt", "what the files are")
         archive.writestr("Pr040110.csv", "MKT,SERIES,SYMBOL\nY, , \n")  # another file whose name begins with P
         archive.writestr(member, "\n".join(lines) + "\n")
+        archive.writestr("bh040110.csv", "SYMBOL,SERIES\nINFY,EQ\n")  # another file whose name begins with b
+        if bc is not None:
+            archive.writestr("Bc040110.csv", bc)
+        if mcap is not None:
+            archive.writestr("MCAP05072024.csv", mcap)
     return body.getvalue()
 
 
@@ -785,7 +842,16 @@ def test_a_bundle_whose_price_file_does_not_read_is_unreadable(tmp_path, body, s
 # ── the calendar and the index, built ────────────────────────────────────────
 
 FUNDS = frozenset({"GOLDBEES"})
-STORE_FILES = ["companies.csv", "coverage.csv", "index.csv", "link-notes.csv", "links.csv"]
+STORE_FILES = [
+    "companies.csv",
+    "coverage.csv",
+    "factors.csv",
+    "index.csv",
+    "link-notes.csv",
+    "links.csv",
+    "record-notes.csv",
+    "records-waiting.csv",
+]
 
 
 def serve_day(archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None) -> None:
@@ -1556,3 +1622,955 @@ def test_the_build_command_stops_at_an_override_it_cannot_read(command, archive,
     with caplog.at_level("ERROR"):
         assert nh.main(["build"]) == 1
     assert "line 2: a row names its source" in caplog.text and not (command / "store").exists()
+
+
+# ── adjustments need a record (step 3, third part) ───────────────────────────
+
+F = Fraction
+
+
+@pytest.mark.parametrize(
+    ("wording", "factor"),
+    [
+        ("FV SPLIT RS.10 TO RS.2", F(1, 5)),
+        ("FV SPLIT RS.10/- TO RE.1/-", F(1, 10)),
+        ("FV SPLT FRM RS 10 TO RE 1", F(1, 10)),
+        ("FVSPLT FRM RS 10 TO RS 5", F(1, 2)),
+        ("FVSPLTFRM100TO1", F(1, 100)),
+        ("FV SPL RS.10TORE.1", F(1, 10)),
+        ("SPLIT RS10 TO RE1", F(1, 10)),
+        ("SPLT RS10TORE1", F(1, 10)),
+        ("SUB DIV FRM RS 10 TO RS 2", F(1, 5)),
+        ("FVS RS.10TORE.1", F(1, 10)),
+        ("FV SPLT2503.61TO250.361", F(1, 10)),
+        ("AGM/FV SPLT RS.10 TO RS.5", F(1, 2)),
+        ("DIV-RS 2/FV-SPTLRS10TORS2", F(1, 5)),  # the numbers after the word, not the dividend's
+        ("DIV 1.35+FV SPL RS10TORS2", F(1, 5)),
+        ("CONSOLIDATION RE1 TO RS10", F(10)),
+        ("CONSOLIDATION-RS5 TO RS10", F(2)),
+    ],
+)
+def test_a_split_or_a_consolidation_reads_in_each_of_nses_wordings(wording, factor):
+    assert nh.parse_purpose(wording) == nh.Terms(split=factor)
+
+
+@pytest.mark.parametrize(
+    ("wording", "factor"),
+    [
+        ("BONUS 1:1", F(1, 2)),
+        ("BON 1:10", F(10, 11)),
+        ("BONUS 1 : 2", F(2, 3)),
+        ("BONUS- 5:1", F(1, 6)),
+        ("BONUS @ 3:2", F(2, 5)),
+        ("BONUS: 1:4", F(4, 5)),
+        ("BONUS ISSUE 1 : 1", F(1, 2)),
+        ("BONS1:1", F(1, 2)),
+        ("BON-1:1", F(1, 2)),
+        ("AGM/DIV-RS 1.30/BONUS 1:2", F(2, 3)),
+        ("DV-FIN 7.5+SPL 7.5/BON1:1", F(1, 2)),  # SPL is a special dividend here: a split says "to"
+    ],
+)
+def test_a_bonus_reads_in_each_of_nses_wordings(wording, factor):
+    assert nh.parse_purpose(wording) == nh.Terms(bonus=factor)
+
+
+def test_a_bonus_and_a_split_in_one_wording_are_both_read():
+    assert nh.parse_purpose("BONUS 22:1/SPLT RS10TORE1") == nh.Terms(split=F(1, 10), bonus=F(1, 23))
+    assert nh.parse_purpose("BON 1:2/SPLIT RS.10TORS.5") == nh.Terms(split=F(1, 2), bonus=F(2, 3))
+    assert nh.parse_purpose("bonus1:2/fvsplit10to2") == nh.Terms(split=F(1, 5), bonus=F(2, 3))
+
+
+@pytest.mark.parametrize(
+    ("wording", "rights"),
+    [
+        ("RIGHTS 50:189 @PRM RS152", (50, 189, F(152))),
+        ("RIGHTS 1:10 PRM RS 194/-", (1, 10, F(194))),
+        ("RIGHTS 3:2@ PRM RS 75/-", (3, 2, F(75))),
+        ("RIGHTS110:100@PRMRS1.75/", (110, 100, F(7, 4))),
+        ("RIGHTS 3:19@PERM RS 1090", (3, 19, F(1090))),
+        ("RIGHTS 1:4@PRIUM RS 20", (1, 4, F(20))),
+        ("RIGHTS 2:5 @PREUM RS 8", (2, 5, F(8))),
+        ("RIGHTS 1:1 @ PREMUM RE 1", (1, 1, F(1))),
+        ("RIGHTS 1:2 @PREMIUM RS.5/", (1, 2, F(5))),
+        ("RIGHTS@3:2 AT PAR", (3, 2, F(0))),
+        ("RIGHTS2:3@ PAR RS10 PR SH", (2, 3, F(0))),
+        ("RIGHTS 1:5", (1, 5, None)),  # no premium given: never read as none to pay
+        ("RIGHTS 1:1 AT PREMIUM", (1, 1, None)),
+    ],
+)
+def test_a_rights_issue_reads_with_its_premium_where_nse_gives_one(wording, rights):
+    assert nh.parse_purpose(wording) == nh.Terms(rights=rights)
+
+
+@pytest.mark.parametrize(
+    ("wording", "premium"),
+    [
+        ("RIGHTS 10:21 @ PREM  RS 4", None),  # HCL-INSYS, 2017: the premium was Rs 45
+        ("RIGHTS 1:10 @ PREM RS 197", None),  # whole, as it happens: the file cannot say so
+        ("RIGHTS 1:10 @PREM RS 197", F(197)),  # 24 characters: nothing was cut
+        ("RIGHTS 1:10 PRM RS 1940/-", F(1940)),  # 25, and the number ends before the field does
+    ],
+)
+def test_a_premium_that_ends_where_nses_25_characters_end_is_not_taken(wording, premium):
+    terms = nh.parse_purpose(wording)
+    assert terms.rights == (int(wording[6:].split(":")[0]), int(wording.split(":")[1].split()[0]), premium)
+    assert terms.cut is (len(wording) == 25 and premium is None)
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "SCHEME OF ARRANGEMENT",
+        "DEMERGER",
+        "DE-MERGER",
+        "CAPITAL REDUCTION",
+        "CAP RED RS 10 TO RS 2",  # a reduction, not a split: the record's two numbers are not a ratio of shares
+        "SCHEME OF AMALGAMATION",
+        "COMP. SCHM. OF ARRNGNT.",
+        "REDUCTION - SHARE CAPITAL",
+        "SCH OF ARNGMNT/CAP REDCTN",
+        "SUSPENSION DUE TO SCHEME",
+        "MERGER/DEMERGER",
+        "AMALGAMATION",
+        "CONSO/CAP RED",
+        "CAP REDN/CONSOLIDATION",
+        "SCH AGMT-BONUS NCRPS 1:1",
+    ],
+)
+def test_a_scheme_a_demerger_and_a_reduction_of_capital_are_schemes_with_no_ratio(wording):
+    assert nh.parse_purpose(wording) == nh.Terms(scheme=True)
+
+
+@pytest.mark.parametrize(
+    ("wording", "what"),
+    [
+        ("FV SPLT FRM RS 126.18 TO", "split"),  # cut before its second number
+        ("FV SPLIT FROM RS10 TO RS", "split"),
+        ("FV SPLIT RS.2 TO RS.10", "split"),  # a split to a larger face value is not one
+        ("CONSOLIDATION", "consolidation"),
+        ("CONSOLIDATION RS10 TO RE1", "consolidation"),  # a consolidation to a smaller face value is not one
+        ("CHANGE IN FV", "face value"),
+        ("BON 1 DVR : 10 EQ SHARES", "bonus"),  # shares of another class
+        ("BONUS NCRPS1:10", "bonus"),
+        ("AGM/DIV-RS2/BON DEB 1:1", "bonus"),
+        ("AGM/DIV-RS 2.50/BONUS", "bonus"),  # the ratio was cut off
+        ("RIGHTS 1:5 PARTLY PAID", "rights"),
+        ("RIGHTS: 1CCD:5EQ", "rights"),
+        ("RIGHTS- 1NCD&2WRNTS:5EQSH", "rights"),
+        ("RIGHTS 2FULLY/1PARTLY", "rights"),
+    ],
+)
+def test_what_looks_like_a_change_of_capital_and_does_not_read_says_so(wording, what):
+    assert nh.parse_purpose(wording) == nh.Terms(unread=what)
+
+
+def test_a_wording_read_in_part_keeps_what_it_read_and_says_what_it_did_not():
+    assert nh.parse_purpose("DEMERGER/FV SPL/CAP REDTN") == nh.Terms(scheme=True, unread="split")
+    assert nh.parse_purpose("BONUS 1:1/FV SPLT RS10 TO") == nh.Terms(bonus=F(1, 2), unread="split")
+
+
+@pytest.mark.parametrize(
+    "wording", ["MERGER", "INTERIM DIVIDEND-RS.10/-", "ANNUAL GENERAL MEETING", "SPL DIV RS 5", ""]
+)
+def test_a_wording_that_changes_no_share_is_passed_over(wording):
+    terms = nh.parse_purpose(wording)
+    assert terms == nh.Terms() and not terms.capital
+
+
+def test_the_corporate_action_file_reads_in_each_of_its_three_date_formats(tmp_path):
+    text = record_file(
+        ("ACME", date(2010, 1, 14), "BONUS 1:1"),
+        ("ACME", "05-05-2016", "FV SPLIT RS.10 TO RS.2"),
+        ("ACME", "2026-12-24", "DEMERGER"),
+        ("ACME", None, "CAPITAL REDUCTION", "EQ", date(2016, 5, 20)),  # a record date and no ex-date
+        ("ACME", "31/02/2015", "BONUS 1:2"),  # no such day: kept, without a date
+    )
+    rows = nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=text)))
+    assert rows is not None
+    assert [(row.symbol, row.ex, row.purpose) for row in rows] == [
+        ("ACME", None, "BONUS 1:2"),
+        ("ACME", None, "CAPITAL REDUCTION"),
+        ("ACME", date(2010, 1, 14), "BONUS 1:1"),
+        ("ACME", date(2016, 5, 5), "FV SPLIT RS.10 TO RS.2"),
+        ("ACME", date(2026, 12, 24), "DEMERGER"),
+    ]
+    assert rows[2].terms == nh.Terms(bonus=F(1, 2))
+    # the record date is kept where there is no ex-date, for the owner to settle the record by
+    assert [row.recorded for row in rows] == [None, date(2016, 5, 20), None, None, None]
+    closure = "EQ,ACME,A NAME,,21/05/2016,28/05/2016,,,,CONSOLIDATION RE1 TO RS10\n"
+    (row,) = nh.read_record_rows(list(csv.reader(io.StringIO(BC_HEAD + "\n" + closure))), "a file")
+    assert (row.ex, row.recorded) == (None, date(2016, 5, 21))  # or the first day of the book closure
+
+
+def test_a_record_is_read_once_from_the_rows_of_the_kept_series_and_from_no_other(tmp_path):
+    ex = date(2010, 1, 14)
+    text = record_file(
+        ("ACME", ex, "BONUS 1:1", "BE"),
+        ("ACME", ex, "BONUS 1:1", "EQ"),
+        ("ACME", ex, "BONUS  1:1 ", "BL"),  # the block-deal window: the same record again
+        ("SMALLCO", ex, "BONUS 1:1", "SM"),  # the SME platform is not in the store
+        ("ACME", ex, "bonus 1:1", "BZ"),
+        ("ACME", ex, "ANNUAL GENERAL MEETING"),
+    )
+    rows = nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=text)))
+    assert rows == [nh.RecordRow("ACME", ex, "BONUS 1:1", nh.Terms(bonus=F(1, 2)))]
+
+
+def test_a_bundle_with_no_corporate_action_file_is_unreadable_and_an_empty_one_is_no_records(tmp_path):
+    with pytest.raises(nh.Unreadable, match="has no corporate-action file"):
+        nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=None)))
+    assert nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=""))) is None  # NSE's file of 2022-01-10
+    assert nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=BC_HEAD + "\n"))) == []
+    assert nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010))) == []  # a dividend and a bond's interest
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (record_file(head="SYMBOL,SERIES,EX_DT,PURPOSE"), "the header of its corporate-action file is not one"),
+        (record_file(head=BC_HEAD.replace("EX_DT", "EX_DATE")), "the header of its corporate-action file is not one"),
+        (record_file(head=BC_HEAD.replace("RECORD_DT,", "")), "the header of its corporate-action file is not one"),
+        (record_file() + "EQ,ACME,A NAME,14/01/2010\n", "a row of 4 cells in its corporate-action file"),
+    ],
+)
+def test_a_corporate_action_file_that_does_not_read_is_unreadable(tmp_path, text, said):
+    with pytest.raises(nh.Unreadable, match=said):
+        nh.read_records(on_disk(tmp_path, bundle(NIFTY_2010, bc=text)))
+
+
+def test_the_face_values_are_read_from_the_bundles_market_capitalisation_file(tmp_path):
+    assert nh.read_face_values(on_disk(tmp_path, bundle(NIFTY_2010))) == {}  # the bundles of 2010 have none
+    text = mcap_file({"20MICRONS": "5.00", "UGROCAP": "10.00", "ODD": "n/a", "NIL": "0.00"})
+    text += "05 JUL 2024,GOLDBEES,MF,A NAME,Listed,05 JUL 2024, 1.00, 1, 1.00, 1.00\n"
+    assert nh.read_face_values(on_disk(tmp_path, bundle(NIFTY_2010, mcap=text))) == {
+        "20MICRONS": F(5),
+        "UGROCAP": F(10),
+    }
+    with pytest.raises(nh.Unreadable, match="the header of its market-capitalisation file is not one"):
+        nh.read_face_values(on_disk(tmp_path, bundle(NIFTY_2010, mcap="Symbol,Series,Face\nACME,EQ,10\n")))
+
+
+@pytest.mark.parametrize(
+    ("factor", "ratio", "passes"),
+    [
+        (0.5, 0.5, True),
+        (0.5, 0.59, True),  # within 20% of the factor
+        (0.5, 0.61, False),
+        (0.5, 0.41, True),
+        (0.5, 0.39, False),
+        (10 / 11, 0.92, True),  # a bonus of 1:10
+        (10 / 11, 0.954, True),
+        (0.75, 0.87, True),  # a bonus of 1:3
+        (0.75, 0.875, False),  # halfway to 1 is not nearer to the factor
+        (10 / 11, 0.96, False),
+        (10 / 11, 1.0, False),  # a quiet morning: within 20% of the factor, and no bonus in it
+        (10 / 11, 0.74, True),
+        (10.0, 11.9, True),  # a consolidation
+        (10.0, 12.1, False),
+        (10.0, 8.1, True),
+        (10.0, 7.9, False),
+        (1.1, 1.06, True),
+        (1.1, 1.04, False),  # nearer to 1
+    ],
+)
+def test_the_count_factor_must_lie_within_20_percent_of_the_open_and_nearer_to_it_than_to_1(factor, ratio, passes):
+    assert nh.count_test(ratio, factor) is passes
+
+
+@pytest.mark.parametrize(
+    ("factor", "ratio", "passes"),
+    [
+        (2 / 3, 0.528, True),  # AHLEAST: the open holds the demerger's fall as well
+        (2 / 3, 0.1, True),
+        (2 / 3, 0.79, True),
+        (2 / 3, 0.81, False),  # only a higher open fails
+        (2 / 3, 1.0, False),
+        (10 / 11, 0.96, False),  # and one nearer to 1 is a higher open
+        (10.0, 3.0, True),
+        (10.0, 12.1, False),
+    ],
+)
+def test_beside_a_scheme_record_only_a_higher_open_fails_the_count_test(factor, ratio, passes):
+    assert nh.count_test(ratio, factor, scheme=True) is passes
+
+
+def D(n: int) -> date:
+    return START + timedelta(days=n)
+
+
+class Market:
+    """The companies and their records, a session at a time, in the order ``build`` feeds them."""
+
+    def __init__(self, changes: Iterable[nh.SymbolChange] = ()) -> None:
+        self.identity, self.actions = nh.Identity(changes), nh.Actions()
+
+    def session(self, n: int, prices, *records, faces=None, isins=None, empty: bool = False) -> None:
+        """Session ``n``: each symbol's open and close, then the day's bundle as (symbol, ex-date, wording)."""
+        day, isins = D(n), isins or {}
+        linked = len(self.identity.links)
+        ids = self.identity.session(day, {symbol: isins.get(symbol, "") for symbol in prices})
+        for link in self.identity.links[linked:]:
+            if link.absorbed is not None:
+                self.actions.merge(link.absorbed, link.company)
+        rows = {
+            ids[symbol]: nh.PriceRow(symbol, "EQ", isins.get(symbol, ""), o, max(o, c), min(o, c), c, c, 1000, 1e5)
+            for symbol, (o, c) in prices.items()
+        }
+        self.actions.session(day, rows, self.identity.company_of)
+        listed = [
+            nh.RecordRow(symbol, D(ex) if isinstance(ex, int) else ex, wording, nh.parse_purpose(wording))
+            for symbol, ex, wording in records
+        ]
+        self.actions.publish(day, None if empty else listed, self.identity.company_of, faces)
+
+    def acted(self) -> list[tuple[int, str, str, Fraction | None]]:
+        return [((a.session - START).days, a.symbol, a.status, a.count) for a in self.actions.actions]
+
+    def noted(self) -> list[tuple[int, str, str, str, str]]:
+        return [((n.day - START).days, n.what, n.symbol, n.purpose, n.other) for n in self.actions.notes]
+
+    def waiting(self) -> list[tuple[str, str]]:
+        return [(record.symbol, record.purpose) for record in self.actions.waiting()]
+
+
+def test_a_split_takes_effect_at_the_open_of_its_ex_date_and_is_tested_there():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 3, "FV SPLT FRM RS 10 TO RS 2"))
+    market.session(1, {"ACME": (101, 104)})
+    market.session(2, {"ACME": (104, 105)})  # the record has left the bundles: it is not dropped for that
+    assert market.actions.actions == [] and market.waiting() == [("ACME", "FV SPLT FRM RS 10 TO RS 2")]
+
+    market.session(3, {"ACME": (21.5, 30)})
+    (action,) = market.actions.actions
+    assert (action.session, action.ex, action.company, action.symbol) == (D(3), D(3), 1, "ACME")
+    assert (action.status, action.count) == ("ok", F(1, 5))
+    assert (action.open, action.last_close, action.last_session) == (21.5, 105, D(2))
+    assert (action.rights, action.scheme, action.paid) == (None, None, None)
+    assert [(r.published, r.ex, r.purpose) for r in action.records] == [(D(0), D(3), "FV SPLT FRM RS 10 TO RS 2")]
+
+    market.session(4, {"ACME": (30, 31)})
+    assert len(market.actions.actions) == 1 and market.waiting() == [] and market.noted() == []
+
+
+@pytest.mark.parametrize(
+    ("wording", "open_", "count"),
+    [
+        ("BONUS 1:1", 50, F(1, 2)),
+        ("BONUS 5:1", 17, F(1, 6)),
+        ("CONSOLIDATION RE1 TO RS10", 1010, F(10)),
+        ("BON 1:2/SPLIT RS.10TORS.5", 33, F(1, 3)),
+    ],
+)
+def test_the_count_factor_is_the_split_or_consolidation_ratio_times_the_bonus_ratio(wording, open_, count):
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, wording))
+    market.session(1, {"ACME": (open_, open_)})
+    assert market.acted() == [(1, "ACME", "ok", count)]
+
+
+def test_the_records_of_one_session_are_one_action_and_a_record_under_another_wording_counts_once():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 2, "BONUS 1:1"), ("ACME", 2, "FV SPLIT RS.10 TO RS.5"))
+    market.session(1, {"ACME": (100, 100)}, ("ACME", 2, "BON 1:1"), ("ACME", 2, "BONUS 1 : 1"))
+    market.session(2, {"ACME": (25, 26)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count) == ("ok", F(1, 4))  # a half and a half: the bonus is not counted three times
+    assert [record.purpose for record in action.records] == ["BONUS 1:1", "FV SPLIT RS.10 TO RS.5"]
+
+
+def test_two_ratios_of_one_kind_on_one_session_are_a_conflict_and_give_no_factor():
+    """GRUH, 2012-07-24: NSE's bundles carried a split to Rs 5 and a split to Rs 2 for one date."""
+    market = Market()
+    market.session(0, {"GRUH": (750, 754.75), "SKIPPER": (260, 259.85)}, ("GRUH", 2, "FV SPLIT FRM RS10 TO RS5"))
+    market.session(
+        1,
+        {"GRUH": (750, 754.75), "SKIPPER": (260, 259.85)},
+        ("GRUH", 2, "FV SPLIT FRM RS10 TO RS2"),
+        ("SKIPPER", 2, "RIGHTS 1:10 PRM RS 194/-"),
+        ("SKIPPER", 2, "RIGHTS 1:10 PRM RS 193/-"),
+        faces={"SKIPPER": F(1)},
+    )
+    market.session(2, {"GRUH": (152.45, 153), "SKIPPER": (253, 253)})
+    assert market.acted() == [(2, "GRUH", "conflict", None), (2, "SKIPPER", "conflict", None)]
+    assert [action.rights for action in market.actions.actions] == [None, None]
+
+
+UGRO = "RIGHTS 50:189 @PRM RS152"
+
+
+def test_the_rights_factor_is_the_theoretical_price_over_the_last_close_and_has_no_test():
+    market = Market()
+    market.session(0, {"UGROCAP": (200, 200)}, ("UGROCAP", 2, UGRO), faces={"UGROCAP": F(5)})
+    market.session(1, {"UGROCAP": (200, 200)}, faces={"UGROCAP": F(10)})  # the latest bundle before the session
+    market.session(2, {"UGROCAP": (120, 121)}, faces={"UGROCAP": F(2)})  # whatever the open, and not this bundle
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.scheme, action.paid) == ("ok", None, None, F(162))
+    assert action.rights == pytest.approx((189 * 200 + 50 * 162) / (239 * 200))  # 0.9603
+
+
+@pytest.mark.parametrize(
+    ("wording", "face_before", "status"),
+    [
+        ("RIGHTS 1:5", True, "no_premium"),
+        ("RIGHTS 1:5 AT PREMIUM", True, "no_premium"),
+        ("RIGHTS 10:21 @ PREM  RS 4", True, "premium_cut"),
+        (UGRO, False, "no_face_value"),  # the session's own bundle gives it too late
+    ],
+)
+def test_a_rights_issue_without_the_price_paid_is_unresolved(wording, face_before, status):
+    market = Market()
+    market.session(0, {"ACME": (200, 200)}, ("ACME", 1, wording), faces={"ACME": F(10)} if face_before else None)
+    market.session(1, {"ACME": (190, 190)}, faces={"ACME": F(10)})
+    (action,) = market.actions.actions
+    assert (action.status, action.rights, action.paid) == (status, None, None)
+
+
+@pytest.mark.parametrize(
+    ("last", "factor"), [(150.0, None), (162.0, None), (162.5, (189 * 162.5 + 50 * 162) / (239 * 162.5))]
+)
+def test_a_rights_share_priced_at_or_above_the_last_close_gives_no_factor(last, factor):
+    market = Market()
+    market.session(0, {"UGROCAP": (last, last)}, ("UGROCAP", 1, UGRO), faces={"UGROCAP": F(10)})
+    market.session(1, {"UGROCAP": (last, last)})
+    (action,) = market.actions.actions
+    assert (action.status, action.paid) == ("ok", F(162))
+    assert action.rights == (None if factor is None else pytest.approx(factor))
+
+
+def test_the_rights_factor_is_taken_on_the_last_close_after_the_count_factor():
+    market = Market()
+    records = [("ACME", 1, "BONUS 1:1"), ("ACME", 1, "RIGHTS 1:1 @ PREM RS 40")]
+    market.session(0, {"ACME": (200, 200)}, *records, faces={"ACME": F(10)})
+    market.session(1, {"ACME": (80, 80)})
+    (action,) = market.actions.actions
+    # the close is Rs 100 on the new count; one new share at Rs 50 for each held makes Rs 75
+    assert (action.status, action.count, action.paid) == ("ok", F(1, 2), F(50))
+    assert action.rights == pytest.approx(0.75)
+
+
+def test_a_rights_issue_whose_count_fails_its_test_gets_no_factor():
+    market = Market()
+    records = [("ACME", 1, "BONUS 1:1"), ("ACME", 1, "RIGHTS 1:1 @ PREM RS 40")]
+    market.session(0, {"ACME": (200, 200)}, *records, faces={"ACME": F(10)})
+    market.session(1, {"ACME": (200, 200)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.rights, action.paid) == ("count_test", F(1, 2), None, None)
+
+
+def test_a_split_on_the_session_of_a_rights_issue_leaves_its_face_value_unknown():
+    market = Market()
+    records = [("ACME", 1, "FV SPLIT RS.10 TO RS.5"), ("ACME", 1, "RIGHTS 1:1 @ PREM RS 40")]
+    market.session(0, {"ACME": (200, 200)}, *records, faces={"ACME": F(10)})  # Rs 10 is the face value before the split
+    market.session(1, {"ACME": (100, 100)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.rights) == ("no_face_value", F(1, 2), None)
+
+
+@pytest.mark.parametrize(("open_", "ratio"), [(60, 0.6), (95, 0.95), (100, 1.0), (130, 1.3)])
+def test_the_store_keeps_the_open_over_the_last_close_for_every_scheme_record_whatever_its_size(open_, ratio):
+    """How large a fall a replay pays for is the replay's setting; a fall of 5% and a rise are kept all the same."""
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "DEMERGER"))
+    market.session(1, {"ACME": (open_, 90)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.rights) == ("ok", None, None)
+    assert action.scheme == pytest.approx(ratio)
+
+
+def test_a_bonus_and_a_demerger_on_one_session_with_ahleasts_prices():
+    market = Market()
+    market.session(0, {"AHLEAST": (350, 350.35)}, ("AHLEAST", 1, "BONUS 1:2"), ("AHLEAST", 1, "DEMERGER"))
+    market.session(1, {"AHLEAST": (185.0, 190)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count) == ("ok", F(2, 3))  # 0.528 of the close: the test lets the lower open pass
+    rebased = 350.35 * 2 / 3
+    assert round(rebased, 2) == 233.57 and action.scheme is not None
+    assert action.scheme == pytest.approx(185.0 / rebased)
+    assert round(rebased - rebased * action.scheme, 2) == 48.57  # on each of three shares for every two held
+
+
+def test_a_higher_open_beside_a_scheme_record_fails_and_the_ratio_is_still_kept():
+    market = Market()
+    market.session(0, {"ACME": (300, 300)}, ("ACME", 1, "BONUS 1:2"), ("ACME", 1, "DEMERGER"))
+    market.session(1, {"ACME": (250, 250)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count) == ("count_test", F(2, 3))
+    assert action.scheme == pytest.approx(250 / 200)
+
+
+def test_a_scheme_factor_follows_the_rights_factor_of_its_session():
+    market = Market()
+    records = [("ACME", 1, "RIGHTS 1:1 @ PREM RS 40"), ("ACME", 1, "DEMERGER")]
+    market.session(0, {"ACME": (100, 100)}, *records, faces={"ACME": F(10)})
+    market.session(1, {"ACME": (60, 60)})
+    (action,) = market.actions.actions
+    assert action.rights == pytest.approx(0.75) and action.scheme == pytest.approx(60 / 75)
+
+
+def test_an_action_that_fails_its_test_is_listed_once_and_a_move_a_day_late_stays_in_the_price():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "BONUS 1:10"))
+    market.session(1, {"ACME": (100, 100)})  # a quiet morning: the bonus is not in this open
+    market.session(2, {"ACME": (91, 91)})  # it is in this one, a day after its record: no factor is made for it
+    market.session(3, {"ACME": (91, 91)})
+    assert market.acted() == [(1, "ACME", "count_test", F(10, 11))]
+    assert market.waiting() == [] and market.noted() == []
+
+
+def test_a_large_move_with_no_record_stays_in_the_price():
+    market = Market()
+    for n, price in enumerate((100, 100, 20, 20)):
+        market.session(n, {"ACME": (price, price)})
+    assert market.actions.actions == [] and market.noted() == []
+
+
+def test_a_record_on_a_day_its_company_does_not_trade_takes_effect_on_its_next_session():
+    """ABMINTLTD's bonus of 5:1 was recorded for 2017-03-15, and the share next traded on the 16th."""
+    quiet = {"INFY": (1500, 1500)}
+    market = Market()
+    market.session(0, {"ABMINTLTD": (600, 600), **quiet}, ("ABMINTLTD", 2, "BONUS 5:1"))
+    market.session(1, {"ABMINTLTD": (600, 606), **quiet})
+    market.session(2, quiet)
+    assert market.actions.actions == [] and market.waiting() == [("ABMINTLTD", "BONUS 5:1")]
+
+    market.session(4, {"ABMINTLTD": (101, 104), **quiet})  # and day 3 was a holiday
+    (action,) = market.actions.actions
+    assert (action.session, action.ex, action.status, action.count) == (D(4), D(2), "ok", F(1, 6))
+    assert (action.open, action.last_close, action.last_session) == (101, 606, D(1))
+
+
+@pytest.mark.parametrize("published", [2, 3])
+def test_a_record_first_published_on_its_session_or_later_is_late_and_not_applied(published):
+    market = Market()
+    for n in range(5):
+        records = [("ACME", 2, "BONUS 1:1")] if n >= published else []
+        market.session(n, {"ACME": (100, 100) if n < 2 else (50, 50)}, *records)
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [(published, "late", "ACME", "BONUS 1:1", "")]  # once, however long the bundles carry it
+
+
+def test_a_record_published_after_its_ex_date_is_in_time_while_its_company_has_not_traded_since():
+    quiet = {"INFY": (1500, 1500)}
+    market = Market()
+    market.session(0, {"ACME": (100, 100), **quiet})
+    market.session(1, quiet)
+    market.session(2, quiet, ("ACME", 1, "BONUS 1:1"))  # a bundle dated before the session it takes effect on
+    market.session(3, {"ACME": (50, 50), **quiet})
+    assert market.acted() == [(3, "ACME", "ok", F(1, 2))] and market.noted() == []
+
+
+def test_a_record_for_a_symbol_that_has_not_traded_yet_waits_for_it():
+    quiet = {"INFY": (1500, 1500)}
+    market = Market()
+    market.session(0, quiet, ("NEWCO", 3, "BONUS 1:1"))
+    market.session(1, {"NEWCO": (100, 100), **quiet})
+    market.session(2, {"NEWCO": (100, 100), **quiet})
+    market.session(3, {"NEWCO": (50, 50), **quiet})
+    assert market.acted() == [(3, "NEWCO", "ok", F(1, 2))]
+
+
+def test_a_record_dated_before_its_companys_first_session_changes_nothing_and_is_noted():
+    """VASWANI's bonus of 1:4 was dated 2011-09-29, and the share first traded on 2011-10-24."""
+    quiet = {"INFY": (1500, 1500)}
+    market = Market()
+    market.session(0, quiet, ("VASWANI", 1, "BONUS: 1:4"))
+    market.session(1, quiet)
+    market.session(2, {"VASWANI": (33.7, 34), **quiet})
+    market.session(3, {"VASWANI": (27, 27), **quiet})
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [(2, "first_session", "VASWANI", "BONUS: 1:4", "")]
+
+
+def test_a_record_follows_its_company_to_the_symbol_it_trades_under_on_the_ex_date():
+    market = Market([change("OLD", "NEW", 1)])
+    market.session(0, {"OLD": (100, 100)}, ("OLD", 2, "BONUS 1:1"))
+    market.session(1, {"NEW": (100, 104)})
+    market.session(2, {"NEW": (52, 52)})
+    (action,) = market.actions.actions
+    assert (action.company, action.symbol, action.status, action.last_close) == (1, "NEW", "ok", 104)
+    assert action.records[0].symbol == "OLD"
+
+
+def test_a_record_is_its_symbols_company_on_the_ex_date_and_not_on_the_day_it_was_published():
+    """A symbol in another issuer's hands by the ex-date: the record is the new company's, whoever had it before."""
+    quiet = {"INFY": (1500, 1500)}
+    market = Market()
+    market.session(0, {"S": (10, 10), **quiet}, isins={"S": ACME})
+    for n in (1, 2, 3):
+        market.session(n, quiet)
+    market.session(4, quiet, ("S", 6, "BONUS 1:1"))
+    market.session(5, {"S": (100, 100), **quiet}, isins={"S": OTHER})
+    market.session(6, {"S": (50, 50), **quiet}, isins={"S": OTHER})
+    (action,) = market.actions.actions
+    assert (action.company, action.status, action.last_close) == (3, "ok", 100)
+
+
+def test_two_companies_made_one_share_the_last_close_an_action_is_tested_on():
+    market = Market([change("OLD", "NEW", 3)])
+    market.session(0, {"OLD": (400, 400)})
+    market.session(1, {"NEW": (100, 100)})  # the list has not said so yet: a company of its own
+    market.session(2, {"NEW": (100, 100)}, ("NEW", 3, "BONUS 1:1"))
+    market.session(3, {"NEW": (50, 50)})  # the list's date: one company from today, under the first one's id
+    (action,) = market.actions.actions
+    assert market.identity.links[0].absorbed == 2
+    assert (action.company, action.status, action.last_close, action.last_session) == (1, "ok", 100, D(2))
+
+
+def test_a_record_given_a_new_date_before_its_session_withdraws_the_one_it_replaces():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 2, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)}, ("ACME", 4, "BONUS 1 : 1"))  # the same thing, for another date
+    for n in (2, 3):
+        market.session(n, {"ACME": (100, 100)})
+    market.session(4, {"ACME": (50, 50)})
+    assert market.acted() == [(4, "ACME", "ok", F(1, 2))]
+    assert market.noted() == [(1, "withdrawn", "ACME", "BONUS 1:1", str(D(4)))]
+
+
+def test_a_new_date_may_be_the_earlier_one():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 4, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)}, ("ACME", 2, "BONUS 1:1"))
+    market.session(2, {"ACME": (50, 50)})
+    for n in (3, 4):
+        market.session(n, {"ACME": (50, 50)})
+    assert market.acted() == [(2, "ACME", "ok", F(1, 2))] and market.waiting() == []
+
+
+def test_the_same_record_published_again_after_it_took_effect_is_a_repeat():
+    """JHS, 2023: a demerger took effect on 2023-09-07, and a later bundle carried one for the 11th."""
+    market = Market()
+    market.session(0, {"JHS": (100, 100)}, ("JHS", 1, "DEMERGER"))
+    market.session(1, {"JHS": (60, 60)})
+    market.session(2, {"JHS": (60, 60)}, ("JHS", 4, "SCHEME OF ARRANGEMENT"))  # for a scheme the kind alone is compared
+    for n in (3, 4, 5):
+        market.session(n, {"JHS": (60, 60)})
+    assert market.acted() == [(1, "JHS", "ok", None)] and market.waiting() == []
+    assert market.noted() == [(2, "repeat", "JHS", "SCHEME OF ARRANGEMENT", str(D(1)))]
+
+
+@pytest.mark.parametrize(("apart", "twin"), [(60, True), (61, False)])
+def test_two_records_are_one_given_a_new_date_only_within_sixty_days_of_each_other(apart, twin):
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "DEMERGER"))
+    market.session(1, {"ACME": (60, 60)})
+    market.session(2, {"ACME": (60, 60)}, ("ACME", 1 + apart, "DEMERGER"))
+    assert [note[1] for note in market.noted()] == (["repeat"] if twin else [])
+    assert market.waiting() == ([] if twin else [("ACME", "DEMERGER")])
+
+
+def test_a_record_of_another_ratio_or_another_kind_is_another_record():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 2, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)}, ("ACME", 4, "BONUS 1:2"), ("ACME", 5, "FV SPLIT RS.10 TO RS.5"))
+    assert len(market.waiting()) == 3 and market.noted() == []
+
+
+def test_another_companys_record_is_never_the_same_one_given_a_new_date():
+    market = Market()
+    market.session(0, {"ACME": (100, 100), "OTHER": (100, 100)}, ("ACME", 2, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100), "OTHER": (100, 100)}, ("OTHER", 4, "BONUS 1:1"))
+    assert len(market.waiting()) == 2 and market.noted() == []
+
+
+def test_a_new_date_under_the_companys_new_symbol_withdraws_the_record_under_the_old_one():
+    market = Market([change("OLD", "NEW", 1)])
+    market.session(0, {"OLD": (100, 100)}, ("OLD", 2, "BONUS 1:1"))
+    market.session(1, {"NEW": (100, 100)}, ("NEW", 3, "BONUS 1:1"))
+    market.session(2, {"NEW": (100, 100)})
+    market.session(3, {"NEW": (50, 50)})
+    assert market.acted() == [(3, "NEW", "ok", F(1, 2))]
+    assert market.noted() == [(1, "withdrawn", "OLD", "BONUS 1:1", str(D(3)))]
+
+
+def test_the_same_record_under_the_companys_new_symbol_is_one_record_and_withdraws_nothing():
+    market = Market([change("OLD", "NEW", 1)])
+    market.session(0, {"OLD": (100, 100)}, ("OLD", 2, "BONUS 1:1"))
+    market.session(1, {"NEW": (100, 100)}, ("NEW", 2, "BONUS 1:1"))
+    market.session(2, {"NEW": (50, 50)})
+    assert market.acted() == [(2, "NEW", "ok", F(1, 2))] and market.noted() == []
+
+
+def test_a_new_date_published_after_the_first_failed_its_test_stands_and_is_tested_itself():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "BONUS 1:1"))
+    market.session(1, {"ACME": (100, 100)})  # no bonus in this open: nothing of the record was applied
+    market.session(2, {"ACME": (100, 100)}, ("ACME", 3, "BONUS 1:1"))
+    market.session(3, {"ACME": (50, 50)})
+    assert market.acted() == [(1, "ACME", "count_test", F(1, 2)), (3, "ACME", "ok", F(1, 2))]
+    assert market.noted() == []
+
+
+def test_two_dates_first_published_on_one_day_both_stand():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 2, "BONUS 1:1"), ("ACME", 4, "BONUS 1:1"))
+    assert len(market.waiting()) == 2 and market.noted() == []
+
+
+def test_a_new_date_that_comes_too_late_still_withdraws_the_old_one_and_neither_is_applied():
+    """SYMPHONY's split was recorded for 2012-02-16; the bundle of the 15th moved it to the 15th."""
+    split = "FV SPLIT RS.10 TO RS.2"
+    market = Market()
+    market.session(0, {"SYMPHONY": (1500, 1500)}, ("SYMPHONY", 2, split))
+    market.session(1, {"SYMPHONY": (300, 300)}, ("SYMPHONY", 1, split))
+    market.session(2, {"SYMPHONY": (300, 300)})
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [(1, "withdrawn", "SYMPHONY", split, str(D(1))), (1, "late", "SYMPHONY", split, "")]
+
+
+def test_a_record_seen_again_under_another_wording_after_it_took_effect_is_not_a_late_one():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "BONUS 1:1"))
+    market.session(1, {"ACME": (50, 50)}, ("ACME", 1, "BON 1:1"), ("ACME", 1, "BONUS 1:1"))
+    assert len(market.actions.actions) == 1 and market.noted() == []
+
+
+def test_what_has_no_ex_date_or_does_not_read_is_noted_once_and_makes_no_action():
+    records = [
+        ("ACME", None, "CAPITAL REDUCTION"),
+        ("ACME", 1, "FV SPLT FRM RS 126.18 TO"),
+        ("ACME", 1, "BONUS NCRPS1:10"),
+    ]
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, *records)
+    market.session(1, {"ACME": (50, 50)}, *records)
+    market.session(2, {"ACME": (50, 50)}, empty=True)  # NSE's file of 2022-01-10
+    assert market.actions.actions == [] and market.waiting() == []
+    assert market.noted() == [
+        (0, "no_ex_date", "ACME", "CAPITAL REDUCTION", ""),
+        (0, "unread", "ACME", "FV SPLT FRM RS 126.18 TO", "split"),
+        (0, "unread", "ACME", "BONUS NCRPS1:10", "bonus"),
+        (2, "no_records", "", "", ""),
+    ]
+
+
+def test_a_record_read_in_part_makes_its_action_unresolved():
+    market = Market()
+    market.session(0, {"ACME": (100, 100)}, ("ACME", 1, "DEMERGER/FV SPL/CAP REDTN"))
+    market.session(1, {"ACME": (10, 10)})
+    (action,) = market.actions.actions
+    assert (action.status, action.count, action.scheme) == ("wording", None, pytest.approx(0.1))
+
+
+def test_no_factor_is_read_from_the_sessions_close_or_from_a_later_session():
+    def established(close: float, later: float) -> list[nh.Action]:
+        market = Market()
+        records = [("ACME", 1, "BONUS 1:1"), ("ACME", 1, "RIGHTS 1:1 @ PREM RS 5"), ("ACME", 1, "DEMERGER")]
+        market.session(0, {"ACME": (100, 100)}, *records, faces={"ACME": F(10)})
+        market.session(1, {"ACME": (30, close)})
+        market.session(2, {"ACME": (later, later)})
+        return market.actions.actions
+
+    assert established(31, 31) == established(5, 900) and established(31, 31)[0].status == "ok"
+
+
+def test_a_row_with_no_open_establishes_nothing():
+    def row(open_: float, close: float) -> dict[int, nh.PriceRow]:
+        return {1: nh.PriceRow("ACME", "EQ", "", open_, close, close, close, close, 1, 1.0)}
+
+    actions = nh.Actions()
+    actions.session(D(0), row(100, 100), {"ACME": 1}.get)
+    records = [nh.RecordRow("ACME", D(1), wording, nh.parse_purpose(wording)) for wording in ("DEMERGER", "BONUS 1:1")]
+    actions.publish(D(0), records, {"ACME": 1}.get)
+    actions.session(D(1), row(0, 60), {"ACME": 1}.get)
+    (action,) = actions.actions
+    assert (action.status, action.scheme, action.count) == ("no_open", None, F(1, 2))
+
+
+# ── the actions in the store ─────────────────────────────────────────────────
+
+
+def priced(symbol: str, open_: float, close: float, isin: str) -> tuple[str, ...]:
+    high, low = max(open_, close), min(open_, close)
+    return (symbol, "EQ", str(open_), str(high), str(low), str(close), str(close), "5000", "505000", isin)
+
+
+def serve_market(archive: FakeArchive, files_dir: Path, start: date, *sessions) -> list[date]:
+    """A day of files for each entry from ``start``: ``None`` for a holiday, else (shares, records, face values)."""
+    days = [start + timedelta(days=n) for n in range(len(sessions))]
+    for day, session in zip(days, sessions, strict=True):
+        if session is not None:
+            shares, records, faces = session
+            mcap = None if faces is None else mcap_file(faces)
+            serve_day(archive, files_dir, day, old_price_file(*shares), bundle(NIFTY_2010, bc=records, mcap=mcap))
+    return days
+
+
+@pytest.fixture
+def capital(tmp_path, archive, sleeps):
+    """Nine days of March 2022: a split, a bonus given a new date whose company then misses a day, a rights
+    issue with its price, a demerger, a record that came on its ex-date, and one whose date the files do not reach."""
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(9)]
+    infy = priced("INFY", 1500, 1500, "INE009A01021")
+
+    def acme(open_: float, close: float) -> tuple[str, ...]:
+        return priced("ACME", open_, close, ACME)
+
+    beta, gamma, ugro = (
+        priced("BETA", 200, 200, OTHER),
+        priced("GAMMA", 50, 50, THIRD),
+        priced("UGROCAP", 200, 200, "INE583D01011"),
+    )
+    split = ("ACME", d[2], "FV SPLT FRM RS 10 TO RS 2")
+    sessions = [
+        (
+            [infy, acme(100, 100), beta, gamma, ugro],
+            record_file(split, ("BETA", d[3], "BONUS 1:1"), ("BETA", d[3], "BONUS 1:1", "BE")),
+            {"UGROCAP": "10.00", "ACME": "10.00"},
+        ),
+        (
+            [infy, acme(100, 100), beta, gamma, ugro],
+            record_file(
+                split, ("BETA", d[5], "BONUS 1 : 1"), ("UGROCAP", d[4], UGRO), ("GAMMA", "2022-03-07", "DEMERGER")
+            ),
+            None,
+        ),
+        ([infy, acme(20, 21), beta, gamma, ugro], record_file(), None),  # the split
+        None,
+        ([infy, acme(21, 21), beta, gamma, priced("UGROCAP", 190, 192, "INE583D01011")], record_file(), None),
+        ([infy, acme(21, 21), gamma], "", None),  # BETA's new date: it does not trade, and NSE's file is empty
+        (
+            [infy, acme(21, 21), priced("BETA", 101, 102, OTHER), priced("GAMMA", 40, 41, THIRD)],
+            record_file(),
+            None,
+        ),
+        (
+            [infy, acme(21, 21), priced("BETA", 102, 102, OTHER), priced("GAMMA", 41, 41, THIRD)],
+            record_file(
+                ("INFY", d[7], "BONUS 1:1"),
+                ("ACME", date(2022, 4, 8), "BONUS 1:1"),
+                ("ACME", None, "DEMERGER", "EQ", date(2022, 3, 20)),
+            ),
+            None,
+        ),
+        ([infy, acme(21, 21)], record_file(), None),
+    ]
+    days = serve_market(archive, tmp_path, d[0], *sessions)
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    return tmp_path, days
+
+
+def test_the_store_lists_each_action_with_its_factors_and_what_it_was_read_from_and_tested_on(capital, caplog):
+    files_dir, days = capital
+    with caplog.at_level("WARNING"):
+        built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
+
+    assert built.written and built.sessions == 8
+    assert store_rows(files_dir, "factors.csv") == [
+        "session,ex_date,company,symbol,status,count,rights,scheme,open,last_close,last_session,paid,records",
+        "2022-03-03,2022-03-03,1,ACME,ok,1/5,,,20,100,2022-03-02,,2022-03-03 FV SPLT FRM RS 10 TO RS 2 (2022-03-01)",
+        "2022-03-05,2022-03-05,5,UGROCAP,ok,,0.960251046,,190,200,2022-03-03,162,"
+        "2022-03-05 RIGHTS 50:189 @PRM RS152 (2022-03-02)",
+        "2022-03-07,2022-03-06,2,BETA,ok,1/2,,,101,200,2022-03-05,,2022-03-06 BONUS 1 : 1 (2022-03-02)",
+        "2022-03-07,2022-03-07,3,GAMMA,ok,,,0.8,40,50,2022-03-06,,2022-03-07 DEMERGER (2022-03-02)",
+    ]
+    assert store_rows(files_dir, "record-notes.csv") == [
+        "date,what,symbol,ex_date,purpose,other",
+        "2022-03-02,withdrawn,BETA,2022-03-04,BONUS 1:1,2022-03-06",
+        "2022-03-06,no_records,,,,",
+        "2022-03-08,no_ex_date,ACME,,DEMERGER,2022-03-20",
+        "2022-03-08,late,INFY,2022-03-08,BONUS 1:1,",
+    ]
+    assert store_rows(files_dir, "records-waiting.csv") == [
+        "ex_date,symbol,purpose,published",
+        "2022-04-08,ACME,BONUS 1:1,2022-03-08",
+    ]
+    assert [action.status for action in built.actions] == ["ok"] * 4
+    assert len(built.record_notes) == 4 and [record.symbol for record in built.waiting] == ["ACME"]
+    assert "20220306.zip: its corporate-action file is empty; no record is read from it" in caplog.text
+
+
+def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_one_up_to_its_cut(capital):
+    """Between a record and its ex-date, between an ex-date and the next trade, between a record's two dates."""
+    files_dir, days = capital
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
+    whole = {name: store_rows(files_dir, name) for name in ("factors.csv", "record-notes.csv")}
+    waiting = {}
+
+    for cut in days:
+        built = nh.build(files_dir, days[0], cut, funds_before_isin=FUNDS)
+        assert built.written
+        for name, rows in whole.items():
+            assert store_rows(files_dir, name) == [rows[0], *(row for row in rows[1:] if row[:10] <= cut.isoformat())]
+        waiting[cut] = [row.split(",")[1:3] for row in store_rows(files_dir, "records-waiting.csv")[1:]]
+
+    # a store that ends inside a wait holds the record and applies nothing
+    assert waiting[days[0]] == [["ACME", "FV SPLT FRM RS 10 TO RS 2"], ["BETA", "BONUS 1:1"]]
+    assert waiting[days[1]] == [
+        ["ACME", "FV SPLT FRM RS 10 TO RS 2"],
+        ["UGROCAP", "RIGHTS 50:189 @PRM RS152"],
+        ["BETA", "BONUS 1 : 1"],
+        ["GAMMA", "DEMERGER"],
+    ]
+    assert waiting[days[5]] == [
+        ["BETA", "BONUS 1 : 1"],
+        ["GAMMA", "DEMERGER"],
+    ]  # BETA's date has come; it has not traded
+    assert waiting[days[6]] == []
+
+
+def test_an_action_of_two_companies_made_one_that_day_is_tested_on_the_close_of_the_one_that_traded_last(
+    tmp_path, archive, sleeps
+):
+    start = date(2022, 3, 1)
+    new = priced("NEW", 100, 100, OTHER)
+    bonus = record_file(("NEW", start + timedelta(days=3), "BONUS 1:1"))
+    days = serve_market(
+        archive,
+        tmp_path,
+        start,
+        ([priced("OLD", 400, 400, ACME)], record_file(), None),
+        ([new], record_file(), None),  # another issuer's ISIN, and the list has not spoken: a company of its own
+        ([new], bonus, None),
+        ([priced("NEW", 50, 50, OTHER)], record_file(), None),  # the list's date
+    )
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    listed = [nh.SymbolChange("OLD", "NEW", days[3])]
+    built = nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS, changes=listed)
+    assert [(link.kind, link.company, link.absorbed) for link in built.links] == [("list", 1, 2)]
+    assert store_rows(tmp_path, "factors.csv")[1:] == [
+        "2022-03-04,2022-03-04,1,NEW,ok,1/2,,,50,100,2022-03-03,,2022-03-04 BONUS 1:1 (2022-03-03)"
+    ]
+
+
+def test_a_sessions_bundle_without_a_corporate_action_file_makes_the_day_unreadable(tmp_path, archive, sleeps, caplog):
+    day = date(2022, 3, 1)
+    serve_market(archive, tmp_path, day, ([priced("INFY", 1500, 1500, "INE009A01021")], None, None))
+    run(tmp_path, archive, sleeps, day, day)
+    with caplog.at_level("WARNING"):
+        built = nh.build(tmp_path, day, day, funds_before_isin=FUNDS)
+    assert (built.coverage[0].state, built.coverage[0].bundle) == ("unreadable", "unreadable")
+    assert "20220301.zip has no corporate-action file" in caplog.text and not built.written
+
+
+def test_a_bundle_with_no_index_row_is_not_asked_for_its_records(week):
+    """The Sunday of 2010-05-16 and of 2012-11-11: a bundle with neither the index nor a corporate-action file."""
+    files_dir, days = week
+    survey = nh.survey_day(files_dir, days["gold_only"], nh.read_log(files_dir / nh.LOG_FILE), FUNDS)
+    assert (survey.coverage.state, survey.coverage.bundle, survey.records) == ("holiday", "no_index", ())
+
+
+def test_the_build_command_says_how_many_actions_it_established_and_what_is_left_to_read(command, archive, caplog):
+    start = date(2022, 3, 1)
+    acme, infy = priced("ACME", 100, 100, ACME), priced("INFY", 1500, 1500, "INE009A01021")
+    records = record_file(
+        ("ACME", start + timedelta(days=1), "BONUS 1:1"),
+        ("INFY", start + timedelta(days=1), "BONUS 1:10"),
+        ("INFY", start, "DEMERGER"),
+        ("INFY", date(2022, 6, 1), "CAPITAL REDUCTION"),
+    )
+    days = serve_market(
+        archive,
+        command,
+        start,
+        ([acme, infy], records, None),
+        ([priced("ACME", 50, 50, ACME), infy], record_file(), None),
+    )
+    archive.serve(nh.SYMBOL_CHANGES_URL, (200, the_list(1100)))
+    assert nh.main(["fetch", "--from", start.isoformat(), "--to", days[-1].isoformat()]) == 0
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    assert "2 actions in factors.csv: 1 established, 1 unresolved (1 count_test)" in caplog.text
+    assert "1 notes on records in record-notes.csv: 1 late" in caplog.text
+    assert "1 records wait in records-waiting.csv for their company to trade" in caplog.text

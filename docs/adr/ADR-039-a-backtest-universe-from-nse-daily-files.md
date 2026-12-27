@@ -946,9 +946,6 @@ the readers of NSE's symbol-change list and of the owner's table.
 `docs/nse-overrides.csv` is in the repository with its header and no
 row.
 
-Still to come in step 3: the candles, the actions and their factors,
-the other kinds of row in the overrides table, and the manifest.
-
 **The ten sessions are an open question for the owner.** The Decision
 gives all three rules a window of ten sessions. The research build,
 whose 432 links Validation cites, gave the rule of the issuer's part
@@ -1110,6 +1107,195 @@ Checked on the research kit's files on 2026-12-27, 4,212 sessions:
 
 Suite: 724 pass, 50 of them new. Thirty-seven faults put into the
 rules one at a time each fail a test.
+
+**Step 3, third part: the records and their factors.** The readers of
+a bundle's corporate-action file and of its market-capitalisation
+file, the wording of a record read into a split, a bonus, a rights
+issue or a scheme, and the rules of *Adjustments need a record* and
+*When an action takes effect*, run session by session beside the
+links. `build` now writes `factors.csv`, `record-notes.csv` and
+`records-waiting.csv`.
+
+Still to come in step 3: the candles, the other kinds of row in the
+overrides table, and the manifest. The link window stays at ten
+sessions; the figures the owner asked for are at the end of this
+part.
+
+**What the build settled**, where the Decision left room:
+
+- **`factors.csv` has a status.** A row is an action that reached its
+  session. `ok`: its factors are established. Any other is
+  unresolved, and nothing of it is to be applied: `count_test`,
+  `conflict`, `wording`, `no_premium`, `premium_cut`,
+  `no_face_value`, `no_open`. The count factor is written as a
+  fraction, 1/5 or 2/3, since a holding is divided by it and rounded
+  down. Each record is written with its ex-date and the date of the
+  first bundle that carried it.
+- **Two files the Decision did not name.** `record-notes.csv`: the
+  records that made no action, each dated by the session that settled
+  it. `records-waiting.csv`: the records whose company has not traded
+  on or after the ex-date when the files end. It is the one file of
+  the store that a longer store does not begin with.
+- **A record's company is asked on each session**, by the record's
+  symbol, and not on the day it was published. By the ex-date the
+  company may trade under another symbol, the symbol may not have
+  traded yet, or it may be another company's.
+- **A premium that ends where NSE's field ends is not taken**
+  (`premium_cut`). NSE prints 25 characters of a wording and cuts the
+  rest. `RIGHTS 10:21 @ PREM  RS 4` is HCL-INSYS on 2017-10-31: it
+  closed at Rs 48.10 and opened at Rs 47.85, which fits a price paid
+  near Rs 47 and not one of Rs 6. A ratio cut short fails the count
+  test; a premium has no test. 22 rights records fill the field and
+  end in a digit, TATAMOTORS's of 2015 among them. Most are whole.
+  The file cannot say which.
+- **A missing premium is never read as nothing to pay**
+  (`no_premium`): nine records. `AT PAR` is read as a premium of
+  zero.
+- **A record dated before its company's first session makes no
+  action** and is noted, `first_session`: there is no earlier candle
+  and no holder for it to change. Two in the files, KMSUGAR and
+  VASWANI.
+- **"Took effect" is read as "was applied".** A record published with
+  a new date after the first one failed its test stands, and is
+  tested on its own session. Three in the files, each a bonus that
+  then passes: RUBYMILLS, SARVESHWAR, KBCGLOBAL. Read the other way
+  each would stay in the price as a fall by half or more.
+- **Two dates first published in one bundle both stand**: neither is
+  the later one. None in the files.
+- **A new date that itself comes late still withdraws the old one**,
+  and neither is applied. SYMPHONY's split was recorded for
+  2012-02-16 and HAL's for 2023-09-29; each took place a session
+  earlier, and the bundle of that session moved the date. Both are
+  rows for the overrides table.
+- **A record under another wording, or under the company's new
+  symbol, for the same date is the same record.**
+- **"Nearer to the factor than to 1" is by difference**, and an open
+  halfway between fails.
+- **A split on the session of a rights issue leaves the face value
+  unknown** (`no_face_value`): no bundle before it gives the new one.
+  None in the files.
+- **A wording that reads in part makes its action unresolved**
+  (`wording`). One that looks like a change of capital and does not
+  read at all is noted as `unread` with what it looked like: a bonus
+  of debentures or of another class of share, rights to anything but
+  a fully paid share, a split cut before its second number.
+- **Plain `MERGER` is not a scheme record**, as in the research
+  build: 44 records.
+- **Records are read from the rows of the kept series.** NSE repeats
+  a record for each series of a symbol. 266 records stand only under
+  another series, the SME platform's most of them, and none is a
+  main-board company's.
+- **The ex-date reads in three formats**: 14/01/2010 until 2025,
+  05-05-2016 on 46 rows of April and May 2016, 2026-12-24 since.
+- **A record with no ex-date is noted with its record date**
+  (`no_ex_date`), and makes no action: the Decision dates an action
+  by its ex-date. NSE gives a record date alone where a share is
+  suspended for a consolidation or a reduction of capital and trades
+  again in its new form, often under a new symbol.
+- **A scheme's rise is kept as its ratio, under `ok`.** The Decision
+  calls a rise unresolved. The store keeps every ratio and the
+  replay pays for a fall alone, so a rise changes nothing; `check`
+  is to list it. A later step that reads `ok` as "apply the ratio"
+  would be wrong for a rise.
+- **A session's bundle with no corporate-action file is unreadable**,
+  and so is a row with fewer cells than the header. An empty file is
+  no records, with a warning and a note, `no_records`: NSE's file of
+  2022-01-10 is empty. A bundle with no index row is not asked for
+  its records.
+
+Checked on the research kit's files on 2026-12-27: 4,212 sessions and
+the corporate-action file of each. The kit holds no
+market-capitalisation file, so **no rights factor could be
+established here**: those figures wait for the owner's download.
+
+- **The wordings.** 1,986 distinct records of a kept series look like
+  a change of capital and carry an ex-date, in 237 wordings. 1,916
+  read whole, one in part, 25 not at all, and 44 are plain `MERGER`.
+  Another 198 carry no ex-date: 180 schemes, 18 splits, bonuses or
+  consolidations. 194 of them carry a record date and 4 a book
+  closure.
+- **1,638 actions reached their session**, and 1,303 are established.
+  Unresolved: 39 fail the count test, 4 give two ratios of one kind,
+  and 292 are rights issues, of which 261 wait for a face value, 22
+  have a premium that may be cut and 9 have none.
+- **The count factor**: 1,131 actions, 68 of them a split and a bonus
+  together. 1,092 pass at their open.
+- **The scheme factor**: 212 actions. The open is more than 10% below
+  the rebased close in 140, 3% to 10% below in 32, within 3% in 35,
+  and above it by more than 3% in 5.
+- **The notes**: 7 late records, 24 dates withdrawn for a new one, 3
+  repeats, 2 before a first session, 25 unread, 198 with no ex-date,
+  one empty file.
+- **184 records still wait when the files end.** 108 are scheme
+  records of companies that stopped before the date, as a company
+  merged away does. 70 name a symbol that is not a company of the
+  store, a fund's among them.
+  Five are consolidations of companies that stopped the session
+  before. One is a bonus dated after the files end.
+- **Against the research loader's 1,257 split, bonus and
+  consolidation dates for the store's companies**: 1,123 are actions
+  here, 3 are conflicts, 3 late, 19 withdrawn, 1 before a first
+  session, 6 waiting. The other 102 are records of the SME platform,
+  dated before the symbol's first session in a kept series. Nine
+  actions here are records the research loader did not read.
+- **Against the figures above in this ADR.** Five splits or bonuses
+  first published on their ex-date, as the Context has: LITL,
+  SYMPHONY, HAL and two of SHRENIK. Two rights records, where it has
+  three. No scheme record is late here, where it has four: three are
+  repeats of one that had taken effect. A split and a bonus share a
+  session 68 times, where it has 72 dates. Those three differences
+  were not traced record by record: the Context counted every
+  symbol of the research parser, funds and the SME platform's among
+  them. AHLEAST's bonus and demerger give a count factor of 2/3, a
+  scheme factor of 0.792 and Rs 48.57 a share. Twelve actions take
+  effect after their ex-date: ten splits and bonuses, as the Context
+  has, and two consolidations.
+- **39 fail the count test, where the Consequences have 66 of
+  1,146.** The same 1,146 dates stand here as 1,084 established, 39
+  failing, 19 withdrawn for a new date and so not tested, 3 late and
+  1 before a first session. Which of the 66 pass here was not traced
+  record by record.
+- **On the real files fetched in step 2.** `build` over 2026-12-19
+  to 22: two sessions, no action, and three records waiting for the
+  23rd and the 24th. The bundle of 2010-01-04 gives one record and
+  no face value, that of 2024-07-05 eight records and 1,981 face
+  values. The Sundays of 2010-05-16 and 2012-11-11, whose bundles
+  hold neither an index row nor a corporate-action file, stay
+  holidays.
+
+**The link window, by rule.** The links a window of 250 sessions
+would add to the 407 made at ten, and what the records say of the
+price step across each:
+
+| Rule | Links added | No record | A consolidation | A scheme or a reduction of capital |
+|---|---|---|---|---|
+| NSE's list | 2 | 2 | 0 | 0 |
+| The same ISIN | 8 | 8 | 0 | 0 |
+| The issuer's part | 50 | 0 | 8 | 42 |
+
+- **The list and the same ISIN add plain renames.** No record stands
+  beside any of the ten, and eight open within 20% of the last
+  close. The other two are PERIATEA and TTKHEALTH, after 170 and 233
+  sessions without a trade.
+- **The issuer's part adds none.** Every one of the 50 comes with a
+  record of a change in the share.
+- **Eight consolidations.** Four have an ex-date, and their count
+  factor passes on the new symbol's first open: SIGNET, NANDAN,
+  SUJANATOW, CILNOVA. Four have a record date and no ex-date, and
+  open at 10 to 11.3 times the last close after a consolidation of
+  ten to one: NISSAN, WINSOMYARN, DYNASYS, ARL.
+- **Forty-two schemes and reductions of capital**, 30 with an ex-date
+  and 12 with a record date alone. Of the 30, the open is more than
+  20% above the last close in 16, up to 12.6 times it: a rise the
+  Decision leaves unresolved, so a linked holding would be marked up
+  by it. It is more than 10% below in 6, and within those bounds in
+  8.
+- **At ten sessions** the records of the first four consolidations
+  wait and are never applied; the old symbol is written down as a
+  share that stopped.
+
+Suite: 897 pass, 173 of them new. Eighty-two faults put into the
+readers and the rules one at a time each fail a test.
 
 ## Notes
 

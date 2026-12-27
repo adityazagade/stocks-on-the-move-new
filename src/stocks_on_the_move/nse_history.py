@@ -34,6 +34,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
@@ -90,6 +91,26 @@ NOTES_FILE = "link-notes.csv"
 COMPANY_COLUMNS = ("company", "symbol", "series", "first", "last")
 LINK_COLUMNS = ("date", "kind", "company", "old", "new", "absorbed")
 NOTE_COLUMNS = ("date", "what", "symbol", "other")
+FACTORS_FILE = "factors.csv"
+RECORD_NOTES_FILE = "record-notes.csv"
+WAITING_FILE = "records-waiting.csv"
+FACTOR_COLUMNS = (
+    "session",
+    "ex_date",
+    "company",
+    "symbol",
+    "status",
+    "count",
+    "rights",
+    "scheme",
+    "open",
+    "last_close",
+    "last_session",
+    "paid",
+    "records",
+)
+RECORD_NOTE_COLUMNS = ("date", "what", "symbol", "ex_date", "purpose", "other")
+WAITING_COLUMNS = ("ex_date", "symbol", "purpose", "published")
 # What the owner has checked against a source. Empty at first; this build reads its links.
 OVERRIDES_TABLE = Path("docs/nse-overrides.csv")
 OVERRIDE_COLUMNS = ("kind", "date", "symbol", "other", "value", "source")
@@ -692,15 +713,28 @@ def _unheld(state: InHand) -> Literal["absent", "too_recent", "failed"]:
     return "absent" if state == "absent" else "too_recent" if state == "unsettled" else "failed"
 
 
+@dataclass(frozen=True)
+class Surveyed:
+    """What a day's two files hold: its state, and for a session what the build reads from them."""
+
+    coverage: CoverageRow
+    index: IndexRow | None = None  # the NIFTY 50's row, where the bundle has exactly one
+    shares: tuple[PriceRow, ...] = ()  # the companies' rows of the price file
+    records: tuple[RecordRow, ...] | None = ()  # the capital records of the bundle; None where its file is empty
+    faces: Mapping[str, Fraction] | None = None  # the face values its market-capitalisation file gives
+
+
 def survey_day(
     files_dir: Path, day: date, log: Mapping[tuple[date, Kind], Asked], funds_before_isin: frozenset[str]
-) -> tuple[CoverageRow, IndexRow | None, list[PriceRow]]:
-    """What the day's two files hold: its state, its index row where it has exactly one, its companies' rows."""
+) -> Surveyed:
+    """Read the day's price file and its bundle, and say which of the four states the day is in."""
     price_state, bundle_state = files_of(files_dir, day, log)
     price: PriceFound
     bundle: BundleFound
     index: IndexRow | None = None
     shares: list[PriceRow] = []
+    records: list[RecordRow] | None = []
+    faces: dict[str, Fraction] = {}
     path = price_file(files_dir, day)
     if price_state != "held" or path is None:
         price = _unheld(price_state)
@@ -721,15 +755,20 @@ def survey_day(
     if bundle_state != "held":
         bundle = _unheld(bundle_state)
     else:
+        held = wanted(files_dir, day)[-1].path
         try:
-            found = read_index_rows(wanted(files_dir, day)[-1].path)
+            found = read_index_rows(held)
+            bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
+            if bundle == "index":  # a session's bundle: its records and face values are read with it
+                listed = read_records(held)
+                if listed is None:
+                    logger.warning("%s: its corporate-action file is empty; no record is read from it", held.name)
+                index, records, faces = found[0], listed, read_face_values(held)
         except Unreadable as exc:
             logger.warning("%s", exc)
             bundle = "unreadable"
-        else:
-            bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
-            index = found[0] if len(found) == 1 else None
-    return coverage_row(day, price, bundle), index, shares
+    listed = None if records is None else tuple(records)
+    return Surveyed(coverage_row(day, price, bundle), index, tuple(shares), listed, faces)
 
 
 # ── a company is who it was known to be ──────────────────────────────────────
@@ -891,6 +930,11 @@ class Identity:
     def companies(self) -> int:
         """How many companies have been given an id, those since taken into another among them."""
         return self._companies
+
+    def company_of(self, symbol: str) -> int | None:
+        """The company a symbol is, or last was; ``None`` for one that has not traded in a kept series."""
+        life = self._lives.get(symbol)
+        return None if life is None else life.company
 
     def unused(self) -> list[SymbolChange]:
         """The owner's links not in force: the new symbol has not traded with the old one gone, or two rows clash."""
@@ -1075,6 +1119,447 @@ class Identity:
         self._moved.add(taken)
 
 
+# ── adjustments need a record ────────────────────────────────────────────────
+
+_NUM = r"(\d+(?:\.\d+)?)"
+_TO = r"[^0-9]*?" + _NUM + r"[^0-9]*?TO[^0-9]*?" + _NUM  # "FRM RS 10 TO RS 2", "RS.10/- TO RE.1/-", "100TO1"
+_SPLIT = re.compile(r"(?:SPLI?T|SPTL|SUB-?\s?DIV\w*|FV\s?-?\s?SPL|\bSPL|FVS)" + _TO)
+_SPLIT_WORD = re.compile(r"SPLI?T|SPTL|SUB-?\s?DIV|FV\s?-?\s?SPL|FVS\b")
+_CONSOLIDATION = re.compile(r"CONSOL\w*" + _TO)
+_BONUS = re.compile(r"BON(?:US|S)?(?:\s?ISSUE)?\s?[-@:]?\s?(\d+)\s?:\s?(\d+)")
+_RIGHTS = re.compile(r"RIGHTS?\s?[-@:]?\s?(\d+)\s?:\s?(\d+)")
+_PREMIUM = re.compile(r"P(?:RE?M\w*?|ERM|RIUM|REUM)\s?R[SE]\.?\s?" + _NUM)
+_AT_PAR = re.compile(r"(?:\bAT|@)\s?PAR\b")
+# Rights to something other than a fully paid share: the record does not say what a holder's right is worth.
+_NOT_A_SHARE = re.compile(r"CCD|NCD|CCPS|NCRPS|WRNT|WARR|DEB|DVR|PARTLY|PRTLY|FULLY")
+_SCHEME = re.compile(r"SCH|DE-?MERG|ARRANG|ARRNG|ARNG|AGMT|REDUC|RED[CT]{0,2}N\b|CAP\s?RED|AMALG|RESTRUCT|SPIN")
+_RECORD_DATES = (re.compile(r"(\d\d)/(\d\d)/(\d{4})"), re.compile(r"(\d\d)-(\d\d)-(\d{4})"))
+_ISO_DATE = re.compile(r"(\d{4})-(\d\d)-(\d\d)")
+PURPOSE_WIDTH = 25  # the characters NSE prints of a record's wording
+RECORD_TAIL = ["RECORD_DT", "BC_STRT_DT", "BC_END_DT", "EX_DT", "ND_STRT_DT", "ND_END_DT", "PURPOSE"]
+COUNT_BAND = 0.20  # the widest daily price band: how far an open may lie from the count factor
+REDATED_WITHIN = 60  # days between two ex-dates of one record given a new date
+
+
+@dataclass(frozen=True)
+class Terms:
+    """What a record's wording says of the share. A factor multiplies every earlier price."""
+
+    split: Fraction | None = None  # a split or a consolidation: the new face value over the old
+    bonus: Fraction | None = None  # a bonus of a for every b held: b over a + b
+    rights: tuple[int, int, Fraction | None] | None = None  # a new for every b held, and the premium where given
+    scheme: bool = False  # a scheme, a demerger, a reduction of capital: the record gives no ratio
+    unread: str = ""  # what looks like a change of capital and did not read
+    cut: bool = False  # the wording fills NSE's 25 characters and ends in the premium: digits may be missing
+
+    @property
+    def capital(self) -> bool:
+        return self.split is not None or self.bonus is not None or self.rights is not None or self.scheme
+
+
+def parse_purpose(text: str) -> Terms:
+    """Read a record's wording in any of the ways NSE has written it.
+
+    NSE prints 25 characters and cuts the rest. A ratio cut short is caught
+    at the open, where the count factor is tested. A premium has no test:
+    one that ends where the field ends is not taken, as "PREM  RS 4" was
+    printed for a premium of Rs 45.
+    """
+    filled = len(text.strip()) >= PURPOSE_WIDTH
+    text = " ".join(text.upper().split())
+    unread: list[str] = []
+    split = bonus = None
+    rights: tuple[int, int, Fraction | None] | None = None
+    scheme = bool(_SCHEME.search(text))
+    cut = False
+
+    parted, joined = _SPLIT.search(text), _CONSOLIDATION.search(text)
+    if parted and not joined:
+        old, new = Fraction(parted.group(1)), Fraction(parted.group(2))
+        split = new / old if 0 < new < old else None
+    elif joined:
+        old, new = Fraction(joined.group(1)), Fraction(joined.group(2))
+        split = new / old if 0 < old < new and not parted else None
+    if split is None and (parted or _SPLIT_WORD.search(text)):
+        unread.append("split")
+    elif split is None and (joined or ("CONSO" in text and not scheme)):
+        unread.append("consolidation")
+    elif split is None and re.search(r"\bFV\b|FACE", text) and not scheme:
+        unread.append("face value")
+
+    match = _BONUS.search(text)
+    if match and int(match.group(1)) > 0 and int(match.group(2)) > 0:
+        new, held = int(match.group(1)), int(match.group(2))
+        bonus = Fraction(held, new + held)
+    elif "BON" in text and not scheme:  # a bonus of debentures or of another class of share, or a ratio cut short
+        unread.append("bonus")
+
+    match = _RIGHTS.search(text)
+    if match and int(match.group(1)) > 0 and int(match.group(2)) > 0 and not _NOT_A_SHARE.search(text):
+        premium = _PREMIUM.search(text, match.end())
+        cut = premium is not None and filled and premium.end() == len(text)
+        paid = None
+        if premium and not cut:
+            paid = Fraction(premium.group(1))
+        elif not premium and _AT_PAR.search(text, match.end()):
+            paid = Fraction(0)
+        rights = (int(match.group(1)), int(match.group(2)), paid)
+    elif "RIGHT" in text:
+        unread.append("rights")
+    return Terms(split, bonus, rights, scheme, "+".join(unread), cut)
+
+
+@dataclass(frozen=True)
+class RecordRow:
+    """One record of a bundle's corporate-action file: a symbol, the ex-date where it reads, the wording.
+
+    NSE gives some records a record date and no ex-date: a share suspended
+    for a consolidation or a reduction of capital, to trade again in its
+    new form. ``recorded`` is that date, or the first day of the book
+    closure, kept for a record with no ex-date so that the owner can settle it.
+    """
+
+    symbol: str
+    ex: date | None
+    purpose: str
+    terms: Terms
+    recorded: date | None = None
+
+
+def _record_date(text: str) -> date | None:
+    """The file's date in each of the three ways NSE has written it: 14/01/2010, 05-05-2016, 2026-12-24."""
+    text = text.strip()
+    try:
+        for pattern in _RECORD_DATES:
+            if found := pattern.fullmatch(text):
+                return date(int(found.group(3)), int(found.group(2)), int(found.group(1)))
+        if found := _ISO_DATE.fullmatch(text):
+            return date(int(found.group(1)), int(found.group(2)), int(found.group(3)))
+    except ValueError:
+        return None
+    return None
+
+
+def read_record_rows(rows: Sequence[Sequence[str]], where: str) -> list[RecordRow]:
+    """The rows of a corporate-action file that say something of a share's capital, each wording once.
+
+    Only rows of a kept series are read: NSE repeats a record for every
+    series of the symbol, and no record of a company stands only under
+    another. A row with more fields than the header has a comma in its name;
+    the date and the wording are counted from the end.
+    """
+    header = [cell.strip().upper() for cell in rows[0]] if rows else []
+    if header[:2] != ["SERIES", "SYMBOL"] or header[-7:] != RECORD_TAIL:
+        raise Unreadable(f"{where}: the header of its corporate-action file is not one")
+    out: dict[tuple[str, date | None, str], RecordRow] = {}
+    for row in rows[1:]:
+        if len(row) < len(header):
+            if any(cell.strip() for cell in row):
+                raise Unreadable(f"{where}: a row of {len(row)} cells in its corporate-action file")
+            continue
+        if row[0].strip() not in KEPT_SERIES:
+            continue
+        purpose = " ".join(row[-1].upper().split())
+        terms = parse_purpose(row[-1])
+        if terms.capital or terms.unread:
+            symbol, ex = row[1].strip(), _record_date(row[-4])
+            recorded = None if ex else _record_date(row[-7]) or _record_date(row[-6])
+            out.setdefault((symbol, ex, purpose), RecordRow(symbol, ex, purpose, terms, recorded))
+    return [out[key] for key in sorted(out, key=lambda key: (key[0], key[1] or date.min, key[2]))]
+
+
+def read_records(path: Path) -> list[RecordRow] | None:
+    """The capital records of a bundle; ``None`` where its corporate-action file is missing or empty.
+
+    A bundle with no such file is not one that says "no records": that is
+    ``Unreadable``. NSE's own file of 2022-01-10 is empty, and that is told
+    apart from a file with a header and no record of a kept series.
+    """
+    rows = _member(path, "bc")
+    if rows is None:
+        raise Unreadable(f"{path.name} has no corporate-action file")
+    return read_record_rows(rows, path.name) if rows else None
+
+
+def read_face_values(path: Path) -> dict[str, Fraction]:
+    """Each symbol's face value from a bundle's market-capitalisation file; empty where the bundle has none."""
+    rows = _member(path, "mcap")
+    if not rows:
+        return {}
+    header = [cell.strip().lower() for cell in rows[0]]
+    if "symbol" not in header or "face value(rs.)" not in header:
+        raise Unreadable(f"{path.name}: the header of its market-capitalisation file is not one")
+    symbol, face = header.index("symbol"), header.index("face value(rs.)")
+    series = header.index("series") if "series" in header else None
+    out: dict[str, Fraction] = {}
+    for row in rows[1:]:
+        if len(row) <= max(symbol, face) or (series is not None and row[series].strip() not in KEPT_SERIES):
+            continue
+        try:
+            value = Fraction(row[face].strip())
+        except (ValueError, ZeroDivisionError):
+            continue
+        if value > 0:
+            out[row[symbol].strip()] = value
+    return out
+
+
+def count_test(ratio: float, factor: float, *, scheme: bool = False) -> bool:
+    """Whether a session's open over the last close shows the count factor.
+
+    It must lie within 20% of the factor, and nearer to the factor than to
+    1, by difference. Where a scheme record shares the session the open
+    holds the scheme's fall as well, and only an open too high fails.
+    """
+    nearer_one = abs(ratio - 1) <= abs(ratio - factor)
+    high = ratio > factor * (1 + COUNT_BAND) or (factor < 1 and ratio > factor and nearer_one)
+    low = ratio < factor * (1 - COUNT_BAND) or (factor > 1 and ratio < factor and nearer_one)
+    return not high and (scheme or not low)
+
+
+ActionStatus = Literal[
+    "ok", "wording", "conflict", "count_test", "no_premium", "premium_cut", "no_face_value", "no_open"
+]
+NoteKind = Literal["unread", "no_ex_date", "late", "repeat", "withdrawn", "first_session", "no_records"]
+Said = tuple[Fraction | None, Fraction | None, tuple[int, int, Fraction | None] | None, bool, str]
+
+
+@dataclass(frozen=True)
+class Record:
+    """A record with the date of the first bundle that carried it."""
+
+    published: date
+    symbol: str
+    ex: date
+    purpose: str
+    terms: Terms
+
+    @property
+    def said(self) -> Said:
+        """What it says, apart from its date: two records that say the same are one, whatever the wording."""
+        return (self.terms.split, self.terms.bonus, self.terms.rights, self.terms.scheme, self.terms.unread)
+
+
+@dataclass(frozen=True)
+class Action:
+    """The records of one company that took effect on one session, and what its open showed.
+
+    Nothing of an action is applied unless ``status`` is ``ok``. ``scheme``
+    is the open over the last close after the other factors, whatever its
+    size: a replay decides how large a fall it pays for.
+    """
+
+    session: date
+    company: int
+    symbol: str
+    status: ActionStatus
+    count: Fraction | None  # the split or consolidation ratio times the bonus ratio
+    rights: float | None
+    scheme: float | None
+    open: float
+    last_close: float
+    last_session: date
+    paid: Fraction | None  # the price paid for a rights share: the premium and the face value
+    records: tuple[Record, ...]
+
+    @property
+    def ex(self) -> date:
+        """The earliest ex-date among its records: the session is later where the company did not trade on it."""
+        return min(record.ex for record in self.records)
+
+
+@dataclass(frozen=True)
+class RecordNote:
+    """A record that made no action, dated by the session that settled it."""
+
+    day: date
+    what: NoteKind
+    symbol: str
+    ex: date | None
+    purpose: str
+    other: str = ""
+
+
+@dataclass
+class _Held:
+    record: Record
+    state: Literal["waiting", "applied", "unresolved", "withdrawn"] = "waiting"
+
+
+class Actions:
+    """The records of the bundles, each brought to the session on which it takes effect.
+
+    For each session, in order: ``merge`` for a link that joined two
+    companies, ``session`` with the day's rows, then ``publish`` with the
+    day's bundle. A record is used when a bundle dated before its session
+    carried it, so the day's own bundle is taken in after the day's actions.
+    Nothing of a later day is read (ADR-039, "Adjustments need a record").
+
+    A record names a symbol. Which company that is, is asked on each session
+    and not when the record is published: by its ex-date the company may
+    trade under another symbol, or the symbol may not have traded yet.
+    """
+
+    def __init__(self) -> None:
+        self._held: list[_Held] = []
+        self._seen: set[tuple[str, date | None, str]] = set()  # each record as NSE worded it
+        self._told: set[tuple[str, date, Said]] = set()  # and by what it says: another wording counts once
+        self._last: dict[int, tuple[date, float]] = {}  # each company's last session and its close
+        self._face: dict[str, Fraction] = {}
+        self.actions: list[Action] = []
+        self.notes: list[RecordNote] = []
+
+    def waiting(self) -> list[Record]:
+        """The records whose company has not traded on or after the ex-date, as far as the files go."""
+        held = [held.record for held in self._held if held.state == "waiting"]
+        return sorted(held, key=lambda record: (record.ex, record.symbol, record.purpose))
+
+    def merge(self, goes: int, keeps: int) -> None:
+        """Two companies are one from today: the last close of the one taken in is the other's."""
+        if goes in self._last:
+            gone = self._last.pop(goes)
+            self._last[keeps] = max(self._last.get(keeps, gone), gone)
+
+    def session(self, day: date, rows: Mapping[int, PriceRow], company_of: Callable[[str], int | None]) -> None:
+        """Establish at the open each action whose company trades today, then keep each company's close."""
+        due: dict[int, list[_Held]] = {}
+        for held in self._held:
+            company = company_of(held.record.symbol) if held.state == "waiting" else None
+            if company is not None and company in rows and held.record.ex <= day:
+                due.setdefault(company, []).append(held)
+        for company in sorted(due):
+            records = sorted((held.record for held in due[company]), key=lambda r: (r.ex, r.published, r.purpose))
+            last = self._last.get(company)
+            if last is None:  # the company's first session: no earlier candle, and no holder, for it to change
+                self.notes.extend(RecordNote(day, "first_session", r.symbol, r.ex, r.purpose) for r in records)
+                status = "unresolved"
+            else:
+                action = self._establish(day, company, rows[company], last, records)
+                self.actions.append(action)
+                status = "applied" if action.status == "ok" else "unresolved"
+            for held in due[company]:
+                held.state = status
+        for company, row in rows.items():
+            self._last[company] = (day, row.close)
+
+    def _establish(
+        self, day: date, company: int, row: PriceRow, last: tuple[date, float], records: list[Record]
+    ) -> Action:
+        splits = {record.terms.split for record in records if record.terms.split is not None}
+        bonuses = {record.terms.bonus for record in records if record.terms.bonus is not None}
+        rights = {record.terms.rights for record in records if record.terms.rights is not None}
+        scheme = any(record.terms.scheme for record in records)
+        count: Fraction | None = None
+        if (splits or bonuses) and len(splits) < 2 and len(bonuses) < 2:
+            count = Fraction(1)
+            for factor in (*splits, *bonuses):
+                count *= factor
+        status: ActionStatus = "ok"
+        if row.open <= 0:
+            status = "no_open"
+        elif any(record.terms.unread for record in records):
+            status = "wording"
+        elif len(splits) > 1 or len(bonuses) > 1 or len(rights) > 1:
+            status = "conflict"
+        elif count is not None and not count_test(row.open / last[1], float(count), scheme=scheme):
+            status = "count_test"
+        base = last[1] * float(count or 1)  # the last close on the new count
+        rights_factor = paid = scheme_factor = None
+        if len(rights) == 1 and status == "ok":
+            new, held, premium = next(iter(rights))
+            # A split on the same session changes the face value, and no bundle before it gives the new one.
+            face = None if splits else self._face.get(row.symbol)
+            if premium is None:
+                status = "premium_cut" if any(record.terms.cut for record in records) else "no_premium"
+            elif face is None:
+                status = "no_face_value"
+            else:
+                paid = premium + face
+                if float(paid) < base:  # a share offered at or above the market gives a holder nothing
+                    rights_factor = (held * base + new * float(paid)) / ((new + held) * base)
+        if scheme and row.open > 0:
+            scheme_factor = row.open / (base * (rights_factor or 1.0))
+        return Action(
+            session=day,
+            company=company,
+            symbol=row.symbol,
+            status=status,
+            count=count,
+            rights=rights_factor,
+            scheme=scheme_factor,
+            open=row.open,
+            last_close=last[1],
+            last_session=last[0],
+            paid=paid,
+            records=tuple(records),
+        )
+
+    def publish(
+        self,
+        day: date,
+        rows: Iterable[RecordRow] | None,
+        company_of: Callable[[str], int | None],
+        faces: Mapping[str, Fraction] | None = None,
+    ) -> None:
+        """Take in the session's bundle: each record not seen before is first published today.
+
+        ``rows`` is ``None`` where the bundle's file was empty: a record
+        NSE published that day is then first seen a session late, and the
+        day is noted so that one can be traced to it.
+        """
+        if rows is None:
+            self.notes.append(RecordNote(day, "no_records", "", None, ""))
+        for row in rows or ():
+            key = (row.symbol, row.ex, row.purpose)
+            if key in self._seen:
+                continue
+            self._seen.add(key)
+            if row.ex is None:
+                recorded = "" if row.recorded is None else row.recorded.isoformat()
+                self.notes.append(RecordNote(day, "no_ex_date", row.symbol, None, row.purpose, recorded))
+            elif not row.terms.capital:
+                self.notes.append(RecordNote(day, "unread", row.symbol, row.ex, row.purpose, row.terms.unread))
+            else:
+                record = Record(day, row.symbol, row.ex, row.purpose, row.terms)
+                if (row.symbol, row.ex, record.said) not in self._told:
+                    self._told.add((row.symbol, row.ex, record.said))
+                    self._take(record, company_of)
+        self._face.update(faces or {})
+
+    def _take(self, record: Record, company_of: Callable[[str], int | None]) -> None:
+        """A record first published today: one given a new date, one that came too late, or one to wait for."""
+        company = company_of(record.symbol)
+
+        def same_company(symbol: str) -> bool:
+            return symbol == record.symbol or (company is not None and company_of(symbol) == company)
+
+        twins = [
+            held
+            for held in self._held
+            if held.record.said == record.said
+            and held.record.published < record.published
+            and held.record.ex != record.ex
+            and abs((held.record.ex - record.ex).days) <= REDATED_WITHIN
+            and same_company(held.record.symbol)
+        ]
+        applied = [held.record.ex for held in twins if held.state == "applied"]
+        if applied:  # the same thing again, after it took effect
+            note = RecordNote(record.published, "repeat", record.symbol, record.ex, record.purpose, str(min(applied)))
+            self.notes.append(note)
+            return
+        for held in twins:
+            if held.state == "waiting":  # the record has a new date: the one published later stands
+                held.state = "withdrawn"
+                old = held.record
+                note = RecordNote(record.published, "withdrawn", old.symbol, old.ex, old.purpose, str(record.ex))
+                self.notes.append(note)
+        last = self._last.get(company) if company is not None else None
+        if last is not None and last[0] >= record.ex:  # its company has traded on or after the ex-date already
+            self.notes.append(RecordNote(record.published, "late", record.symbol, record.ex, record.purpose))
+            return
+        self._held.append(_Held(record))
+
+
 # ── the store ────────────────────────────────────────────────────────────────
 
 
@@ -1089,6 +1574,9 @@ class Built:
     links: tuple[Link, ...] = ()
     notes: tuple[Note, ...] = ()
     unused: tuple[SymbolChange, ...] = ()  # the owner's links that never came into force
+    actions: tuple[Action, ...] = ()
+    record_notes: tuple[RecordNote, ...] = ()
+    waiting: tuple[Record, ...] = ()  # records whose company has not traded on or after the ex-date
 
     @property
     def sessions(self) -> int:
@@ -1146,6 +1634,61 @@ def write_notes(path: Path, notes: Iterable[Note]) -> None:
             writer.writerow([note.day.isoformat(), note.what, note.symbol, note.other])
 
 
+def _decimal(value: float | None) -> str:
+    return "" if value is None else f"{value:.10g}"
+
+
+def write_factors(path: Path, actions: Iterable[Action]) -> None:
+    """``factors.csv``: each action in the order it took effect, with what it was read from and tested on.
+
+    The count factor is written as a fraction, 1/5 or 2/3: a holding is
+    divided by it and rounded down, and a rounded decimal would lose a share.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(FACTOR_COLUMNS)
+        for action in actions:
+            writer.writerow(
+                [
+                    action.session.isoformat(),
+                    action.ex.isoformat(),
+                    action.company,
+                    action.symbol,
+                    action.status,
+                    "" if action.count is None else f"{action.count.numerator}/{action.count.denominator}",
+                    _decimal(action.rights),
+                    _decimal(action.scheme),
+                    _decimal(action.open),
+                    _decimal(action.last_close),
+                    action.last_session.isoformat(),
+                    "" if action.paid is None else _decimal(float(action.paid)),
+                    " | ".join(f"{record.ex} {record.purpose} ({record.published})" for record in action.records),
+                ]
+            )
+
+
+def write_record_notes(path: Path, notes: Iterable[RecordNote]) -> None:
+    """``record-notes.csv``: the records that made no action, and why, in the order the bundles settled them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(RECORD_NOTE_COLUMNS)
+        for note in notes:
+            ex = "" if note.ex is None else note.ex.isoformat()
+            writer.writerow([note.day.isoformat(), note.what, note.symbol, ex, note.purpose, note.other])
+
+
+def write_waiting(path: Path, records: Iterable[Record]) -> None:
+    """``records-waiting.csv``: the records still to take effect when the files end. A longer store holds fewer."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(WAITING_COLUMNS)
+        for record in records:
+            writer.writerow([record.ex.isoformat(), record.symbol, record.purpose, record.published.isoformat()])
+
+
 def build(
     files_dir: Path,
     start: date,
@@ -1167,17 +1710,24 @@ def build(
     log = read_log(files_dir / LOG_FILE)
     settled = overrides or Overrides()
     identity = Identity([*changes, *settled.links], settled.unlinked)
+    actions = Actions()
     coverage: list[CoverageRow] = []
     index: list[tuple[date, IndexRow]] = []
     spells: dict[tuple[int, str, str], tuple[date, date]] = {}
     for day in days_between(start, end):
-        row, found, shares = survey_day(files_dir, day, log, funds_before_isin)
-        coverage.append(row)
-        if row.state != "session" or found is None:
+        found = survey_day(files_dir, day, log, funds_before_isin)
+        coverage.append(found.coverage)
+        if found.coverage.state != "session" or found.index is None:
             continue  # the rules count sessions, and only a session's rows are a company's candles
-        index.append((day, found))
-        company_of = identity.session(day, {share.symbol: share.isin for share in shares})
-        for share in shares:
+        index.append((day, found.index))
+        linked = len(identity.links)
+        company_of = identity.session(day, {share.symbol: share.isin for share in found.shares})
+        for link in identity.links[linked:]:
+            if link.absorbed is not None:
+                actions.merge(link.absorbed, link.company)
+        actions.session(day, {company_of[share.symbol]: share for share in found.shares}, identity.company_of)
+        actions.publish(day, found.records, identity.company_of, found.faces)
+        for share in found.shares:
             key = (company_of[share.symbol], share.symbol, share.series)
             spells[key] = (spells.get(key, (day, day))[0], day)
     refused = gaps(coverage)
@@ -1186,6 +1736,9 @@ def build(
         "links": tuple(identity.links),
         "notes": tuple(identity.notes),
         "unused": tuple(identity.unused()),
+        "actions": tuple(actions.actions),
+        "record_notes": tuple(actions.notes),
+        "waiting": tuple(actions.waiting()),
     }
     if refused and not allow_gaps:
         write_coverage(files_dir / REFUSED_FILE, coverage)
@@ -1198,6 +1751,9 @@ def build(
     write_companies(fresh / COMPANIES_FILE, spells)
     write_links(fresh / LINKS_FILE, identity.links)
     write_notes(fresh / NOTES_FILE, identity.notes)
+    write_factors(fresh / FACTORS_FILE, actions.actions)
+    write_record_notes(fresh / RECORD_NOTES_FILE, actions.notes)
+    write_waiting(fresh / WAITING_FILE, actions.waiting())
     if store.exists():
         shutil.rmtree(store)
     fresh.replace(store)
@@ -1379,6 +1935,23 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         counts = Counter(note.what for note in built.notes)
         said = ", ".join(f"{count} {what}" for what, count in sorted(counts.items()))
         logger.info("%d notes for the owner in %s: %s", len(built.notes), NOTES_FILE, said)
+    if built.actions:
+        statuses = Counter(action.status for action in built.actions)
+        open_ = ", ".join(f"{count} {status}" for status, count in sorted(statuses.items()) if status != "ok")
+        logger.info(
+            "%d actions in %s: %d established, %d unresolved%s",
+            len(built.actions),
+            FACTORS_FILE,
+            statuses["ok"],
+            len(built.actions) - statuses["ok"],
+            f" ({open_})" if open_ else "",
+        )
+    if built.record_notes:
+        counts = Counter(note.what for note in built.record_notes)
+        said = ", ".join(f"{count} {what}" for what, count in sorted(counts.items()))
+        logger.info("%d notes on records in %s: %s", len(built.record_notes), RECORD_NOTES_FILE, said)
+    if built.waiting:
+        logger.info("%d records wait in %s for their company to trade", len(built.waiting), WAITING_FILE)
     for change in built.unused:
         logger.warning(
             "The link %s to %s of %s in %s never came into force: %s has not traded with %s gone",
