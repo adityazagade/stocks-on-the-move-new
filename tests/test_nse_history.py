@@ -403,12 +403,19 @@ STATES = {
     ("absent", "too_recent"): "missing",
     ("failed", "too_recent"): "missing",
     ("unreadable", "too_recent"): "unreadable",
+    # a bundle of another day is none of this one's: the day is as it would be had the archive held none
+    ("kept", "other_day"): "missing",
+    ("none_kept", "other_day"): "holiday",
+    ("absent", "other_day"): "holiday",
+    ("failed", "other_day"): "missing",
+    ("unreadable", "other_day"): "unreadable",
+    ("too_recent", "other_day"): "missing",
 }
 
 
 def test_the_state_of_a_day_for_every_pair_of_findings():
     pairs = set(itertools.product(get_args(nh.PriceFound), get_args(nh.BundleFound)))
-    assert set(STATES) == pairs and len(pairs) == 42
+    assert set(STATES) == pairs and len(pairs) == 48
     assert {pair: nh.day_state(*pair) for pair in pairs} == STATES
     assert set(STATES.values()) == set(get_args(nh.State))
 
@@ -416,7 +423,8 @@ def test_the_state_of_a_day_for_every_pair_of_findings():
 def test_only_a_day_with_both_files_whole_is_a_session_and_only_one_with_neither_a_holiday():
     assert [pair for pair, state in STATES.items() if state == "session"] == [("kept", "index")]
     holidays = {pair for pair, state in STATES.items() if state == "holiday"}
-    assert holidays == set(itertools.product(("none_kept", "absent"), ("no_index", "absent")))
+    assert holidays == set(itertools.product(("none_kept", "absent"), ("no_index", "absent", "other_day")))
+    assert all(STATES[price, "other_day"] == STATES[price, "absent"] for price in get_args(nh.PriceFound))
 
 
 def test_coverage_is_written_in_date_order_reads_back_and_names_the_days_that_refuse(tmp_path):
@@ -715,6 +723,22 @@ def bundle(
     return body.getvalue()
 
 
+def renamed(body: bytes, old: str, new: str) -> bytes:
+    """The same zip with ``old`` in the names of its files made ``new``."""
+    with zipfile.ZipFile(io.BytesIO(body)) as before:
+        files = [(info.filename, before.read(info)) for info in before.infolist()]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as after:
+        for name, data in files:
+            after.writestr(name.replace(old, new), data)
+    return out.getvalue()
+
+
+def named_for(body: bytes, day: date) -> bytes:
+    """A bundle of ``bundle`` with its files named for ``day``, as the archive names the files of each day."""
+    return renamed(renamed(body, "040110", f"{day:%d%m%y}"), "05072024", f"{day:%d%m%Y}")
+
+
 NIFTY_2010 = ("S&P CNX Nifty", "5200.9", "5238.45", "5167.1", "5232.2")
 NIFTY_2026 = ("Nifty 50", "     25570.90", "     25609.55", "     25247.85", "     25465.20")
 
@@ -820,9 +844,53 @@ def test_the_index_row_is_found_under_each_of_its_three_names_and_no_other(tmp_p
     assert (found[0].open, found[0].high, found[0].low, found[0].close) == tuple(float(text) for text in row[1:])
 
 
-def test_a_bundle_with_no_index_row_gives_none_and_one_with_two_gives_both(tmp_path):
+def test_a_bundle_with_no_index_row_gives_none_and_one_with_two_that_differ_gives_both(tmp_path):
     assert nh.read_index_rows(on_disk(tmp_path, bundle())) == []  # the equal-weight and the junior index are not it
     assert len(nh.read_index_rows(on_disk(tmp_path, bundle(NIFTY_2010, ("Nifty 50", "1", "2", "0.5", "1.5"))))) == 2
+    by_a_close = (*NIFTY_2010[:4], "5232.25")
+    assert len(nh.read_index_rows(on_disk(tmp_path, bundle(NIFTY_2010, by_a_close)))) == 2
+
+
+def test_the_same_index_row_twice_is_one_row(tmp_path):
+    """NSE's bundle of 2022-03-07 holds the NIFTY 50's row twice, the same in every column."""
+    once = nh.read_index_rows(on_disk(tmp_path, bundle(NIFTY_2026)))
+    assert nh.read_index_rows(on_disk(tmp_path, bundle(NIFTY_2026, NIFTY_2026, NIFTY_2026))) == once
+    assert len(once) == 1
+
+
+@pytest.mark.parametrize(
+    ("member", "day", "own"),
+    [
+        ("Pd040110.csv", date(2010, 1, 4), True),
+        ("PD060116.CSV", date(2016, 1, 6), True),
+        ("pd22122026.csv", date(2026, 12, 22), True),  # the year in four figures, as the bundles of 2026 have it
+        ("Pd040624.csv", date(2024, 6, 4), True),
+        ("Pd040624.csv", date(2024, 4, 6), False),  # the 4th of June, which the archive gives for the 6th of April
+        ("Pd020119.csv", date(2018, 1, 2), False),  # and 2019-01-02, which it gives for 2018-01-02
+        ("pd22122026.csv", date(2026, 12, 21), False),
+        ("Pd.csv", date(2010, 1, 4), False),
+        ("Pd0401100.csv", date(2010, 1, 4), False),
+    ],
+)
+def test_a_bundles_file_is_read_for_a_day_only_when_it_is_named_for_it(tmp_path, member, day, own):
+    path = on_disk(tmp_path, bundle(NIFTY_2010, member=member))
+    assert len(nh.read_index_rows(path)) == 1  # with no day given the name is not looked at
+    if own:
+        assert len(nh.read_index_rows(path, day)) == 1
+    else:
+        with pytest.raises(nh.OtherDay, match=f"file.zip holds {member}, a file of another day"):
+            nh.read_index_rows(path, day)
+
+
+def test_the_records_and_the_face_values_are_read_for_a_day_only_from_files_named_for_it(tmp_path):
+    faces = mcap_file({"ACME": "10"})
+    day, other = date(2010, 1, 4), date(2010, 1, 5)
+    path = on_disk(tmp_path, named_for(bundle(NIFTY_2010, mcap=faces), day))
+    assert nh.read_records(path, day) == [] and nh.read_face_values(path, day) == {"ACME": F(10)}
+    for read in (nh.read_records, nh.read_face_values):
+        with pytest.raises(nh.OtherDay):
+            read(path, other)
+    assert nh.read_face_values(on_disk(tmp_path, bundle(NIFTY_2010)), other) == {}  # no such file, of any day
     assert nh.read_index_rows(on_disk(tmp_path, zipped("Readme.txt", "no price file"))) == []
 
 
@@ -854,10 +922,17 @@ STORE_FILES = [
 ]
 
 
-def serve_day(archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None) -> None:
-    """What the archive holds for one day: a price file on every price path asked, a bundle, either, or neither."""
+def serve_day(
+    archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None, *, of: date | None = None
+) -> None:
+    """What the archive holds for one day: a price file on every price path asked, a bundle, either, or neither.
+
+    The bundle's files are named for the day, or for ``of`` where the archive holds another day's in its place.
+    """
     for want in nh.wanted(files_dir, day):
         body = pr if want.kind == "bundle" else price
+        if body is not None and want.kind == "bundle" and zipfile.is_zipfile(io.BytesIO(body)):
+            body = named_for(body, of or day)
         if body is not None:
             archive.serve(want.url, (200, body))
 
@@ -885,7 +960,8 @@ def week(tmp_path, archive, sleeps):
     )
     serve_day(archive, tmp_path, days["price_only"], old_price_file(INFY, isin=False), None)
     serve_day(archive, tmp_path, days["damaged"], zipped("cm.csv", "NAME,VALUE\nx,1\n"), bundle(NIFTY_2010))
-    serve_day(archive, tmp_path, days["two_rows"], old_price_file(INFY, isin=False), bundle(NIFTY_2010, NIFTY_2010))
+    two = bundle(NIFTY_2010, ("Nifty 50", "5200.9", "5238.45", "5167.1", "5232.25"))  # which close is the index's?
+    serve_day(archive, tmp_path, days["two_rows"], old_price_file(INFY, isin=False), two)
     serve_day(archive, tmp_path, days["gold_only"], old_price_file(gold, isin=False), bundle())
     run(tmp_path, archive, sleeps, days["session"], days["gold_only"])
     return tmp_path, days
@@ -1005,7 +1081,7 @@ def test_where_both_formats_are_held_the_old_one_is_read_and_the_new_one_when_it
     old, new, pr = nh.wanted(tmp_path, day)
     archive.serve(old.url, (200, old_price_file(INFY)))
     archive.serve(new.url, (200, new_price_file(SUZLON)))
-    archive.serve(pr.url, (200, bundle(NIFTY_2026)))
+    archive.serve(pr.url, (200, named_for(bundle(NIFTY_2026), day)))
     run(tmp_path, archive, sleeps, day, day)
 
     assert nh.price_file(tmp_path, day) == old.path
@@ -2541,6 +2617,57 @@ def test_a_sessions_bundle_without_a_corporate_action_file_makes_the_day_unreada
         built = nh.build(tmp_path, day, day, funds_before_isin=FUNDS)
     assert (built.coverage[0].state, built.coverage[0].bundle) == ("unreadable", "unreadable")
     assert "20220301.zip has no corporate-action file" in caplog.text and not built.written
+
+
+def test_a_bundle_of_another_day_is_none_of_this_days(tmp_path, archive, sleeps, caplog):
+    """NSE's archive gives the bundle of 2024-06-04 for Saturday 2024-04-06, and that of 2019-01-02 for 2018-01-02."""
+    saturday, session = date(2024, 4, 6), date(2018, 1, 2)
+    serve_day(archive, tmp_path, saturday, None, bundle(NIFTY_2026), of=date(2024, 6, 4))
+    records = record_file(("ACME", date(2019, 1, 4), "BONUS 1:1"))
+    serve_day(archive, tmp_path, session, old_price_file(INFY), bundle(NIFTY_2026, bc=records), of=date(2019, 1, 2))
+    for day in (saturday, session):
+        run(tmp_path, archive, sleeps, day, day)
+    log = nh.read_log(tmp_path / nh.LOG_FILE)
+    with caplog.at_level("WARNING"):
+        weekend, weekday = nh.survey_day(tmp_path, saturday, log, FUNDS), nh.survey_day(tmp_path, session, log, FUNDS)
+    assert (weekend.coverage.state, weekend.coverage.price, weekend.coverage.bundle) == (
+        "holiday",
+        "absent",
+        "other_day",
+    )
+    assert (weekday.coverage.state, weekday.coverage.price, weekday.coverage.bundle) == ("missing", "kept", "other_day")
+    # neither the index of another day nor its records are read for this one
+    assert (weekday.index, weekday.records, weekday.faces) == (None, (), {})
+    assert "20240406.zip holds Pd040624.csv, a file of another day; it is not read" in caplog.text
+    assert "20180102.zip holds Pd020119.csv, a file of another day; it is not read" in caplog.text
+
+    assert nh.build(tmp_path, saturday, saturday, funds_before_isin=FUNDS).written  # a holiday is a whole range
+    refused = nh.build(tmp_path, session, session, funds_before_isin=FUNDS)
+    assert not refused.written and [(row.day, row.bundle) for row in refused.refused] == [(session, "other_day")]
+
+
+@pytest.mark.parametrize(("own", "stale"), [("Bc010322", "Bc280222"), ("MCAP01032022", "MCAP28022022")])
+def test_a_sessions_bundle_whose_records_or_face_values_are_another_days_is_unreadable(
+    tmp_path, archive, sleeps, caplog, own, stale
+):
+    day = date(2022, 3, 1)
+    body = renamed(named_for(bundle(NIFTY_2026, mcap=mcap_file({"ACME": "10"})), day), own, stale)
+    for want in nh.wanted(tmp_path, day):
+        archive.serve(want.url, (200, body if want.kind == "bundle" else old_price_file(INFY)))
+    run(tmp_path, archive, sleeps, day, day)
+    with caplog.at_level("WARNING"):
+        survey = nh.survey_day(tmp_path, day, nh.read_log(tmp_path / nh.LOG_FILE), FUNDS)
+    assert (survey.coverage.state, survey.coverage.bundle) == ("unreadable", "unreadable")
+    assert f"20220301.zip holds {stale}.csv, a file of another day" in caplog.text
+
+
+def test_a_session_whose_bundle_repeats_the_index_row_whole_is_a_session(tmp_path, archive, sleeps):
+    day = date(2022, 3, 7)
+    serve_day(archive, tmp_path, day, old_price_file(INFY), bundle(NIFTY_2026, NIFTY_2026))
+    run(tmp_path, archive, sleeps, day, day)
+    built = nh.build(tmp_path, day, day, funds_before_isin=FUNDS)
+    assert built.written and built.sessions == 1 and built.refused == []
+    assert store_rows(tmp_path, "index.csv")[1:] == ["2022-03-07,25570.90,25609.55,25247.85,25465.20,Nifty 50"]
 
 
 def test_a_bundle_with_no_index_row_is_not_asked_for_its_records(week):

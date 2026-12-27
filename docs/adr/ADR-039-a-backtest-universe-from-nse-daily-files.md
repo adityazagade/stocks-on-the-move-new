@@ -1297,6 +1297,42 @@ price step across each:
 Suite: 897 pass, 173 of them new. Eighty-two faults put into the
 readers and the rules one at a time each fail a test.
 
+**The owner's download, and two faults it showed.** The owner
+fetched 2010-01-01 to 2026-12-24 on 2026-12-27: 4,216 bundles and
+4,343 price files. `build` refused two days, and reading every file
+found a third that it had passed.
+
+- **NSE's archive holds two bundles under a wrong day.** It gives
+  the bundle of 2019-01-02 for 2018-01-02, and that of 2024-06-04
+  for 2024-04-06, a Saturday: the same bytes, the files inside
+  named for the other day. For 2018-01-02 both of NSE's archive
+  hosts give it. The build read them. 2018-01-02 took the NIFTY 50
+  of a year later, a close of 10,792.50 between 10,435.55 and
+  10,443.20, and that bundle's records a year before they were
+  published.
+- **A bundle's file is now read for a day only when it is named
+  for it**, as `Pd040110.csv` or `pd22122026.csv` is. Where the
+  bundle's price file is another day's, the bundle is `other_day`
+  in `coverage.csv`, and the day is what it would be had the
+  archive held none: 2024-04-06 a holiday, 2018-01-02 `missing`. A
+  session whose records or face values are named for another day
+  is `unreadable`. No other bundle of the 4,216 fails this, and
+  every price file carries its own day in its rows.
+- **2018-01-02 is a session with no bundle of its own**, so `build`
+  refuses the range until the owner settles it. `--allow-gaps`
+  builds without the session. Kite's index history has its close,
+  10,442.20.
+- **The same row twice is one row.** The bundle of 2022-03-07 holds
+  the NIFTY 50's row twice, the same in every column, where the
+  Decision asks for exactly one. Read as one it gives the close
+  Kite has, 15,863.15. Two rows that differ are still `many_index`.
+- **Checked on the owner's files**, built into a scratch directory:
+  4,212 sessions, 1,989 holidays and one day missing. The sessions
+  are the research kit's without 2018-01-02 and with 2026-12-24.
+
+Suite: 912 pass, 15 of them new. Twelve faults put into the new
+reading one at a time each fail a test.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

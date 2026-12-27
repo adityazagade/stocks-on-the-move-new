@@ -138,7 +138,8 @@ Sleep = Callable[[float], None]
 # What a day's price file and its bundle were found to hold. The first two of each need the file read.
 # ``too_recent``: the archive said it has no such file, too soon after the day for that to stand.
 PriceFound = Literal["kept", "none_kept", "absent", "too_recent", "failed", "unreadable"]
-BundleFound = Literal["index", "no_index", "many_index", "absent", "too_recent", "failed", "unreadable"]
+# ``other_day``: the archive gave, for this day, a bundle whose files are named for another one.
+BundleFound = Literal["index", "no_index", "many_index", "other_day", "absent", "too_recent", "failed", "unreadable"]
 State = Literal["session", "holiday", "missing", "unreadable"]
 
 # Each value by its own spelling, to read one back from a file as the type it is.
@@ -481,10 +482,11 @@ def day_state(price: PriceFound, bundle: BundleFound) -> State:
     """One of four states from what the day's two files hold (ADR-039, "One calendar, and a refusal").
 
     A session has both: a price file with a row the store keeps, and a bundle
-    with exactly one NIFTY 50 row. A holiday has neither. A file in hand that
-    cannot be read, a bundle with more than one such row among them, is
-    ``unreadable``. Everything else is ``missing``: a request that failed, a
-    "no such file" too recent to stand, or one of the two without the other.
+    with exactly one NIFTY 50 row. A holiday has neither, and a bundle of
+    another day is none of this one's. A file in hand that cannot be read, a
+    bundle with two such rows that differ among them, is ``unreadable``.
+    Everything else is ``missing``: a request that failed, a "no such file"
+    too recent to stand, or one of the two without the other.
     """
     if price == "unreadable" or bundle in ("unreadable", "many_index"):
         return "unreadable"
@@ -492,7 +494,7 @@ def day_state(price: PriceFound, bundle: BundleFound) -> State:
         return "missing"
     if price == "kept" and bundle == "index":
         return "session"
-    if price in ("none_kept", "absent") and bundle in ("no_index", "absent"):
+    if price in ("none_kept", "absent") and bundle in ("no_index", "absent", "other_day"):
         return "holiday"
     return "missing"
 
@@ -530,6 +532,10 @@ def read_coverage(path: Path) -> list[CoverageRow]:
 
 class Unreadable(Exception):
     """A file in hand that cannot be read as what it is. The day is ``unreadable``, never guessed at."""
+
+
+class OtherDay(Unreadable):
+    """A file of a bundle is named for another day than the one the archive gave the bundle for."""
 
 
 @dataclass(frozen=True)
@@ -585,8 +591,13 @@ _NEW_COLUMNS = {
 _INDEX_COLUMNS = ("SERIES", "SYMBOL", "SECURITY", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE")
 
 
-def _member(path: Path, prefix: str = "") -> list[list[str]] | None:
-    """The rows of the zip's CSV whose name begins with ``prefix``, whatever its case; ``None`` when it has none."""
+def _member(path: Path, prefix: str = "", day: date | None = None) -> list[list[str]] | None:
+    """The rows of the zip's CSV whose name begins with ``prefix``, whatever its case; ``None`` when it has none.
+
+    Given a ``day``, the file must be named for it, as ``Pd040110.csv`` or
+    ``pd22122026.csv`` is: NSE's archive holds the bundle of 2019-01-02 under
+    2018-01-02 as well, and that of 2024-06-04 under 2024-04-06.
+    """
     try:
         with zipfile.ZipFile(path) as archive:
             names = [
@@ -598,6 +609,9 @@ def _member(path: Path, prefix: str = "") -> list[list[str]] | None:
                 return None
             if len(names) > 1:
                 raise Unreadable(f"{path.name} holds {len(names)} files where one was expected")
+            stem = names[0].rsplit("/", 1)[-1].lower().removesuffix(".csv")[len(prefix) :]
+            if day is not None and stem not in (f"{day:%d%m%y}", f"{day:%d%m%Y}"):
+                raise OtherDay(f"{path.name} holds {names[0]}, a file of another day; it is not read")
             text = archive.read(names[0]).decode("utf-8-sig", "replace")
     except (zipfile.BadZipFile, OSError, EOFError) as exc:
         raise Unreadable(f"{path.name}: {brief(exc)}") from None
@@ -682,9 +696,13 @@ def is_company(row: PriceRow, day: date, funds_before_isin: frozenset[str]) -> b
     return not (day < FIRST_ISIN_DAY and row.symbol in funds_before_isin)
 
 
-def read_index_rows(path: Path) -> list[IndexRow]:
-    """The NIFTY 50's rows in a bundle's price file: one on a session, none where the index was not computed."""
-    rows = _member(path, "pd")
+def read_index_rows(path: Path, day: date | None = None) -> list[IndexRow]:
+    """The NIFTY 50's rows in a bundle's price file: one on a session, none where the index was not computed.
+
+    The same row twice is one row: the bundle of 2022-03-07 repeats it whole.
+    Given a ``day``, a price file named for another raises ``OtherDay``.
+    """
+    rows = _member(path, "pd", day)
     if not rows:
         return []
     header = [cell.strip() for cell in rows[0]]
@@ -699,7 +717,9 @@ def read_index_rows(path: Path) -> list[IndexRow]:
         if name.lower() not in INDEX_NAMES:
             continue
         open_, high, low, close = (_number(row[at], "an index price", f"{path.name} {name}") for at in prices)
-        out.append(IndexRow(name, open_, high, low, close))
+        found = IndexRow(name, open_, high, low, close)
+        if found not in out:
+            out.append(found)
     return out
 
 
@@ -757,13 +777,18 @@ def survey_day(
     else:
         held = wanted(files_dir, day)[-1].path
         try:
-            found = read_index_rows(held)
-            bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
-            if bundle == "index":  # a session's bundle: its records and face values are read with it
-                listed = read_records(held)
-                if listed is None:
-                    logger.warning("%s: its corporate-action file is empty; no record is read from it", held.name)
-                index, records, faces = found[0], listed, read_face_values(held)
+            try:
+                found = read_index_rows(held, day)
+            except OtherDay as exc:  # the archive has none of this day's: what it gave is another day's whole
+                logger.warning("%s", exc)
+                bundle = "other_day"
+            else:
+                bundle = "index" if len(found) == 1 else "many_index" if found else "no_index"
+                if bundle == "index":  # a session's bundle: its records and face values are read with it
+                    listed = read_records(held, day)
+                    if listed is None:
+                        logger.warning("%s: its corporate-action file is empty; no record is read from it", held.name)
+                    index, records, faces = found[0], listed, read_face_values(held, day)
         except Unreadable as exc:
             logger.warning("%s", exc)
             bundle = "unreadable"
@@ -1268,22 +1293,22 @@ def read_record_rows(rows: Sequence[Sequence[str]], where: str) -> list[RecordRo
     return [out[key] for key in sorted(out, key=lambda key: (key[0], key[1] or date.min, key[2]))]
 
 
-def read_records(path: Path) -> list[RecordRow] | None:
+def read_records(path: Path, day: date | None = None) -> list[RecordRow] | None:
     """The capital records of a bundle; ``None`` where its corporate-action file is missing or empty.
 
     A bundle with no such file is not one that says "no records": that is
     ``Unreadable``. NSE's own file of 2022-01-10 is empty, and that is told
     apart from a file with a header and no record of a kept series.
     """
-    rows = _member(path, "bc")
+    rows = _member(path, "bc", day)
     if rows is None:
         raise Unreadable(f"{path.name} has no corporate-action file")
     return read_record_rows(rows, path.name) if rows else None
 
 
-def read_face_values(path: Path) -> dict[str, Fraction]:
+def read_face_values(path: Path, day: date | None = None) -> dict[str, Fraction]:
     """Each symbol's face value from a bundle's market-capitalisation file; empty where the bundle has none."""
-    rows = _member(path, "mcap")
+    rows = _member(path, "mcap", day)
     if not rows:
         return {}
     header = [cell.strip().lower() for cell in rows[0]]
