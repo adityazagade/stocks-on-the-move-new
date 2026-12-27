@@ -1327,8 +1327,9 @@ found a third that it had passed.
   in `coverage.csv`, and the day is what it would be had the
   archive held none: 2024-04-06 a holiday, 2018-01-02 `missing`. A
   session whose records or face values are named for another day
-  is `unreadable`. No other bundle of the 4,216 fails this, and
-  every price file carries its own day in its rows.
+  is `unreadable`. No other bundle of the 4,216 fails this. Every
+  price file carries its own day in its rows: read once for this,
+  and not a check the build makes.
 - **2018-01-02 is a session with no bundle of its own**, so `build`
   refuses the range until the owner settles it. `--allow-gaps`
   builds without the session. Kite's index history has its close,
@@ -1337,6 +1338,10 @@ found a third that it had passed.
   the NIFTY 50's row twice, the same in every column, where the
   Decision asks for exactly one. Read as one it gives the close
   Kite has, 15,863.15. Two rows that differ are still `many_index`.
+- **Both rules are the build's own reading** of *One calendar, and
+  a refusal*: a bundle of another day counted as none, and the
+  same row twice as one. The Decision is not amended until the
+  owner agrees.
 - **Checked on the owner's files**, built into a scratch directory:
   4,212 sessions, 1,989 holidays and one day missing. The sessions
   are the research kit's without 2018-01-02 and with 2026-12-24.
@@ -1374,7 +1379,11 @@ ISIN. `RENAME_WINDOW` and `ISSUER_WINDOW` are the two constants.
 - **The actions on the owner's files**: 1,639, of which 1,422 are
   established. The market-capitalisation file begins on
   2024-02-01. So 114 rights issues have a factor, from 2024-02-22
-  on, and the 143 before it wait for a face value.
+  on: the open is within 10% of the price the factor gives in 107
+  of them, and within 20% in all. Four more were priced at or
+  above the last close and have none. The 143 up to 2024-02-01
+  get no face value from any bundle: each needs the owner's row
+  for the price paid, a kind of row that is not built yet.
 
 Suite: 922 pass, 10 of them new. Twelve faults put into the two
 windows one at a time each fail a test, and the 82 of the third
