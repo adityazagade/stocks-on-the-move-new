@@ -105,7 +105,7 @@ FACTORS_FILE = "factors.csv"
 CANDLES_DIR = "candles"  # one file for each company id, named by it
 MANIFEST_FILE = "manifest.json"
 # Moved by hand with any change here that could change a byte of a store built from the same files.
-BUILDER_VERSION = 1
+BUILDER_VERSION = 2
 CANDLE_COLUMNS = ("date", "open", "high", "low", "close", "volume", "symbol", "series")
 RECORD_NOTES_FILE = "record-notes.csv"
 WAITING_FILE = "records-waiting.csv"
@@ -1274,11 +1274,15 @@ class Identity:
 
 _NUM = r"(\d+(?:\.\d+)?)"
 _TO = r"[^0-9]*?" + _NUM + r"[^0-9]*?TO[^0-9]*?" + _NUM  # "FRM RS 10 TO RS 2", "RS.10/- TO RE.1/-", "100TO1"
-_SPLIT = re.compile(r"(?:SPLI?T|SPTL|SUB-?\s?DIV\w*|FV\s?-?\s?SPL|\bSPL|FVS)" + _TO)
-_SPLIT_WORD = re.compile(r"SPLI?T|SPTL|SUB-?\s?DIV|FV\s?-?\s?SPL|FVS\b")
-_CONSOLIDATION = re.compile(r"CONSOL\w*" + _TO)
+_SPLIT = re.compile(r"(?:SPLI?T|SPTL?|SUB-?\s?DIV\w*|FV\s?-?\s?SPL|\bSPL|FVS)" + _TO)
+_SPLIT_WORD = re.compile(r"SPLI?T|SPTL?|SUB-?\s?DIV|FV\s?-?\s?SPL|FVS\b")
+# The word ends where its letters do: in "CNSLDATNRS10 TO RS1000" the 10 is the old face value, not part of the word.
+_CONSOLIDATION = re.compile(r"(?:CONSOL[A-Z]*|CNSL[A-Z]*)" + _TO)  # "CONSOLIDATION-RE1 TO RS10", "CNSLDATNRE1 TO RS10"
+_CONSOLIDATION_WORD = re.compile(r"CONSO|CNSL")
 _BONUS = re.compile(r"BON(?:US|S)?(?:\s?ISSUE)?\s?[-@:]?\s?(\d+)\s?:\s?(\d+)")
-_RIGHTS = re.compile(r"RIGHTS?\s?[-@:]?\s?(\d+)\s?:\s?(\d+)")
+# NSE prints 25 characters, and shortens the word to fit: RIGHTS, RGHTS, RGTS, RIGTS, RHTS, and RH before a ratio.
+_RIGHTS_WORD = re.compile(r"RI?GH?TS?|RHTS?|\bRH(?=\d)")
+_RIGHTS = re.compile(r"(?:" + _RIGHTS_WORD.pattern + r")\s?[-@:]?\s?(\d+)\s?:\s?(\d+)")
 _PREMIUM = re.compile(r"P(?:RE?M\w*?|ERM|RIUM|REUM)\s?R[SE]\.?\s?" + _NUM)
 _AT_PAR = re.compile(r"(?:\bAT|@)\s?PAR\b")
 # Rights to something other than a fully paid share: the record does not say what a holder's right is worth.
@@ -1335,7 +1339,7 @@ def parse_purpose(text: str, *, printed: bool = True) -> Terms:
         split = new / old if 0 < old < new and not parted else None
     if split is None and (parted or _SPLIT_WORD.search(text)):
         unread.append("split")
-    elif split is None and (joined or ("CONSO" in text and not scheme)):
+    elif split is None and (joined or (_CONSOLIDATION_WORD.search(text) and not scheme)):
         unread.append("consolidation")
     elif split is None and re.search(r"\bFV\b|FACE", text) and not scheme:
         unread.append("face value")
@@ -1357,7 +1361,7 @@ def parse_purpose(text: str, *, printed: bool = True) -> Terms:
         elif not premium and _AT_PAR.search(text, match.end()):
             paid = Fraction(0)
         rights = (int(match.group(1)), int(match.group(2)), paid)
-    elif "RIGHT" in text:
+    elif _RIGHTS_WORD.search(text):
         unread.append("rights")
     return Terms(split, bonus, rights, scheme, "+".join(unread), cut)
 

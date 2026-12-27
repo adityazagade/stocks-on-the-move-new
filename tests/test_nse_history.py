@@ -1983,6 +1983,11 @@ F = Fraction
         ("DIV 1.35+FV SPL RS10TORS2", F(1, 5)),
         ("CONSOLIDATION RE1 TO RS10", F(10)),
         ("CONSOLIDATION-RS5 TO RS10", F(2)),
+        ("CONSOLIDATION RS10 TO 100", F(10)),
+        ("CNSLDATNRE1 TO RS10", F(10)),  # VERTOZ, 2025: the word shortened, and run into the old face value
+        ("CNSLDATN RE 1 TO RS 10", F(10)),
+        ("CNSLDATNRS10 TO RS1000", F(100)),  # the 10 is the old face value, not the end of the word
+        ("AGM/DIVRS10/STK SPT10 TO1", F(1, 10)),  # DWARKESH, 2017
     ],
 )
 def test_a_split_or_a_consolidation_reads_in_each_of_nses_wordings(wording, factor):
@@ -2030,6 +2035,19 @@ def test_a_bonus_and_a_split_in_one_wording_are_both_read():
         ("RIGHTS@3:2 AT PAR", (3, 2, F(0))),
         ("RIGHTS2:3@ PAR RS10 PR SH", (2, 3, F(0))),
         ("RIGHTS 1:5", (1, 5, None)),  # no premium given: never read as none to pay
+        ("RIGHT 1:5 @ PREM RS 40", (1, 5, F(40))),
+        ("RGHTS 23:49@PRM RS 181/-", (23, 49, F(181))),  # DELPHIFX, 2025: the word shortened to fit the field
+        ("RGHTS 6:179 PRM RS 1810", (6, 179, F(1810))),
+        ("RGHTS 8:11@PRM RE 0.50/-", (8, 11, F(1, 2))),
+        ("RGHT 36:311 @PRM RS 3.86", (36, 311, F(193, 50))),
+        ("RGTS 33:98PRM RS 24.30/-", (33, 98, F(243, 10))),
+        ("RIGTS 2:11 @ PRM RS 44/-", (2, 11, F(44))),
+        ("RHTS 3:10@PRM RS.530/-", (3, 10, F(530))),
+        ("RHTS 5:12@PRM RS.35 PR SH", (5, 12, F(35))),
+        ("RHTS 7:5 PRM@55/DIV RE.1", (7, 5, None)),  # a premium the reading does not take: left for the owner
+        ("DIV-RS1.8/RHTS1:3@PRM30/-", (1, 3, None)),
+        ("INT DIV-RS 3/RGHTS @ 1:16", (1, 16, None)),
+        ("AGM/DIV-RS.2/RH2:9@PRM215", (2, 9, None)),
         ("RIGHTS 1:1 AT PREMIUM", (1, 1, None)),
     ],
 )
@@ -2044,11 +2062,14 @@ def test_a_rights_issue_reads_with_its_premium_where_nse_gives_one(wording, righ
         ("RIGHTS 1:10 @ PREM RS 197", None),  # whole, as it happens: the file cannot say so
         ("RIGHTS 1:10 @PREM RS 197", F(197)),  # 24 characters: nothing was cut
         ("RIGHTS 1:10 PRM RS 1940/-", F(1940)),  # 25, and the number ends before the field does
+        ("RHTS 8:29 @PREMIUM RS.315", None),  # the shortened word is cut as the whole one is
+        ("RHTS 1:1 @PREMIUM RS.10/-", F(10)),
     ],
 )
 def test_a_premium_that_ends_where_nses_25_characters_end_is_not_taken(wording, premium):
     terms = nh.parse_purpose(wording)
-    assert terms.rights == (int(wording[6:].split(":")[0]), int(wording.split(":")[1].split()[0]), premium)
+    new, held = wording.split()[1].split(":")
+    assert terms.rights == (int(new), int(held), premium)
     assert terms.cut is (len(wording) == 25 and premium is None)
 
 
@@ -2093,6 +2114,16 @@ def test_a_scheme_a_demerger_and_a_reduction_of_capital_are_schemes_with_no_rati
         ("RIGHTS: 1CCD:5EQ", "rights"),
         ("RIGHTS- 1NCD&2WRNTS:5EQSH", "rights"),
         ("RIGHTS 2FULLY/1PARTLY", "rights"),
+        ("RHT EQ1:20@PRM 715&3W:1EQ", "rights"),  # each spelling of the word that reads, says so when it does not
+        ("NET PROCEEDS/RHTS ENTLMNT", "rights"),
+        ("RGHTS ISSUE", "rights"),
+        ("RGTS", "rights"),
+        ("RIGTS OF NCD 1:5", "rights"),
+        ("RGHTS 1:5 PRTLY PAID", "rights"),
+        ("CNSLDATN", "consolidation"),
+        ("CNSLDATN RS10 TO RE1", "consolidation"),
+        ("STK SPT", "split"),
+        ("STK SPT 1 TO 10", "split"),
     ],
 )
 def test_what_looks_like_a_change_of_capital_and_does_not_read_says_so(wording, what):
@@ -2105,7 +2136,16 @@ def test_a_wording_read_in_part_keeps_what_it_read_and_says_what_it_did_not():
 
 
 @pytest.mark.parametrize(
-    "wording", ["MERGER", "INTERIM DIVIDEND-RS.10/-", "ANNUAL GENERAL MEETING", "SPL DIV RS 5", ""]
+    "wording",
+    [
+        "MERGER",
+        "INTERIM DIVIDEND-RS.10/-",
+        "ANNUAL GENERAL MEETING",
+        "SPL DIV RS 5",
+        "CSKCL SHRS TO CO. SHRHLDS",  # the letters RH inside a word are not the word for a rights issue
+        "DIV-0.06/CON RE 1TO RS10",  # ZEEL, 2016, of its preference shares: CON alone is not read
+        "",
+    ],
 )
 def test_a_wording_that_changes_no_share_is_passed_over(wording):
     terms = nh.parse_purpose(wording)
@@ -3247,7 +3287,7 @@ def test_the_manifest_names_the_builder_the_tables_it_was_given_and_each_file_of
     found = manifest(files_dir)
 
     # the three, and nothing that could differ between two builds of the same files: no time, no path
-    assert sorted(found) == ["builder", "files", "tables"] and found["builder"] == nh.BUILDER_VERSION == 1
+    assert sorted(found) == ["builder", "files", "tables"] and found["builder"] == nh.BUILDER_VERSION == 2
     # the digests are the caller's, of the tables it read; where it gave none the manifest says none
     assert found["tables"] == {"funds_before_isin": "f" * 64, "overrides": None, "symbol_changes": "c" * 64}
     # every file of the store but the manifest itself, each company's candles among them
@@ -3300,8 +3340,8 @@ def test_the_fixture_stores_are_the_stores_this_builder_version_makes(renames):
     files_dir, days = renames
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
     assert (nh.BUILDER_VERSION, built.manifest) == (
-        1,
-        "42e30791d380b947f06a59a35eaa4b62029553691cc25d2900384a2a56b8af9d",
+        2,
+        "1b2b4864768b742d6f04060695c4d625353d2c55d45ff1e32a0e7f58e1c22958",
     )
 
 
@@ -3309,8 +3349,8 @@ def test_the_fixture_store_with_actions_is_the_store_this_builder_version_makes(
     files_dir, days = capital
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
     assert (nh.BUILDER_VERSION, built.manifest) == (
-        1,
-        "241d8f6ee24e7cb9589182b40269e1664d34bd7457611691f76610d8929cc7c5",
+        2,
+        "923a0679687d0acbdddd31fe962c1e9983aca2b2575c293284f9a3ef4fe5d1ba",
     )
 
 
@@ -4231,8 +4271,8 @@ def test_the_reader_reads_only_a_store_of_its_builders_version_whose_files_are_t
         nh.Store(store_dir)
     manifest_path.write_text(whole)
     assert nh.Store(store_dir).name == name
-    manifest_path.write_text(manifest_path.read_text().replace('"builder": 1', '"builder": 2'))
-    with pytest.raises(nh.Unreadable, match="was built by builder 2 and this reader reads 1: build again"):
+    manifest_path.write_text(manifest_path.read_text().replace('"builder": 2', '"builder": 1'))
+    with pytest.raises(nh.Unreadable, match="was built by builder 1 and this reader reads 2: build again"):
         nh.Store(store_dir)
     manifest_path.write_text("{}")
     with pytest.raises(nh.Unreadable, match="is not a store's manifest"):

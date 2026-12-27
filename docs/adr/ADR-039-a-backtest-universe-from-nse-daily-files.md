@@ -1770,11 +1770,11 @@ On the owner's files, in scratch, on 2026-12-27:
   small step the store has no count for. TECHM's comes each July,
   as INFY's dividends showed in the sixth part. HDFCAMC, LICI and
   SHARDAMOTR show steps of the same kind and were not traced.
-- **DELPHIFX is a fault of step 3's reading, not yet fixed.** NSE
-  words its rights issue of 2025-10-14 as `RGHTS 23:49@PRM RS
-  181/-`. The build reads `RGHTS` and `RGTS` as no change of
-  capital, so the record makes no action and no note. Thirty
-  records in the owner's files are worded so, ten of them in 2026.
+- **DELPHIFX was a fault of step 3's reading.** NSE words its
+  rights issue of 2025-10-14 as `RGHTS 23:49@PRM RS 181/-`. The
+  build read the shortened word as no change of capital, so the
+  record made no action and no note. The paragraph after this
+  step's has the fault's whole extent and its correction.
 - **The sixth is AGIIL.** Its price halves on 2025-02-07, from a
   close of 1,785.55 to an open of 905.00. Kite scales it. No
   bundle from 2025-01-10 to 2025-02-12 carries a record of it, and
@@ -1787,6 +1787,77 @@ On the owner's files, in scratch, on 2026-12-27:
 
 Suite: 1,122 pass, 69 of them new. Seventy-six faults put into
 the reader one at a time each fail a test.
+
+**Step 3, corrected: the words NSE shortens.** Found by step 4's
+check against Kite, and corrected before step 5. NSE prints 25
+characters of a wording, and shortens a word to fit. The reading
+knew `RIGHTS`, `CONSOLIDATION` and `SPLIT` in several spellings,
+and passed over the rest in silence: no action, and no note.
+
+- **The extent, in the owner's files**: 54 distinct wordings, 56
+  records. Fifty are of a rights issue, under `RGHTS`, `RGHT`,
+  `RGTS`, `RIGTS`, `RHTS`, `RHT` and `RH`: one rights record in
+  eight. Three are of a consolidation, under `CNSLDATN`, and one
+  of a split, `STK SPT10 TO1`. The rights records come in two
+  runs: 17 from 2010 to 2013, and 29 since 2022, of which 11 are
+  of 2026.
+- **The correction**: each of those spellings reads as its whole
+  word does. One that carries no ratio the reading takes is
+  `unread`, as `RIGHTS 1:5 PARTLY PAID` is, never passed over.
+  `RH` is read only before a ratio. The premium is read as
+  before: `PRM@55` and `PRM30` give none, and the action waits
+  for the owner's price.
+- **A second fault, found on the way**: the consolidation word
+  took the digits that follow it. `CNSLDATNRS10 TO RS1000` would
+  have read as Rs 0 to Rs 1,000. The word now ends where its
+  letters do.
+- **How the set was held to what was meant**: all 5,904 distinct
+  wordings of the files were read before and after. The 54 that
+  read otherwise were each read by eye, ratio and premium. No
+  other wording changed.
+- **Not read, by choice**: `CON` alone. Its one record is of
+  ZEEL's preference shares. `MERGER`, call money and conversions
+  are passed over as before.
+- **The builder's version is 2.** The same files now give another
+  store, so the number moved, and the two pinned digests with it.
+  The reader refuses a store of version 1 and says to build
+  again.
+
+On the owner's files, in scratch, on 2026-12-27:
+
+- **The plain build's name has moved**, from `7388eed5…` to
+  `39522128…`. It holds 1,686 actions where it held 1,639: 1,441
+  established and 245 unresolved. No earlier action changed and
+  none went.
+- **Nineteen of the 47 new actions are established.** DWARKESH's
+  split of 2017-08-10: an open of 0.098 of the close, for a factor
+  of a tenth. Two consolidations, SHEKHAWATI and VERTOZ: opens of
+  9.8 and 10.5 times the close, for a factor of ten. Sixteen
+  rights issues, each factor between 0.74 and 1 and near its
+  open's move; DELPHIFX's is 0.9305 beside an open of 0.9261.
+- **Twenty-eight are unresolved** and wait for the owner's price:
+  19 `no_face_value`, 4 `no_premium`, 4 `premium_cut`, and
+  EIHOTEL's two premiums, a conflict as SKIPPER's is. With them
+  203 actions wait for a `paid` row, where 175 did.
+- **Five new notes.** SADBHAV's rights with warrants did not
+  read. Four consolidations carry a record date and no ex-date.
+- **Three of those four still make no action**: KAUSHALYA of
+  2024-01-12, CCAVENUE of 2026-10-13 and MITTAL of 2026-12-15.
+  KAUSHALYA's last close before it is 9.85 and its next is
+  965.50, which a replay reads as a gain. Whether such a record
+  takes effect from its record date is still the owner's to say;
+  until then a `record` row settles each.
+- **The cut store was built again**, and step 4's check of it
+  against the whole store repeated: equal on all twelve dates.
+
+**What this does not mend.** A spelling NSE has not used yet
+will be passed over as these were. The survey that found them is
+the check: `check`, in step 8, should list each wording that
+carries a ratio or a pair of face values and reads as nothing.
+
+Suite: 1,154 pass, 32 of them new. Fifteen faults put into the
+new reading one at a time each fail a test, and every fault of
+the earlier parts still finds its line.
 
 ## Notes
 
