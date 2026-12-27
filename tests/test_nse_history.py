@@ -935,6 +935,22 @@ STORE_FILES = [
 ]
 
 
+def store_bytes(store: Path) -> dict[str, bytes]:
+    """Every file of a store by its path within it, the candle files among them."""
+    files = sorted(path for path in store.rglob("*") if path.is_file())
+    return {path.relative_to(store).as_posix(): path.read_bytes() for path in files}
+
+
+def candles(files_dir: Path) -> dict[int, list[str]]:
+    """The rows of each candle file of the store, by the company id it is named for."""
+    found = {}
+    for path in (files_dir / "store" / nh.CANDLES_DIR).iterdir():
+        head, *rows = path.read_text().splitlines()
+        assert head == "date,open,high,low,close,volume,symbol,series"
+        found[int(path.stem)] = rows
+    return dict(sorted(found.items()))
+
+
 def serve_day(
     archive: FakeArchive, files_dir: Path, day: date, price: bytes | None, pr: bytes | None, *, of: date | None = None
 ) -> None:
@@ -1028,18 +1044,26 @@ def test_allow_gaps_builds_over_the_days_it_names_and_leaves_them_out_of_the_ind
 
     assert built.written and len(built.refused) == 3
     assert (files_dir / "store" / "index.csv").read_text().count("\n") == 3  # the header and the two sessions
+    # nor is a row of a day that is no session a candle: INFY's file holds the two sessions and no more
+    assert built.candles == 3 and candles(files_dir) == {
+        1: [
+            "2010-05-10,2610.00,2648.90,2600.50,2640.15,1123456,INFY,EQ",
+            "2010-05-11,2610.00,2648.90,2600.50,2640.15,1123456,INFY,EQ",
+        ],
+        2: ["2010-05-10,88.50,90.00,88.05,89.60,5567,SUZLON,BE"],
+    }
 
 
 def test_a_build_that_refuses_leaves_the_store_of_the_last_good_build_as_it_was(week):
     files_dir, days = week
     store = files_dir / "store"
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
-    good = {path.name: path.read_bytes() for path in sorted(store.iterdir())}
+    good = store_bytes(store)
 
     refused = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS)
 
     assert refused.written is False
-    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == good
+    assert store_bytes(store) == good and "candles/1.csv" in good
     assert (files_dir / nh.REFUSED_FILE).read_text().count("\n") == 8  # the header and the seven days it looked at
 
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
@@ -1051,12 +1075,13 @@ def test_a_build_replaces_the_store_whole_so_no_file_of_an_earlier_one_stays(wee
     store = files_dir / "store"
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
     (store / "left-by-an-earlier-build.csv").write_text("stale\n")
+    (store / "candles" / "99.csv").write_text("stale\n")
     (files_dir / nh.BUILDING_DIR).mkdir()  # and a build that was cut short
     (files_dir / nh.BUILDING_DIR / "half.csv").write_text("half\n")
 
     nh.build(files_dir, days["session"], days["session"], funds_before_isin=FUNDS)
 
-    assert sorted(path.name for path in store.iterdir()) == STORE_FILES
+    assert sorted(store_bytes(store)) == ["candles/1.csv", "candles/2.csv", *STORE_FILES]
     assert (store / "coverage.csv").read_text().count("\n") == 2 and not (files_dir / nh.BUILDING_DIR).exists()
 
 
@@ -1064,11 +1089,11 @@ def test_the_same_files_build_the_same_bytes(week):
     files_dir, days = week
     store = files_dir / "store"
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
-    first = {path.name: path.read_bytes() for path in sorted(store.iterdir())}
+    first = store_bytes(store)
     (files_dir / nh.LOG_FILE).write_text((files_dir / nh.LOG_FILE).read_text().replace(TODAY.isoformat(), "2027-03-01"))
     nh.build(files_dir, days["session"], days["second"], funds_before_isin=FUNDS)
-    assert {path.name: path.read_bytes() for path in sorted(store.iterdir())} == first
-    assert sorted(first) == STORE_FILES
+    assert store_bytes(store) == first
+    assert sorted(first) == ["candles/1.csv", "candles/2.csv", *STORE_FILES]
 
 
 def test_without_the_table_a_fund_of_2010_would_make_a_session_of_a_day_no_company_traded(week):
@@ -1678,11 +1703,53 @@ def test_the_store_names_each_company_its_symbols_and_series_and_dates_each_link
     ]
 
 
+def spells_of(rows_of: dict[int, list[str]]) -> list[str]:
+    """The rows of ``companies.csv`` that the candle files give: each id's symbols and series, first to last."""
+    spells: dict[tuple[int, str, str], list[str]] = {}
+    for company, rows in rows_of.items():
+        for row in rows:
+            day, *_, symbol, series = row.split(",")
+            spells.setdefault((company, symbol, series), [day, day])[1] = day
+    ordered = sorted(spells.items(), key=lambda item: (item[0][0], item[1]))
+    return [f"{company},{symbol},{series},{first},{last}" for (company, symbol, series), (first, last) in ordered]
+
+
+def test_a_company_has_one_file_of_candles_a_row_for_each_session_it_traded_under_the_id_it_then_had(renames):
+    files_dir, days = renames
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    rows_of = candles(files_dir)
+
+    row = "{},100.00,102.00,99.00,101.00,5000,{},{}".format
+    assert list(rows_of) == [1, 2, 3, 4, 5, 6, 7] and built.candles == sum(len(rows) for rows in rows_of.values())
+    # a symbol and a series are those of the session; no row stands for a day without a trade, holiday or not
+    assert rows_of[1] == [
+        row("2022-01-10", "ALOKTEXT", "EQ"),
+        row("2022-01-11", "ALOKTEXT", "BE"),
+        row("2022-01-16", "ALOKINDS", "EQ"),
+        row("2022-01-17", "ALOKINDS", "EQ"),
+    ]
+    # a company that stops has a file that ends
+    assert rows_of[2] == [row("2022-01-10", "DTIL", "EQ"), row("2022-01-13", "DPTL", "EQ")]
+    assert [r[:10] for r in rows_of[3]] == [day.isoformat() for day in days if day.day not in (14, 15)]
+    # LATENEW traded four sessions as a company of its own before the list made it LATEOLD's: those rows stay
+    # under the id taken in, where a store that ended then has them, and the reader joins the two
+    assert rows_of[6] == [row(f"2022-01-{day}", "LATENEW", "EQ") for day in (16, 17, 18, 19)]
+    assert rows_of[4] == [
+        *(row(f"2022-01-{day}", "LATEOLD", "EQ") for day in (10, 11, 12)),
+        *(row(f"2022-01-{day}", "LATENEW", "EQ") for day in (20, 21)),
+    ]
+    # a symbol that comes back as another company is in that company's file
+    assert rows_of[7] == [row(f"2022-01-{day}", "DTIL", "EQ") for day in (18, 21)]
+    # and the files say of each company what companies.csv says
+    assert spells_of(rows_of) == store_rows(files_dir, "companies.csv")[1:]
+
+
 def test_a_store_cut_at_any_session_is_the_start_of_a_longer_one(renames):
     """No file of a later day changes a company's id, a link's date or a note: the rule the replay rests on."""
     files_dir, days = renames
     nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
     whole = {name: store_rows(files_dir, name) for name in STORE_FILES}
+    whole_candles = candles(files_dir)
     spells = [row.split(",") for row in whole["companies.csv"][1:]]
 
     for cut in days:
@@ -1696,6 +1763,11 @@ def test_a_store_cut_at_any_session_is_the_start_of_a_longer_one(renames):
         assert [row[:4] for row in short] == [row[:4] for row in spells if row[3] <= upto]
         ends = {tuple(row[:4]): row[4] for row in spells}
         assert all(row[4] <= min(ends[tuple(row[:4])], upto) for row in short)
+        # each file of candles is the start of the longer store's, and there is one for each id given by then
+        kept = {company: [row for row in rows if row[:10] <= upto] for company, rows in whole_candles.items()}
+        assert candles(files_dir) == {company: rows for company, rows in kept.items() if rows}
+        assert list(candles(files_dir)) == list(range(1, built.companies + 1))
+        assert spells_of(candles(files_dir)) == store_rows(files_dir, "companies.csv")[1:]
     assert store_rows(files_dir, "links.csv") == whole["links.csv"]  # the last cut is the whole range
 
 
@@ -1756,6 +1828,7 @@ def test_the_build_command_reads_the_list_it_fetched_and_says_what_it_linked(com
         caplog.text
     )
     assert "1 notes for the owner in link-notes.csv: 1 returned" in caplog.text
+    assert "4 candles in candles/, a file for each of 2 company ids" in caplog.text
     assert store_rows(command, "links.csv")[1] == "2022-01-11,list,1,OLD0,NEW0,"
 
 
@@ -2648,11 +2721,76 @@ def test_the_store_lists_each_action_with_its_factors_and_what_it_was_read_from_
     assert "20220306.zip: its corporate-action file is empty; no record is read from it" in caplog.text
 
 
+def test_no_candle_is_adjusted_the_prices_on_both_sides_of_an_action_are_those_the_exchange_printed(capital):
+    files_dir, days = capital
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
+    rows_of = candles(files_dir)
+
+    assert rows_of[1] == [  # ACME, split five for one on 2022-03-03
+        "2022-03-01,100.00,100.00,100.00,100.00,5000,ACME,EQ",
+        "2022-03-02,100.00,100.00,100.00,100.00,5000,ACME,EQ",
+        "2022-03-03,20.00,21.00,20.00,21.00,5000,ACME,EQ",
+        *(f"2022-03-0{day},21.00,21.00,21.00,21.00,5000,ACME,EQ" for day in (5, 6, 7, 8, 9)),
+    ]
+    assert rows_of[2] == [  # BETA, a bonus of one for one: it misses its date and trades the day after
+        *(f"2022-03-0{day},200.00,200.00,200.00,200.00,5000,BETA,EQ" for day in (1, 2, 3, 5)),
+        "2022-03-07,101.00,102.00,101.00,102.00,5000,BETA,EQ",
+        "2022-03-08,102.00,102.00,102.00,102.00,5000,BETA,EQ",
+    ]
+    # a rights issue and a demerger: the fall is in the candles as it was in the market
+    assert rows_of[5][3] == "2022-03-05,190.00,192.00,190.00,192.00,5000,UGROCAP,EQ"
+    assert [row.split(",")[4] for row in rows_of[3]] == ["50.00"] * 5 + ["41.00", "41.00"]
+
+
+def test_a_candle_is_the_files_row_to_the_paisa_in_either_format_and_in_full_where_a_price_has_more(
+    tmp_path, archive, sleeps
+):
+    start = date(2026, 12, 21)
+    fine = ("FINE", "EQ", "0.125", "0.13", "0.05", "0.1", "0.1", "12", "1.2", THIRD)
+    odd = ('"A,B"', "BZ", "7", "7.5", "7", "7.25", "7", "0", "0", OTHER)  # no symbol holds a comma; were one to
+    serve_day(archive, tmp_path, start, old_price_file(INFY, SUZLON, fine, odd), bundle(NIFTY_2026))
+    serve_day(archive, tmp_path, start + timedelta(days=1), new_price_file(INFY, SUZLON), bundle(NIFTY_2026))
+    run(tmp_path, archive, sleeps, start, start + timedelta(days=1), today=date(2027, 1, 20))
+
+    built = nh.build(tmp_path, start, start + timedelta(days=1), funds_before_isin=FUNDS)
+
+    assert built.written and built.candles == 6
+    assert candles(tmp_path) == {
+        1: ['2026-12-21,7.00,7.50,7.00,7.25,0,"A,B",BZ'],
+        2: ["2026-12-21,0.125,0.13,0.05,0.10,12,FINE,EQ"],
+        3: [
+            "2026-12-21,2610.00,2648.90,2600.50,2640.15,1123456,INFY,EQ",
+            "2026-12-22,2610.00,2648.90,2600.50,2640.15,1123456,INFY,EQ",
+        ],
+        4: ["2026-12-21,88.50,90.00,88.05,89.60,5567,SUZLON,BE", "2026-12-22,88.50,90.00,88.05,89.60,5567,SUZLON,BE"],
+    }
+    with (tmp_path / "store" / nh.CANDLES_DIR / "1.csv").open(newline="") as handle:
+        assert list(csv.reader(handle))[1][6:] == ["A,B", "BZ"]
+
+
+def test_two_symbols_of_one_company_on_one_session_stop_the_build_and_leave_the_store_as_it_was(renames, monkeypatch):
+    """The links never make it so: a symbol is taken as another's only once that one has stopped."""
+    files_dir, days = renames
+    nh.build(files_dir, days[0], days[0], funds_before_isin=FUNDS, changes=RENAMES)
+    good = store_bytes(files_dir / "store")
+    session = nh.Identity.session
+
+    def one_company(self, day, isins):
+        found = session(self, day, isins)
+        return {**found, "PCBL": found["INFY"]} if "PCBL" in found else found
+
+    monkeypatch.setattr(nh.Identity, "session", one_company)
+    with pytest.raises(RuntimeError, match="2022-01-13: INFY, PCBL trade as one company on one session"):
+        nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert store_bytes(files_dir / "store") == good and not (files_dir / nh.BUILDING_DIR).exists()
+
+
 def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_one_up_to_its_cut(capital):
     """Between a record and its ex-date, between an ex-date and the next trade, between a record's two dates."""
     files_dir, days = capital
     nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
     whole = {name: store_rows(files_dir, name) for name in ("factors.csv", "record-notes.csv")}
+    whole_candles = candles(files_dir)
     waiting = {}
 
     for cut in days:
@@ -2660,6 +2798,11 @@ def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_
         assert built.written
         for name, rows in whole.items():
             assert store_rows(files_dir, name) == [rows[0], *(row for row in rows[1:] if row[:10] <= cut.isoformat())]
+        # an action of a later day changes no candle of an earlier one
+        kept = {
+            company: [row for row in rows if row[:10] <= cut.isoformat()] for company, rows in whole_candles.items()
+        }
+        assert candles(files_dir) == {company: rows for company, rows in kept.items() if rows}
         waiting[cut] = [row.split(",")[1:3] for row in store_rows(files_dir, "records-waiting.csv")[1:]]
 
     # a store that ends inside a wait holds the record and applies nothing

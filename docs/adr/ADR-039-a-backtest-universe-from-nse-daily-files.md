@@ -1443,6 +1443,53 @@ holds its first row.
 Suite: 946 pass, 24 of them new. Twenty-six faults put into the row
 and its use one at a time each fail a test.
 
+**Step 3, sixth part: the candles.** `store/candles/` holds one file
+for each company id, named by it.
+
+- **A row for each session the company traded**: the date, the open,
+  the high, the low, the close, the volume in shares, and the symbol
+  and series of that session. Prices are to the paisa, as every file
+  has them, and in full should one ever carry more. None is
+  adjusted: on both sides of a split the file holds what the
+  exchange printed.
+- **No row for a day without a trade**, and none for a day that is
+  not a session, `--allow-gaps` or not.
+- **A row stands under the id its symbol had on that session**, as a
+  spell of `companies.csv` does. So a file only grows at its end, and
+  a store that ends sooner holds the start of each file of a longer
+  one.
+- **Where a link takes one id into another**, the symbol's rows
+  before the link's date stay in the file of the id taken in. Before
+  that date the two are two companies, and a store that ended then
+  has them so. The reader of step 4 joins the two files from the
+  link's date, by `absorbed` in `links.csv`.
+- **Only the Decision's columns.** No turnover, previous close or
+  ISIN: the harness takes turnover as the close times the volume.
+- **Two symbols of one company on one session stop the build**, and
+  the store stays as it was. The links never make it so; the check
+  is there so that no row is lost in silence if one ever does.
+- **The rows are held until the range is known whole**, so a build
+  that refuses still writes nothing.
+
+On the owner's files, built into a scratch directory on 2026-12-27:
+
+- **3,291 files and 7,024,663 rows.** That is the 7,022,020
+  companies' rows the first part counted on the 4,212 sessions the
+  research kit shares, and the 2,643 of 2026-12-24.
+- **The spells read back from the candle files are those of
+  `companies.csv`**, all 6,212. No row is out of order, and none is
+  on a day that is no session.
+- **Every other file of the store is byte for byte what it was.**
+- **PHILIPCARB and PCBL are in one file. CASTROL and CASTROLIND are
+  in two**, until the owner's row links them. No link there takes
+  an id in, so no company's rows are in two files.
+- **The store is 376 MB on disk**, where it was under 1 MB. The
+  build takes 69 seconds and 0.84 GB of memory at its peak.
+
+Suite: 950 pass, 4 of them new. Thirty faults put into the candles
+one at a time each fail a test, and the 82 of the third part still
+do.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

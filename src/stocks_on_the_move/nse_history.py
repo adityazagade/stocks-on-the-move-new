@@ -5,10 +5,11 @@ published them: the price file on its old path and on its new one, and the
 "PR" bundle that holds the corporate-action records and the NIFTY 50's own
 row. ``fetch`` asks for every calendar day of a range, one request at a time,
 and keeps what comes under ``NSE_FILES_DIR``, beside a log of what the archive
-answered. ``build`` reads them into the store a replay will use: so far the
+answered. ``build`` reads them into the store a replay will use: the
 calendar, ``coverage.csv``, which says for each day whether it was a session,
-a holiday or a gap, and ``index.csv``, the NIFTY 50 as the exchange printed
-it. The candles, the companies and the factors come with later steps.
+a holiday or a gap; ``index.csv``, the NIFTY 50 as the exchange printed it;
+the companies, their links and the factors of their corporate actions; and
+each company's candles, unadjusted. The manifest comes with a later step.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
@@ -93,6 +94,8 @@ COMPANY_COLUMNS = ("company", "symbol", "series", "first", "last")
 LINK_COLUMNS = ("date", "kind", "company", "old", "new", "absorbed")
 NOTE_COLUMNS = ("date", "what", "symbol", "other")
 FACTORS_FILE = "factors.csv"
+CANDLES_DIR = "candles"  # one file for each company id, named by it
+CANDLE_COLUMNS = ("date", "open", "high", "low", "close", "volume", "symbol", "series")
 RECORD_NOTES_FILE = "record-notes.csv"
 WAITING_FILE = "records-waiting.csv"
 FACTOR_COLUMNS = (
@@ -1658,6 +1661,7 @@ class Built:
     actions: tuple[Action, ...] = ()
     record_notes: tuple[RecordNote, ...] = ()
     waiting: tuple[Record, ...] = ()  # records whose company has not traded on or after the ex-date
+    candles: int = 0  # the rows of the candle files: one for each company on each session it traded
 
     @property
     def sessions(self) -> int:
@@ -1670,6 +1674,54 @@ class Built:
             return self.coverage[-1].day if self.coverage else None
         first = self.refused[0].day
         return first - timedelta(days=1) if first > self.coverage[0].day else None
+
+
+def _price(value: float) -> str:
+    """A price to the paisa, as every file prints it; in full, should one ever carry more than two decimals."""
+    text = f"{value:.2f}"
+    return text if float(text) == value else repr(value)
+
+
+def _cell(text: str) -> str:
+    """One cell as ``csv`` writes it: in quotes where it holds a comma, a quote or a line break."""
+    out = io.StringIO()
+    csv.writer(out, lineterminator="").writerow([text])
+    return out.getvalue()
+
+
+class Candles:
+    """Each company's candles as the exchange printed them, a row a session and no price adjusted.
+
+    A row stands under the id its symbol had on that session, as a spell of
+    ``companies.csv`` does. So a file only ever grows at its end, and a store
+    that ends sooner holds the start of each file of a longer one. Where a
+    link takes one id into another, the rows before the link's date stay
+    under the id taken in: the reader joins the two from that date.
+    """
+
+    def __init__(self) -> None:
+        self._lines: dict[int, bytearray] = {}
+        self._symbols: dict[str, str] = {}  # each symbol as its cell is written
+        self.rows = 0
+
+    def session(self, day: date, rows: Mapping[int, PriceRow]) -> None:
+        """Add the row each company traded on ``day``."""
+        stamp = day.isoformat()
+        for company, row in rows.items():
+            symbol = self._symbols.get(row.symbol)
+            if symbol is None:
+                symbol = self._symbols[row.symbol] = _cell(row.symbol)
+            prices = f"{_price(row.open)},{_price(row.high)},{_price(row.low)},{_price(row.close)}"
+            line = f"{stamp},{prices},{row.volume},{symbol},{row.series}\n"
+            self._lines.setdefault(company, bytearray()).extend(line.encode())
+        self.rows += len(rows)
+
+    def write(self, directory: Path) -> None:
+        """``candles/<id>.csv`` for every id that has traded."""
+        directory.mkdir(parents=True, exist_ok=True)
+        head = (",".join(CANDLE_COLUMNS) + "\n").encode()
+        for company, lines in self._lines.items():
+            (directory / f"{company}.csv").write_bytes(head + lines)
 
 
 def write_index(path: Path, rows: Iterable[tuple[date, IndexRow]]) -> None:
@@ -1792,6 +1844,7 @@ def build(
     settled = overrides or Overrides()
     identity = Identity([*changes, *settled.links], settled.unlinked)
     actions = Actions()
+    candles = Candles()
     coverage: list[CoverageRow] = []
     index: list[tuple[date, IndexRow]] = []
     spells: dict[tuple[int, str, str], tuple[date, date]] = {}
@@ -1806,8 +1859,14 @@ def build(
         for link in identity.links[linked:]:
             if link.absorbed is not None:
                 actions.merge(link.absorbed, link.company)
-        actions.session(day, {company_of[share.symbol]: share for share in found.shares}, identity.company_of)
+        traded = {company_of[share.symbol]: share for share in found.shares}
+        if len(traded) != len(found.shares):  # one candle a session is all a company has
+            twice = Counter(company_of[share.symbol] for share in found.shares)
+            names = sorted(share.symbol for share in found.shares if twice[company_of[share.symbol]] > 1)
+            raise RuntimeError(f"{day}: {', '.join(names)} trade as one company on one session")
+        actions.session(day, traded, identity.company_of)
         actions.publish(day, found.records, identity.company_of, found.faces)
+        candles.session(day, traded)
         for share in found.shares:
             key = (company_of[share.symbol], share.symbol, share.series)
             spells[key] = (spells.get(key, (day, day))[0], day)
@@ -1821,6 +1880,7 @@ def build(
         "actions": tuple(actions.actions),
         "record_notes": tuple(actions.notes),
         "waiting": tuple(actions.waiting()),
+        "candles": candles.rows,
     }
     if refused and not allow_gaps:
         write_coverage(files_dir / REFUSED_FILE, coverage)
@@ -1836,6 +1896,7 @@ def build(
     write_factors(fresh / FACTORS_FILE, actions.actions)
     write_record_notes(fresh / RECORD_NOTES_FILE, actions.notes)
     write_waiting(fresh / WAITING_FILE, actions.waiting())
+    candles.write(fresh / CANDLES_DIR)
     if store.exists():
         shutil.rmtree(store)
     fresh.replace(store)
@@ -2013,6 +2074,7 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         kinds["issuer"],
         kinds["override"],
     )
+    logger.info("%d candles in %s/, a file for each of %d company ids", built.candles, CANDLES_DIR, built.companies)
     if built.notes:
         counts = Counter(note.what for note in built.notes)
         said = ", ".join(f"{count} {what}" for what, count in sorted(counts.items()))
