@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import itertools
+import json
 import runpy
 import sys
 import zipfile
@@ -930,6 +932,7 @@ STORE_FILES = [
     "index.csv",
     "link-notes.csv",
     "links.csv",
+    "manifest.json",
     "record-notes.csv",
     "records-waiting.csv",
 ]
@@ -939,6 +942,14 @@ def store_bytes(store: Path) -> dict[str, bytes]:
     """Every file of a store by its path within it, the candle files among them."""
     files = sorted(path for path in store.rglob("*") if path.is_file())
     return {path.relative_to(store).as_posix(): path.read_bytes() for path in files}
+
+
+def sha(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def manifest(files_dir: Path) -> dict:
+    return json.loads((files_dir / "store" / nh.MANIFEST_FILE).read_text())
 
 
 def candles(files_dir: Path) -> dict[int, list[str]]:
@@ -1062,7 +1073,7 @@ def test_a_build_that_refuses_leaves_the_store_of_the_last_good_build_as_it_was(
 
     refused = nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS)
 
-    assert refused.written is False
+    assert refused.written is False and refused.manifest == ""
     assert store_bytes(store) == good and "candles/1.csv" in good
     assert (files_dir / nh.REFUSED_FILE).read_text().count("\n") == 8  # the header and the seven days it looked at
 
@@ -1859,7 +1870,6 @@ def test_the_build_command_stops_at_an_override_it_cannot_read(command, archive,
     table = tmp_path / "overrides.csv"
     table.write_text("kind,date,symbol,other,value,source\nlink,2022-01-10,NEW,OLD,,\n")
     monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
-    monkeypatch.setattr(nh.read_overrides, "__defaults__", (table,))
     with caplog.at_level("ERROR"):
         assert nh.main(["build"]) == 1
     assert "line 2: a row names its source" in caplog.text and not (command / "store").exists()
@@ -2785,6 +2795,105 @@ def test_two_symbols_of_one_company_on_one_session_stop_the_build_and_leave_the_
     assert store_bytes(files_dir / "store") == good and not (files_dir / nh.BUILDING_DIR).exists()
 
 
+def test_the_manifest_names_the_builder_the_tables_it_was_given_and_each_file_of_the_store_by_its_digest(renames):
+    files_dir, days = renames
+    given = nh.MadeFrom(funds_before_isin="f" * 64, symbol_changes="c" * 64)
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES, made_from=given)
+    files = store_bytes(files_dir / "store")
+    written = files.pop("manifest.json")
+    found = manifest(files_dir)
+
+    # the three, and nothing that could differ between two builds of the same files: no time, no path
+    assert sorted(found) == ["builder", "files", "tables"] and found["builder"] == nh.BUILDER_VERSION == 1
+    # the digests are the caller's, of the tables it read; where it gave none the manifest says none
+    assert found["tables"] == {"funds_before_isin": "f" * 64, "overrides": None, "symbol_changes": "c" * 64}
+    # every file of the store but the manifest itself, each company's candles among them
+    assert found["files"] == {name: sha(body) for name, body in files.items()}
+    assert sorted(found["files"]) == sorted(
+        [*(f"candles/{company}.csv" for company in range(1, 8)), *(n for n in STORE_FILES if n != "manifest.json")]
+    )
+    # what names the store is the digest of the manifest's own bytes, and the same manifest is the same bytes
+    assert built.manifest == sha(written)
+    # it does not list itself: written again over the store as it stands, it is the same manifest
+    assert nh.write_manifest(files_dir / "store", given) == built.manifest
+    assert (files_dir / "store" / "manifest.json").read_bytes() == written
+    assert written == (json.dumps(found, indent=2, sort_keys=True) + "\n").encode()
+
+
+def test_a_build_given_no_table_digest_says_none_and_does_not_reach_for_the_repositorys_tables(renames):
+    files_dir, days = renames
+    assert nh.OVERRIDES_TABLE.is_file() and nh.FUNDS_TABLE.is_file()  # they are there to be reached for
+    nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert manifest(files_dir)["tables"] == {"funds_before_isin": None, "overrides": None, "symbol_changes": None}
+
+
+def test_one_paisa_in_one_candle_changes_the_digest_that_names_the_store_and_that_companys_alone(renames):
+    files_dir, days = renames
+    first = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    before = manifest(files_dir)
+
+    held = files_dir / "prices" / f"{days[7]:%Y%m%d}_old.zip"  # 2022-01-17, a session in the middle
+    dearer = ("INFY", "EQ", "100", "102", "99", "101.01", "100", "5000", "505000", "INE009A01021")
+    held.write_bytes(
+        old_price_file(
+            dearer, share("PCBL", ACME, "BE"), share("ALOKINDS", "INE222B01023"), share("LATENEW", "INE555E01011")
+        )
+    )
+    second = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    after = manifest(files_dir)
+
+    assert second.manifest != first.manifest and len(second.manifest) == 64
+    assert before["files"].keys() == after["files"].keys()
+    assert {name for name, digest in after["files"].items() if digest != before["files"][name]} == {"candles/3.csv"}
+    assert candles(files_dir)[3][5] == "2022-01-17,100.00,102.00,99.00,101.01,5000,INFY,EQ"
+
+
+def test_the_fixture_stores_are_the_stores_this_builder_version_makes(renames):
+    """A change that moves a digest here or below changed a byte of a store built from the same files.
+
+    If the build was meant to change, move ``BUILDER_VERSION`` with it, and then the digest: a result names
+    its store by one, and two stores of one version are taken to be made by the same rules.
+    """
+    files_dir, days = renames
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert (nh.BUILDER_VERSION, built.manifest) == (
+        1,
+        "42e30791d380b947f06a59a35eaa4b62029553691cc25d2900384a2a56b8af9d",
+    )
+
+
+def test_the_fixture_store_with_actions_is_the_store_this_builder_version_makes(capital):
+    files_dir, days = capital
+    built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS)
+    assert (nh.BUILDER_VERSION, built.manifest) == (
+        1,
+        "241d8f6ee24e7cb9589182b40269e1664d34bd7457611691f76610d8929cc7c5",
+    )
+
+
+def test_a_build_that_cannot_write_its_manifest_leaves_the_last_store_and_its_manifest_in_place(renames, monkeypatch):
+    """A store and its manifest are one build's: the manifest is written before the store is put in place."""
+    files_dir, days = renames
+    nh.build(files_dir, days[0], days[0], funds_before_isin=FUNDS, changes=RENAMES)
+    good = store_bytes(files_dir / "store")
+
+    def no_room(store, made_from):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(nh, "write_manifest", no_room)
+    with pytest.raises(OSError, match="no space left"):
+        nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert store_bytes(files_dir / "store") == good and "manifest.json" in good
+
+
+def test_a_store_that_ends_sooner_has_another_manifest_and_the_same_range_built_twice_has_one(renames):
+    files_dir, days = renames
+    whole = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    cut = nh.build(files_dir, days[0], days[-2], funds_before_isin=FUNDS, changes=RENAMES)
+    again = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
+    assert cut.manifest != whole.manifest == again.manifest
+
+
 def test_a_store_cut_at_any_session_holds_the_actions_and_the_notes_of_a_longer_one_up_to_its_cut(capital):
     """Between a record and its ex-date, between an ex-date and the next trade, between a record's two dates."""
     files_dir, days = capital
@@ -2987,7 +3096,6 @@ def test_the_build_command_reads_the_owners_index_row_and_says_when_one_is_not_u
     table = tmp_path / "overrides.csv"
     table.write_text("kind,date,symbol,other,value,source\n")
     monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
-    monkeypatch.setattr(nh.read_overrides, "__defaults__", (table,))
     with caplog.at_level("INFO"):
         assert nh.main(["build"]) == 1  # a price file and no bundle of its own
     assert f"{lacking} (missing: kept, other_day)" in caplog.text
@@ -3041,3 +3149,64 @@ def test_the_build_command_says_how_many_actions_it_established_and_what_is_left
     assert "2 actions in factors.csv: 1 established, 1 unresolved (1 count_test)" in caplog.text
     assert "1 notes on records in record-notes.csv: 1 late" in caplog.text
     assert "1 records wait in records-waiting.csv for their company to trade" in caplog.text
+
+
+def test_the_build_command_digests_each_table_as_it_reads_it_and_says_the_digest_that_names_the_store(
+    command, archive, monkeypatch, tmp_path, caplog
+):
+    day = date(2022, 1, 10)
+    serve_sessions(archive, command, day, [share("INFY", "INE009A01021")])
+    assert nh.main(["fetch", "--from", day.isoformat(), "--to", day.isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text("kind,date,symbol,other,value,source\n")
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+
+    with caplog.at_level("INFO"):
+        assert nh.main(["build"]) == 0
+    first = manifest(command)
+    assert first["tables"] == {
+        "funds_before_isin": sha(nh.FUNDS_TABLE.read_bytes()),
+        "overrides": sha(table.read_bytes()),
+        "symbol_changes": sha((command / nh.SYMBOL_CHANGES_FILE).read_bytes()),
+    }
+    assert len(set(first["tables"].values())) == 3
+    named = sha((command / "store" / "manifest.json").read_bytes())
+    assert f"The digest of its manifest.json, which names it: {named}" in caplog.text
+
+    # a row that links nothing here changes no file of the store, and the store is still made from another table
+    table.write_text(table.read_text() + "no_link,2022-01-10,INFY,WIPRO,,a source\n")
+    assert nh.main(["build"]) == 0
+    second = manifest(command)
+    assert second["files"] == first["files"] and second["tables"]["overrides"] == sha(table.read_bytes())
+    assert second["tables"]["overrides"] != first["tables"]["overrides"]
+    assert sha((command / "store" / "manifest.json").read_bytes()) != named
+
+
+def test_the_build_command_stops_at_a_table_that_changed_while_it_was_read_or_is_not_there(
+    command, archive, monkeypatch, tmp_path, caplog
+):
+    day = date(2022, 1, 10)
+    serve_sessions(archive, command, day, [share("INFY", "INE009A01021")])
+    assert nh.main(["fetch", "--from", day.isoformat(), "--to", day.isoformat()]) == 0
+    table = tmp_path / "overrides.csv"
+    table.write_text("kind,date,symbol,other,value,source\n")
+    monkeypatch.setattr(nh, "OVERRIDES_TABLE", table)
+    read = nh.read_overrides
+
+    def edited_meanwhile(path):
+        found = read(path)
+        path.write_text(path.read_text() + "no_link,2022-01-10,INFY,WIPRO,,a source\n")
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(nh, "read_overrides", edited_meanwhile)
+        with caplog.at_level("ERROR"):
+            assert nh.main(["build"]) == 1
+    assert f"{table} changed while it was read: build again" in caplog.text and not (command / "store").exists()
+
+    assert nh.main(["build"]) == 0  # read whole, it builds
+    caplog.clear()
+    monkeypatch.setattr(nh, "FUNDS_TABLE", tmp_path / "no-such-table.csv")
+    with caplog.at_level("ERROR"):
+        assert nh.main(["build"]) == 1
+    assert "no funds table at" in caplog.text and "run from the checkout" in caplog.text

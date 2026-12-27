@@ -1498,6 +1498,59 @@ Suite: 950 pass, 4 of them new. Thirty faults put into the candles
 one at a time each fail a test, and the 82 of the third part still
 do.
 
+**Step 3, seventh part: the manifest.** `store/manifest.json`, written
+last and before the store is put in place, so that a store and its
+manifest are always one build's.
+
+- **What it holds**: the builder's version, the digest of each table
+  the build was given, and the digest of each file of the store,
+  each company's candle file among them. A digest is the SHA-256 of
+  the file's bytes.
+- **What names a store** is the SHA-256 of the manifest's own bytes.
+  `build` says it as it ends, and a result will carry it (step 5).
+  One paisa in one candle changes it, and in the manifest only that
+  company's entry differs.
+- **Nothing in it differs between two builds of the same files**: no
+  time, no path of the machine, nothing of the fetch log. Its keys
+  are sorted.
+- **The tables are digested as the command reads them**: the funds
+  table, the overrides table and the copy of NSE's symbol-change
+  list. A table that changes while it is read stops the build. The
+  function `build` reads no table: given no digest it writes none,
+  and never the repository's.
+- **The builder's version is a number in the module**, 1 now, moved
+  by hand with any change that could change a byte of a store built
+  from the same files. Two tests hold the digest of a fixture store
+  each, so such a change fails them and says to move the number.
+  The package's version never moves, and a commit's hash would move
+  with every commit to the documents.
+- **Beyond the Decision's list**, which names the candles,
+  `companies.csv` with its links, `factors.csv`, `coverage.csv`, the
+  overrides table and the list: `index.csv`, the two files of notes,
+  the waiting records and the funds table. The regime reads the
+  index, and the funds table says which rows are a company's, so a
+  store that differs in either is another store. This adds to the
+  list and takes nothing from it.
+- **Not in it**: the last session, and whether gaps were allowed.
+  `coverage.csv` says both.
+
+On the owner's files, built into two scratch directories on
+2026-12-27:
+
+- **Two builds under two hash seeds wrote the same store**, file for
+  file, and the same manifest: 3,299 files, 303 KB, named
+  `7388eed50bb9949547b59449ffd5589200f4e8dba13fc3cddcf0e5dc7f529efb`.
+- **`shasum` agrees**: on the manifest, on the three tables, and on
+  each of the 3,299 files as the build of the sixth part wrote them.
+- **The build takes 65 seconds**, as before within the noise.
+- **The owner's own build should give the same name**: the scratch
+  copy of the list is the owner's, byte for byte. A later fetch
+  brings new days and a new list, and so another name.
+
+Suite: 959 pass, 9 of them new. Thirty-six faults put into the
+manifest one at a time each fail a test, and the 30 of the candles
+and the 82 of the third part still do.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

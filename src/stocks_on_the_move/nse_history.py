@@ -9,7 +9,8 @@ answered. ``build`` reads them into the store a replay will use: the
 calendar, ``coverage.csv``, which says for each day whether it was a session,
 a holiday or a gap; ``index.csv``, the NIFTY 50 as the exchange printed it;
 the companies, their links and the factors of their corporate actions; and
-each company's candles, unadjusted. The manifest comes with a later step.
+each company's candles, unadjusted; and ``manifest.json``, a digest of each of
+those files and of the tables the build was given.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
@@ -23,7 +24,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
+import json
 import logging
 import math
 import re
@@ -34,7 +37,7 @@ import urllib.request
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -95,6 +98,9 @@ LINK_COLUMNS = ("date", "kind", "company", "old", "new", "absorbed")
 NOTE_COLUMNS = ("date", "what", "symbol", "other")
 FACTORS_FILE = "factors.csv"
 CANDLES_DIR = "candles"  # one file for each company id, named by it
+MANIFEST_FILE = "manifest.json"
+# Moved by hand with any change here that could change a byte of a store built from the same files.
+BUILDER_VERSION = 1
 CANDLE_COLUMNS = ("date", "open", "high", "low", "close", "volume", "symbol", "series")
 RECORD_NOTES_FILE = "record-notes.csv"
 WAITING_FILE = "records-waiting.csv"
@@ -1662,6 +1668,7 @@ class Built:
     record_notes: tuple[RecordNote, ...] = ()
     waiting: tuple[Record, ...] = ()  # records whose company has not traded on or after the ex-date
     candles: int = 0  # the rows of the candle files: one for each company on each session it traded
+    manifest: str = ""  # the digest of the manifest of the store it wrote: what a result names its store by
 
     @property
     def sessions(self) -> int:
@@ -1722,6 +1729,38 @@ class Candles:
         head = (",".join(CANDLE_COLUMNS) + "\n").encode()
         for company, lines in self._lines.items():
             (directory / f"{company}.csv").write_bytes(head + lines)
+
+
+def digest_of(path: Path) -> str:
+    """The SHA-256 of a file's bytes, in hex."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@dataclass(frozen=True)
+class MadeFrom:
+    """The digest of each table a build was given, taken as the table was read; ``None`` where it was given none."""
+
+    funds_before_isin: str | None = None
+    overrides: str | None = None
+    symbol_changes: str | None = None
+
+
+def write_manifest(store: Path, made_from: MadeFrom) -> str:
+    """``manifest.json``: the builder's version, the tables it was given and each file of the store, by digest.
+
+    Returns the digest of the manifest itself, which is what names the store:
+    change one candle and it changes. Nothing in the file differs between two
+    builds of the same files: it holds no time and no path of this machine.
+    """
+    files = sorted(path for path in store.rglob("*") if path.is_file() and path.name != MANIFEST_FILE)
+    manifest = {
+        "builder": BUILDER_VERSION,
+        "tables": asdict(made_from),
+        "files": {path.relative_to(store).as_posix(): digest_of(path) for path in files},
+    }
+    written = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    (store / MANIFEST_FILE).write_bytes(written)
+    return hashlib.sha256(written).hexdigest()
 
 
 def write_index(path: Path, rows: Iterable[tuple[date, IndexRow]]) -> None:
@@ -1830,6 +1869,7 @@ def build(
     funds_before_isin: frozenset[str],
     changes: Iterable[SymbolChange] = (),
     overrides: Overrides | None = None,
+    made_from: MadeFrom | None = None,
     allow_gaps: bool = False,
 ) -> Built:
     """Read the files of ``start`` to ``end`` into the store under ``files_dir``.
@@ -1839,6 +1879,10 @@ def build(
     own and renamed, so no file of an earlier build stays among a later one's.
     A build that refuses leaves the store as it was and writes its calendar
     beside it, as ``coverage-refused.csv``, so that the refusal can be read.
+
+    ``made_from`` holds the digests of the tables the caller read
+    ``funds_before_isin``, ``changes`` and ``overrides`` from. They go into
+    the manifest as given: this function reads no table itself.
     """
     log = read_log(files_dir / LOG_FILE)
     settled = overrides or Overrides()
@@ -1871,20 +1915,23 @@ def build(
             key = (company_of[share.symbol], share.symbol, share.series)
             spells[key] = (spells.get(key, (day, day))[0], day)
     refused = gaps(coverage)
-    found_out = {
-        "companies": identity.companies,
-        "links": tuple(identity.links),
-        "notes": tuple(identity.notes),
-        "unused": tuple(identity.unused()),
-        "unused_index": tuple(row for row in coverage if row.day in settled.index and row.bundle != "owner_index"),
-        "actions": tuple(actions.actions),
-        "record_notes": tuple(actions.notes),
-        "waiting": tuple(actions.waiting()),
-        "candles": candles.rows,
-    }
+    found_out = Built(
+        coverage,
+        refused,
+        written=False,
+        companies=identity.companies,
+        links=tuple(identity.links),
+        notes=tuple(identity.notes),
+        unused=tuple(identity.unused()),
+        unused_index=tuple(row for row in coverage if row.day in settled.index and row.bundle != "owner_index"),
+        actions=tuple(actions.actions),
+        record_notes=tuple(actions.notes),
+        waiting=tuple(actions.waiting()),
+        candles=candles.rows,
+    )
     if refused and not allow_gaps:
         write_coverage(files_dir / REFUSED_FILE, coverage)
-        return Built(coverage, refused, written=False, **found_out)
+        return found_out
     fresh, store = files_dir / BUILDING_DIR, files_dir / STORE_DIR
     if fresh.exists():  # a build that was cut short
         shutil.rmtree(fresh)
@@ -1897,11 +1944,12 @@ def build(
     write_record_notes(fresh / RECORD_NOTES_FILE, actions.notes)
     write_waiting(fresh / WAITING_FILE, actions.waiting())
     candles.write(fresh / CANDLES_DIR)
+    manifest = write_manifest(fresh, made_from or MadeFrom())  # last, and before the store is put in place
     if store.exists():
         shutil.rmtree(store)
     fresh.replace(store)
     (files_dir / REFUSED_FILE).unlink(missing_ok=True)
-    return Built(coverage, refused, written=True, **found_out)
+    return replace(found_out, written=True, manifest=manifest)
 
 
 def too_recent(files_dir: Path, start: date, end: date) -> list[date]:
@@ -1995,6 +2043,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if settled and refused is None and not counts.stopped else 1
 
 
+def _digested[T](path: Path, read: Callable[[Path], T]) -> tuple[T, str]:
+    """What ``read`` makes of a table, and the digest of the bytes it made it from."""
+    before = digest_of(path) if path.is_file() else None  # a table that is not there is the reader's to say
+    found = read(path)
+    after = digest_of(path)
+    if after != before:
+        raise Unreadable(f"{path} changed while it was read: build again")
+    return found, after
+
+
 def _build_command(files_dir: Path, start: date | None, end: date | None, *, allow_gaps: bool) -> int:
     fetched = fetched_range(files_dir)
     if fetched is None:
@@ -2020,9 +2078,9 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         logger.error("--from %s is after --to %s", start, end)
         return 2
     try:
-        funds = read_funds_table()
-        overrides = read_overrides()
-        changes = read_symbol_changes(files_dir / SYMBOL_CHANGES_FILE)
+        funds, funds_digest = _digested(FUNDS_TABLE, read_funds_table)
+        overrides, overrides_digest = _digested(OVERRIDES_TABLE, read_overrides)
+        changes, changes_digest = _digested(files_dir / SYMBOL_CHANGES_FILE, read_symbol_changes)
     except (FileNotFoundError, Unreadable) as exc:
         logger.error("%s", exc)
         return 1
@@ -2035,7 +2093,14 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
         )
         return 1
     built = build(
-        files_dir, start, end, funds_before_isin=funds, changes=changes, overrides=overrides, allow_gaps=allow_gaps
+        files_dir,
+        start,
+        end,
+        funds_before_isin=funds,
+        changes=changes,
+        overrides=overrides,
+        made_from=MadeFrom(funds_digest, overrides_digest, changes_digest),
+        allow_gaps=allow_gaps,
     )
     states = {state: sum(1 for row in built.coverage if row.state == state) for state in get_args(State)}
     logger.info(
@@ -2117,6 +2182,7 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
             change.old,
         )
     logger.info("Built the store in %s", files_dir / STORE_DIR)
+    logger.info("The digest of its %s, which names it: %s", MANIFEST_FILE, built.manifest)
     return 0
 
 
