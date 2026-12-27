@@ -1632,6 +1632,10 @@ below are this build's; the Decision names the uses and no more.
   that says what the owner's says, for the same company and within
   60 days, for that date or another, makes no action. It is noted
   as `overridden`, with the owner's date. This is the true date.
+  It holds even where the owner's row then makes no action: a row
+  with a wrong date takes NSE's record out of `factors.csv` and
+  puts nothing in its place. `build` names the row; the record it
+  set aside is in `record-notes.csv`.
 - **It stands over NSE's ratios on its session.** Where the owner's
   record gives a split, a bonus or a rights ratio, NSE's ratios of
   that kind are not counted, and a wording of NSE's that did not
