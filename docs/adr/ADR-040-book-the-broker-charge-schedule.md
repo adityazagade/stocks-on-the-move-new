@@ -315,7 +315,18 @@ stamp duty and GST.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, as revised after its two reviews.
-Not yet built.
+
+What was built, step by step:
+
+1. **The schedule and its function** (2026-12-27). `charges.py` holds
+   `SCHEDULE`, a frozen `ChargeSchedule` with the page's rates, the day
+   they were read and the page, and `charges(side, value, dp_due=)`.
+   Nothing calls it yet. `tests/test_charges.py` holds the page's table
+   line by line, and fails when the schedule gains a line the table
+   lacks. It derives the break-even sale, Rs 33,161, from the unrounded
+   rates.
+
+Steps 2 to 6 are not built yet.
 
 ## Notes
 
