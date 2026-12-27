@@ -325,7 +325,10 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
     filters refuse is skipped — new money at new risk is what those filters
     decide — and a decrease always goes (ADR-034). Nor is a holding this run
     tried to exit increased, whatever became of the exit's order: refused,
-    unfilled or filled in part, the run wanted it closed (ADR-047).
+    unfilled or filled in part, the run wanted it closed (ADR-047). Nor one
+    with a sale booked on the run's date, by this run or an earlier one of
+    the day: the withdrawal sale of step 8 is the case, and buying it back
+    pays two sets of charges and intraday brokerage (ADR-048).
     """
     pf = ctx.portfolio
     s = ctx.settings
@@ -399,8 +402,11 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
         if need > pf.cash + 1e-6:
             rows[intent.symbol]["action"] = "SKIP:no_cash"
             continue
-        if intent.symbol in exit_wanted:  # the last test: the run does not add to what it tried to close (ADR-047)
+        if intent.symbol in exit_wanted:  # the run does not add to what it tried to close (ADR-047)
             rows[intent.symbol]["action"] = "SKIP:exit_wanted"
+            continue
+        if sold_today(ctx, intent.symbol):  # the last test: no buy of a name with a sale booked today (ADR-048)
+            rows[intent.symbol]["action"] = "SKIP:sold_today"
             continue
         fill = trade(ctx, intent)
         rows[intent.symbol]["action"] = outcome_for(ctx, intent, fill)
@@ -469,6 +475,8 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
     on it. One intent is decided at a time, because each fill changes the equity
     the next size is computed from. A candidate the cash covers only below
     ``min_position_fraction`` of its target is passed over for the next (ADR-026).
+    A name sold this run, or with a sale booked on the run's date by an earlier
+    run, is passed over too (ADR-048).
     """
     s = ctx.settings
     pf = ctx.portfolio
@@ -492,6 +500,9 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
                 continue
             if r.symbol in pf.sold:
                 row["decision"] = "SKIP:sold_this_run"
+                continue
+            if sold_today(ctx, r.symbol):  # sold by an earlier run of the day: the ledger's rows say so (ADR-048)
+                row["decision"] = "SKIP:sold_today"
                 continue
             if not r.qualified:  # ranked on its momentum, but an entry filter says not to open it (ADR-033)
                 row["decision"] = f"SKIP:disqualified:{r.reason}"

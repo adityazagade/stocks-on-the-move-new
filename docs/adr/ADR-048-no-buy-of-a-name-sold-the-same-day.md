@@ -217,7 +217,35 @@ Sell for a withdrawal only what the rebalance would trim.
 
 ## Implementation Status
 
-Accepted by the owner on 2026-12-27, as written. Not yet built.
+Accepted by the owner on 2026-12-27, as written. Built that day. Not
+yet Implemented: the owner's plan run of step 3 is still to come.
+
+What was built:
+
+- **The guard**, in `resize_positions` and `buy_candidates`. Both ask
+  `sold_today` in `ledger.py`, the reading of the day's booked sales
+  that ADR-040 brought for the DP charge: the ledger's rows of the
+  run's IST date and the rows the run has booked. In the rebalance it
+  is the last test before the order, after ADR-047's. In the buys it
+  follows the test of the run's own mark, so `SKIP:sold_this_run`
+  reads as before and `SKIP:sold_today` names a sale by an earlier run.
+- **Tests** in `tests/test_pipeline.py`, against `FakeBroker`. The
+  table in Context ends with LOW at 32 and `SKIP:sold_today`, as a
+  paper run and as a plan, which writes no ledger. A second run of the
+  date does not buy what the first sold; the next day's run does. An
+  earlier plan of the day bars nothing. A decrease of a holding sold
+  from that day still goes, a holding not sold from is topped up as
+  before, and a name bought earlier that date is still sold by an
+  exit, with ADR-040's WARNING. Three of them fail with the guard
+  taken out, each for the buy it stops. That an exit intent keeps
+  `SKIP:exit_wanted` is held by ADR-047's own test of the partial
+  fill, where a sale is booked too.
+- **Docs**: steps 9 and 11 in `ONBOARDING.md`.
+
+Checked on 2026-12-27: 602 tests pass with the golden files unmoved,
+and `ruff` and `uv run ty check` are clean. A replay of 4.5 years of
+NIFTY 500 on the owner's cache wrote the same files byte for byte with
+the guard as without it.
 
 ## Notes
 

@@ -1149,6 +1149,115 @@ def test_a_resize_decrease_of_a_holding_the_run_tried_to_exit_still_goes(make_co
     assert sizing["EEE"]["action"] == "SELL:partial"
 
 
+# ── no buy of a name sold the same day (ADR-048) ─────────────────────────
+
+
+def withdrawal_account(make_context, **overrides):
+    """Two holdings on one price series, LOW ranked last and below its target, cash Rs 1,000 short of a withdrawal."""
+    broker = FakeBroker()
+    broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
+    broker.add_equity("LOW", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
+    ctx = make_context(broker, artifacts=True, **overrides)
+    init_cash_balance(ctx)
+    build_token_cache(ctx)
+    ctx.portfolio.positions = {"FAT": 1000, "LOW": 40}
+    ctx.portfolio.cash = -1_000.0
+    return ctx
+
+
+@pytest.mark.parametrize("plan_only", [False, True], ids=["a paper run", "a plan"])
+def test_a_holding_sold_from_for_a_withdrawal_is_not_bought_back_by_the_resize(make_context, plan_only):
+    ctx = withdrawal_account(make_context, plan_only=plan_only)
+
+    raise_cash_if_needed(ctx, [rank("FAT"), rank("LOW")])
+    assert ctx.portfolio.positions["LOW"] == 32 and ctx.portfolio.sold == set()  # eight sold, and no mark set
+    resize_positions(ctx, bull=True)
+
+    filled = [(i.symbol, i.side, i.reason) for i, fill in ctx.portfolio.intents if fill is not None]
+    assert filled == [("LOW", "SELL", "raise_cash"), ("FAT", "SELL", "resize")]  # and no buy of LOW after them
+    assert ctx.portfolio.positions["LOW"] == 32
+    sizing = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert (sizing["LOW"]["action"], int(sizing["LOW"]["delta"]) > 0) == ("SKIP:sold_today", True)
+    assert sizing["FAT"]["action"] == "SELL"
+    if plan_only:  # a plan counts its own sales and writes nothing
+        assert not Path(ctx.settings.trades_ledger_file).exists()
+        assert ctx.broker.orders == []
+
+
+def test_a_holding_not_sold_today_is_topped_up_as_before(make_context):
+    ctx = withdrawal_account(make_context)
+    ctx.portfolio.cash = 10.0  # no withdrawal to cover: step 8 sells nothing
+
+    raise_cash_if_needed(ctx, [rank("FAT"), rank("LOW")])
+    resize_positions(ctx, bull=True)
+
+    assert [(o.symbol, o.side) for o in ctx.broker.orders] == [("FAT", "SELL"), ("LOW", "BUY")]
+    assert ctx.portfolio.positions["LOW"] > 40
+
+
+def test_a_decrease_of_a_holding_sold_from_today_still_goes(make_context):
+    ctx = withdrawal_account(make_context)
+    ctx.portfolio.cash = 10.0
+    assert safe_sell(ctx, "FAT", 5) is not None  # an earlier sale of the day, booked in the ledger
+    ctx.portfolio.positions["FAT"] = 995
+
+    resize_positions(ctx, bull=True)
+
+    sizing = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert sizing["FAT"]["action"] == "SELL" and ctx.portfolio.positions["FAT"] < 995  # a sale is never held back
+
+
+def test_a_second_run_of_the_day_does_not_buy_what_the_first_sold_and_the_next_days_run_does(make_context):
+    morning = make_context(bull_market(DRIFTS))
+    init_cash_balance(morning)
+    assert safe_sell(morning, "AAA", 5) is not None  # the day's first run sold AAA, for whatever reason
+
+    later = make_context(bull_market(DRIFTS), cut_off_pct=0.5, artifacts=True)  # the same ledger, the same date
+    later.universe = StaticUniverse(DRIFTS)
+    run(later)
+
+    assert "AAA" not in later.portfolio.positions and "BBB" in later.portfolio.positions
+    decisions = {r["symbol"]: r["decision"] for r in read_table(later.artifacts.path / "candidates.csv")}
+    assert (decisions["AAA"], decisions["BBB"]) == ("SKIP:sold_today", "BUY")
+    assert [o.symbol for o in later.broker.orders] == ["BBB"]
+
+    thursday = EVEN_WEEK_WEDNESDAY + timedelta(days=1)
+    next_day = make_context(bull_market(DRIFTS), now=lambda: thursday, cut_off_pct=0.5, artifacts=True)
+    next_day.universe = StaticUniverse(DRIFTS)
+    run(next_day)
+
+    decisions = {r["symbol"]: r["decision"] for r in read_table(next_day.artifacts.path / "candidates.csv")}
+    assert decisions["AAA"] == "BUY" and "AAA" in next_day.portfolio.positions  # the sale was yesterday's
+
+
+def test_an_earlier_plan_of_the_day_bars_nothing(make_context):
+    plan = make_context(bull_market(DRIFTS), plan_only=True)
+    init_cash_balance(plan)
+    assert safe_sell(plan, "AAA", 5) is not None  # planned, and so written nowhere
+
+    later = make_context(bull_market(DRIFTS), cut_off_pct=0.5, artifacts=True)
+    later.universe = StaticUniverse(DRIFTS)
+    run(later)
+
+    assert {"AAA", "BBB"} <= set(later.portfolio.positions)
+
+
+def test_a_name_bought_earlier_that_date_is_still_sold_by_an_exit(make_context, caplog):
+    morning = make_context(bull_market(DRIFTS))
+    init_cash_balance(morning)
+    assert safe_buy(morning, "EEE", 10) is not None  # bought by the day's first run
+
+    later = make_context(bull_market(DRIFTS), cut_off_pct=0.5, max_positions=1, artifacts=True)
+    later.universe = StaticUniverse(DRIFTS)
+    write_portfolio(later.settings.portfolio_file, {"EEE": 10})  # the weakest of five: out on its rank
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        run(later)
+
+    assert ("EEE", "SELL") in [(o.symbol, o.side) for o in later.broker.orders]  # a sale is never held back
+    assert "EEE" not in later.portfolio.positions
+    assert "EEE is bought and sold on" in caplog.text  # and the round trip is named (ADR-040)
+
+
 def test_on_the_fallback_rung_trade_to_trade_names_are_refused_and_the_run_goes_on(make_context):
     broker = bull_market(DRIFTS)
     broker.add_equity("WATCHED-BE", 95, trending_closes(260, daily=0.006), end=LAST_SESSION)
