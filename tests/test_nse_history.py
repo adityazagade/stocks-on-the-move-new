@@ -1177,13 +1177,15 @@ def test_a_company_gets_its_id_on_its_first_session_and_keeps_it_whatever_its_is
     assert notes_of(identity) == [(3, "issuer_changed", "A", f"{ACME_SPLIT} {OTHER}")]
 
 
-@pytest.mark.parametrize(("quiet", "linked"), [(0, True), (9, True), (10, False)])
-def test_the_list_links_a_new_symbol_to_one_that_stopped_within_the_ten_sessions_before(quiet, linked):
+@pytest.mark.parametrize(("quiet", "linked"), [(0, True), (9, True), (10, True), (249, True), (250, False)])
+def test_the_list_links_a_new_symbol_to_one_that_stopped_within_the_250_sessions_before(quiet, linked):
     identity = nh.Identity([change("OLD", "NEW", 0)])
     ids = walk(identity, {"OLD": ""}, *[QUIET] * quiet, {"NEW": ""})
     assert (ids[-1]["NEW"] == ids[0]["OLD"]) is linked
     assert links_of(identity) == ([(quiet + 1, "list", "OLD", "NEW")] if linked else [])
     assert notes_of(identity) == ([] if linked else [(quiet + 1, "list_unmet", "NEW", "OLD")])
+    # linked on its first session, the new symbol never had an id of its own
+    assert identity.companies == 1 + bool(quiet) + (not linked) and not any(link.absorbed for link in identity.links)
 
 
 def test_a_list_row_is_not_used_before_its_date_and_joins_the_two_companies_when_it_comes():
@@ -1195,10 +1197,15 @@ def test_a_list_row_is_not_used_before_its_date_and_joins_the_two_companies_when
     assert identity.companies == 3 and notes_of(identity) == []
 
 
-def test_a_list_row_whose_date_comes_late_still_needs_the_old_symbol_gone_ten_sessions_before_the_first():
-    far = nh.Identity([change("OLD", "NEW", 13)])
-    ids = walk(far, {"OLD": ""}, *[QUIET] * 10, {"NEW": ""}, {"NEW": ""}, {"NEW": ""})
-    assert ids[-1]["NEW"] != ids[0]["OLD"] and notes_of(far) == [(13, "list_unmet", "NEW", "OLD")]
+def test_a_list_row_whose_date_comes_late_still_needs_the_old_symbol_gone_250_sessions_before_the_first():
+    far = nh.Identity([change("OLD", "NEW", 253)])
+    ids = walk(far, {"OLD": ""}, *[QUIET] * 250, {"NEW": ""}, {"NEW": ""}, {"NEW": ""})
+    assert ids[-1]["NEW"] != ids[0]["OLD"] and notes_of(far) == [(253, "list_unmet", "NEW", "OLD")]
+
+    near = nh.Identity([change("OLD", "NEW", 252)])  # the 250 are counted to the new symbol's first session
+    ids = walk(near, {"OLD": ""}, *[QUIET] * 249, {"NEW": ""}, {"NEW": ""}, {"NEW": ""})
+    assert ids[-1]["NEW"] == ids[0]["OLD"] and ids[-2]["NEW"] != ids[0]["OLD"]
+    assert near.links == [nh.Link(START + timedelta(days=252), "list", 1, "OLD", "NEW", absorbed=3)]
 
     trading = nh.Identity([change("OLD", "NEW", 2)])
     ids = walk(trading, {"OLD": ""}, {"NEW": ""}, {"NEW": "", "OLD": ""}, {"NEW": ""})
@@ -1237,10 +1244,35 @@ def test_the_issuers_part_of_the_isin_links_a_rename_that_came_with_a_new_face_v
     assert links_of(identity) == [(2, "issuer", "OLD", "NEW")]
 
 
-def test_the_isin_rules_keep_the_window_of_ten_sessions():
+@pytest.mark.parametrize(("quiet", "linked"), [(9, True), (10, True), (249, True), (250, False)])
+def test_the_same_isin_links_a_new_symbol_to_one_that_stopped_within_the_250_sessions_before(quiet, linked):
     identity = nh.Identity()
-    ids = walk(identity, {"OLD": ACME}, *[QUIET] * 10, {"NEW": ACME})
-    assert ids[-1]["NEW"] != ids[0]["OLD"] and identity.links == []
+    ids = walk(identity, {"OLD": ACME}, *[QUIET] * quiet, {"NEW": ACME})
+    assert (ids[-1]["NEW"] == ids[0]["OLD"]) is linked
+    assert links_of(identity) == ([(quiet + 1, "isin", "OLD", "NEW")] if linked else [])
+
+
+@pytest.mark.parametrize(("quiet", "linked"), [(0, True), (9, True), (10, False), (249, False)])
+def test_the_issuers_part_alone_links_only_within_the_ten_sessions_before(quiet, linked):
+    """A new ISIN under the same issuer: the share itself changed, and after a longer halt the owner settles it."""
+    identity = nh.Identity()
+    ids = walk(identity, {"OLD": ACME}, *[QUIET] * quiet, {"NEW": ACME_SPLIT})
+    assert (ids[-1]["NEW"] == ids[0]["OLD"]) is linked
+    assert links_of(identity) == ([(quiet + 1, "issuer", "OLD", "NEW")] if linked else [])
+    assert identity.notes == []
+
+
+def test_the_same_isin_after_a_long_halt_and_another_share_of_the_issuer_just_stopped_make_no_link():
+    """The two windows can name two predecessors, which ten sessions for both could not: the owner settles it."""
+    identity = nh.Identity()
+    both, later = {"A": ACME, "B": ACME_SPLIT}, {"B": ACME_SPLIT}
+    ids = walk(identity, both, *[later] * 100, QUIET, QUIET, {"NEW": ACME})
+    assert ids[-1]["NEW"] not in (ids[0]["A"], ids[0]["B"]) and identity.links == []
+    assert notes_of(identity) == [(103, "ambiguous:rules", "NEW", "isin:A issuer:B")]
+
+    alone = nh.Identity()  # with B still trading, the same ISIN names A alone
+    ids = walk(alone, both, *[later] * 100, {"B": ACME_SPLIT, "NEW": ACME})
+    assert ids[-1]["NEW"] == ids[0]["A"] and links_of(alone) == [(101, "isin", "A", "NEW")]
 
 
 def test_a_symbol_back_after_an_absence_is_its_company_under_the_same_issuer_and_a_new_one_under_another():
@@ -1402,7 +1434,13 @@ def test_a_pair_the_owner_has_parted_is_never_linked_by_the_rules():
 
 def test_what_a_session_is_given_does_not_depend_on_any_session_after_it():
     """Every start of a history gives the ids, links and notes the whole history gives for those sessions."""
-    changes = [change("B", "C", 3), change("E", "F", 9), change("G", "H", 6), change("OLD", "A", 14)]
+    changes = [
+        change("B", "C", 3),
+        change("E", "F", 9),
+        change("G", "H", 6),
+        change("OLD", "A", 14),
+        change("F", "A", 14),
+    ]
     history = [
         {"A": ACME, "B": "", "OLD": "", "R": "INE777G01010"},
         {"A": ACME, "B": ""},
@@ -1418,7 +1456,7 @@ def test_what_a_session_is_given_does_not_depend_on_any_session_after_it():
         {"F": THIRD},
         {"A": OTHER, "F": THIRD},  # A returns after its company moved to D
         {"A": OTHER, "R": "INE888H01018"},  # R returns under another issuer
-        {"A": OTHER},  # the date of OLD to A, which stopped long before
+        {"A": OTHER},  # the date of OLD to A, gone before A came back, and of F to A, which was not
     ]
     whole = nh.Identity(changes)
     ids = walk(whole, *history)
@@ -1609,11 +1647,11 @@ def test_a_store_cut_at_any_session_is_the_start_of_a_longer_one(renames):
 
 def test_the_ten_sessions_are_sessions_and_a_holiday_between_them_is_not_counted(renames, monkeypatch):
     files_dir, days = renames
-    monkeypatch.setattr(nh, "LINK_WINDOW", 2)
+    monkeypatch.setattr(nh, "ISSUER_WINDOW", 2)
     # ALOKTEXT last trades on the 11th; ALOKINDS begins on the 16th, three sessions and five days later
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
     assert [(link.old, link.new) for link in built.links if link.kind == "issuer"] == []
-    monkeypatch.setattr(nh, "LINK_WINDOW", 3)
+    monkeypatch.setattr(nh, "ISSUER_WINDOW", 3)
     built = nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES)
     assert [(link.old, link.new) for link in built.links if link.kind == "issuer"] == [("ALOKTEXT", "ALOKINDS")]
 

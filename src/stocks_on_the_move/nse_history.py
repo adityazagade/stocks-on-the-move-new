@@ -121,7 +121,10 @@ KEPT_SERIES = frozenset({"EQ", "BE", "BZ"})
 FIRST_ISIN_DAY = date(2011, 6, 22)
 FUNDS_TABLE = Path("docs/nse-funds-before-isin.csv")
 # How many sessions before a new symbol's first an old one may have stopped and still be its predecessor.
-LINK_WINDOW = 10
+# By NSE's list or by the same ISIN the share is the same one: as long as a stopped holding is kept.
+RENAME_WINDOW = 250
+# By the issuer's part of the ISIN alone the share itself has changed, and after a longer halt the price with it.
+ISSUER_WINDOW = 10
 ISSUER_LENGTH = 9  # the issuer's part of an ISIN: a new face value changes what follows it
 # A rights entitlement trades under its company's symbol with -RE after it, and -RE1, -RE2 for a second and third.
 RIGHTS_ENTITLEMENT = re.compile(r"-RE\d*$")
@@ -1047,12 +1050,12 @@ class Identity:
         else:
             self._to.pop(symbol, None)
 
-    def _stopped(self, old: str, new: str, before: int, today: Mapping[str, str]) -> bool:
-        """Whether ``old`` could be what ``new`` was: it stopped within the ten sessions before, and is not trading."""
+    def _stopped(self, old: str, new: str, before: int, today: Mapping[str, str], window: int) -> bool:
+        """Whether ``old`` may be what ``new`` was: it stopped within ``window`` sessions before, and does not trade."""
         life = self._lives.get(old)
         return (
             life is not None
-            and before - LINK_WINDOW <= life.last < before
+            and before - window <= life.last < before
             and old != new
             and old not in today
             and old not in self._moved
@@ -1074,19 +1077,20 @@ class Identity:
         owners = sorted({c.old for c in due if c.settled and self._free(c.old, symbol, today)})
         if len(owners) == 1:
             return "override", owners[0]
+
+        def stopped(olds: Iterable[str], window: int) -> list[str]:
+            return sorted(old for old in set(olds) if self._stopped(old, symbol, number, today, window))
+
         found: list[tuple[LinkKind, list[str]]] = [
             ("override", owners),
-            ("list", sorted({c.old for c in due if not c.settled and self._stopped(c.old, symbol, number, today)})),
+            ("list", stopped((c.old for c in due if not c.settled), RENAME_WINDOW)),
         ]
         if by_isin and isin:
             issuer = isin[:ISSUER_LENGTH]
-            stopped = sorted(
-                old
-                for old, life in self._lives.items()
-                if life.isin[:ISSUER_LENGTH] == issuer and self._stopped(old, symbol, number, today)
-            )
-            found.append(("isin", [old for old in stopped if self._lives[old].isin == isin]))
-            found.append(("issuer", stopped))
+            same = [old for old, life in self._lives.items() if life.isin[:ISSUER_LENGTH] == issuer]
+            # one ISIN is one share, so a long halt changes nothing; the issuer's part alone names another share
+            found.append(("isin", stopped((old for old in same if self._lives[old].isin == isin), RENAME_WINDOW)))
+            found.append(("issuer", stopped(same, ISSUER_WINDOW)))
         sure = [(kind, olds[0]) for kind, olds in found if len(olds) == 1]
         if not owners and len({old for _, old in sure}) == 1:
             return sure[0]  # the rules that name one predecessor name the same one: a rule that names two is settled
@@ -1103,7 +1107,7 @@ class Identity:
 
         A row whose date came after the symbol's first session makes the two
         companies one from today, where the old symbol had stopped within the
-        ten sessions before that first one. Any other row of the list is
+        250 sessions before that first one. Any other row of the list is
         noted as unmet. A link of the owner's waits for the old symbol to go,
         and then holds whatever the list says.
         """
@@ -1115,7 +1119,11 @@ class Identity:
         due = self._due(symbol, day)
         owners = sorted({c.old for c in due if c.settled and self._free(c.old, symbol, today)})
         listed = sorted(
-            {c.old for c in due if not c.settled and new.born and self._stopped(c.old, symbol, new.first, today)}
+            {
+                c.old
+                for c in due
+                if not c.settled and new.born and self._stopped(c.old, symbol, new.first, today, RENAME_WINDOW)
+            }
         )
         kind: LinkKind = "override" if owners else "list"
         olds = owners or listed

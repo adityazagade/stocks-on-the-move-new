@@ -955,8 +955,9 @@ the readers of NSE's symbol-change list and of the owner's table.
 `docs/nse-overrides.csv` is in the repository with its header and no
 row.
 
-**The ten sessions are an open question for the owner.** The Decision
-gives all three rules a window of ten sessions. The research build,
+**The ten sessions were an open question for the owner**, settled
+in the fourth part below. The Decision gave all three rules a
+window of ten sessions. The research build,
 whose 432 links Validation cites, gave the rule of the issuer's part
 of the ISIN 45 calendar days. The draft of this ADR lost that
 difference. A change of face value usually comes with a halt longer
@@ -1020,8 +1021,8 @@ the research kit's files:
   open, or is listed. The research kit holds the corporate-action
   file of every session's bundle, so that does not wait for the
   owner's download.
-- **Built at ten, as accepted.** `LINK_WINDOW` is one constant. The
-  candles are not built on the links until the owner has chosen.
+- **Built at ten in this part**, with one constant. The candles
+  were not to be built on the links until the owner had chosen.
 
 What the build settled:
 
@@ -1041,8 +1042,9 @@ What the build settled:
 - **A row whose date comes after the new symbol's first session**
   joins the two companies from that day. The predecessor's id stays,
   and the link names the id taken in. It needs the old symbol to have
-  stopped within the ten sessions before that first session, and the
-  new symbol to have no predecessor yet.
+  stopped within the list's window before that first session, ten
+  sessions in this part and 250 since, and the new symbol to have
+  no predecessor yet.
 - **"Unless NSE's list says otherwise"**: a symbol back after an
   absence is the company of a list row's old symbol where the row
   fits that day. Otherwise it is tested by its issuer alone, never
@@ -1126,9 +1128,9 @@ links. `build` now writes `factors.csv`, `record-notes.csv` and
 `records-waiting.csv`.
 
 Still to come in step 3: the candles, the other kinds of row in the
-overrides table, and the manifest. The link window stays at ten
-sessions; the figures the owner asked for are at the end of this
-part.
+overrides table, and the manifest. The link window was ten
+sessions in this part; the figures the owner asked for are at the
+end of it.
 
 **What the build settled**, where the Decision left room:
 
@@ -1341,6 +1343,42 @@ found a third that it had passed.
 
 Suite: 912 pass, 15 of them new. Twelve faults put into the new
 reading one at a time each fail a test.
+
+**Step 3, fourth part: a window for each rule.** The owner chose,
+and the Decision is amended: 250 sessions for a link from NSE's
+list or by the same ISIN, ten for one by the issuer's part of the
+ISIN. `RENAME_WINDOW` and `ISSUER_WINDOW` are the two constants.
+
+- **On the owner's files**: 417 links, 395 from the list, 16 by the
+  same ISIN and 6 by the issuer's part, and 3,291 companies. The
+  407 links made at ten sessions all stand, with their dates and
+  their rules. Ten are added, the ten the table above counts. By
+  the list: SHARRESLTD to CREST and ANANDAMRUB to BALAXI. By the
+  same ISIN: SIGNETIND to SIGNET, AVANTI to AVANTIFEED, THEBYKE to
+  BYKE, LAKSHMIFIN to LFIC, VIPUL to VIPULLTD, PERIATEA to PKTEA,
+  TTKHEALTH to TTKHLTCARE and PILANIINV to PILANIINVS.
+- **Nothing else moves.** Two `list_unmet` notes go and no note is
+  new. Every action, every note on a record and every waiting
+  record is as it was at ten sessions. The research kit's files
+  give the same ten.
+- **The two windows can name two predecessors**, which one window
+  could not: the same ISIN names a symbol that stopped long ago,
+  and the issuer's part another that stopped within ten sessions.
+  Then no link is made, and the note is `ambiguous:rules`. The
+  files hold no such day.
+- **Still for the overrides table**: the 50 pairs by the issuer's
+  part beyond ten sessions, CASTROL to CASTROLIND and TUBEINVEST to
+  TIFIN among them, and the three rows of the list beyond 250
+  sessions, NTL to NEUEON, SPENTEX to CLCIND and INDOSOLAR to
+  WAAREEINDO.
+- **The actions on the owner's files**: 1,639, of which 1,422 are
+  established. The market-capitalisation file begins on
+  2024-02-01. So 114 rights issues have a factor, from 2024-02-22
+  on, and the 143 before it wait for a face value.
+
+Suite: 922 pass, 10 of them new. Twelve faults put into the two
+windows one at a time each fail a test, and the 82 of the third
+part still do.
 
 ## Notes
 
