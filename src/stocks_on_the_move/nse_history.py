@@ -2382,6 +2382,7 @@ class Store:
             raise Unreadable(f"{self._directory / COVERAGE_FILE} holds no day")
         self.first, self.last = calendar[0].day, calendar[-1].day
         self._sessions = [row.day for row in calendar if row.state == "session"]
+        self._gaps = [row.day for row in gaps(calendar)]
         self._index = [
             (
                 _iso(raw["date"], INDEX_FILE),
@@ -2512,6 +2513,15 @@ class Store:
         """The sessions up to a date."""
         self._within(as_of)
         return self._sessions[: bisect.bisect_right(self._sessions, as_of)]
+
+    def gaps(self, as_of: date, *, since: date | None = None) -> list[date]:
+        """The days up to a date that are neither a session nor a holiday; ``since`` leaves out those before a day.
+
+        A build told to go ahead holds them, and no session of theirs: the index has a hole on each. A replay
+        refuses a range with one unless it is told to go ahead too ("One calendar, and a refusal").
+        """
+        self._within(as_of)
+        return [day for day in self._gaps if day <= as_of and (since is None or day >= since)]
 
     def index(self, as_of: date) -> list[tuple[date, IndexRow]]:
         """The NIFTY 50 of each session up to a date, as the exchange printed it."""

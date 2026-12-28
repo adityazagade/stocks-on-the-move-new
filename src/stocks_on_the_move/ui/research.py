@@ -1,4 +1,4 @@
-"""Reading ``runs/backtests/`` (ADR-023, ADR-038) for the research page. Read-only."""
+"""Reading ``runs/backtests/`` (ADR-023, ADR-038, ADR-039) for the research page. Read-only."""
 
 from __future__ import annotations
 
@@ -21,11 +21,21 @@ MADE_FIELDS: dict[str, Any] = {
     "weekday": None,
     "measured_from": "first_mark",
 }
+# What a summary was made from (ADR-039), and what one that names no source is read as: a replay of the Kite cache.
+SOURCE_FIELDS: dict[str, Any] = {"source": "kite", "store": None, "scheme_fall": None}
+STORE_FIELDS = [  # what a replay of a store says of it, shown below ``source`` when a summary on the page has them
+    "store",
+    "store_to",
+    "scheme_fall",
+    "gaps",
+    "gap_days",
+]
 SUMMARY_FIELDS = [  # the display order of summary.json (ADR-023); the note is pinned above the table
     "from",
     "to",
     "weeks",
     *MADE_FIELDS,
+    "source",
     "start_equity",
     "end_equity",
     "cagr",
@@ -130,18 +140,19 @@ def regime_ribbon(bt: Backtest) -> list[tuple[str, bool]]:
 
 
 def made_how(bt: Backtest) -> dict[str, Any]:
-    """How the summary says it was made, with what an older one is read as where it does not say (ADR-038)."""
-    return {name: bt.summary.get(name, default) for name, default in MADE_FIELDS.items()}
+    """How the summary says it was made and from what, with what an older one is read as where it does not say."""
+    return {name: bt.summary.get(name, default) for name, default in {**MADE_FIELDS, **SOURCE_FIELDS}.items()}
 
 
 def made_differently(bts: list[Backtest]) -> list[str]:
     """The conventions the backtests do not share. The weekday is not one: it is a replay's own, and has its row."""
     made = [made_how(b) for b in bts]
-    return [name for name in MADE_FIELDS if name != "weekday" and len({str(m[name]) for m in made}) > 1]
+    names = [*MADE_FIELDS, *SOURCE_FIELDS]
+    return [name for name in names if name != "weekday" and len({str(m[name]) for m in made}) > 1]
 
 
 def says_how(bt: Backtest) -> bool:
-    """False for a summary written before ADR-038, which names no convention."""
+    """False for a summary written before ADR-038, which names no convention. Naming no source is not that."""
     return all(name in bt.summary for name in MADE_FIELDS)
 
 
@@ -157,16 +168,18 @@ def notes(bts: list[Backtest]) -> list[tuple[str, str]]:
 def comparison(bts: list[Backtest]) -> list[tuple[str, list[str]]]:
     """The side-by-side rows: a field and one cell per backtest.
 
-    The summary's fields first, with how each was made near the top; then ADR-038's where a summary has
-    them; then any other field, sorted.
+    The summary's fields first, with how each was made and from what near the top, a store's own below
+    its source; then ADR-038's where a summary has them; then any other field, sorted.
     """
     present = {k for b in bts for k in b.summary}
+    store = [f for f in STORE_FIELDS if f in present]
     later = [f for f in LATER_FIELDS if f in present]
-    extra = sorted(present - set(SUMMARY_FIELDS) - set(LATER_FIELDS) - {"note", "label"})
+    extra = sorted(present - set(SUMMARY_FIELDS) - set(STORE_FIELDS) - set(LATER_FIELDS) - {"note", "label"})
+    after_source = SUMMARY_FIELDS.index("source") + 1
+    fields = [*SUMMARY_FIELDS[:after_source], *store, *SUMMARY_FIELDS[after_source:], *later, *extra]
     made = [made_how(b) for b in bts]
     return [
-        (f, [_cell(how[f] if f in MADE_FIELDS else b.summary.get(f)) for b, how in zip(bts, made, strict=True)])
-        for f in [*SUMMARY_FIELDS, *later, *extra]
+        (f, [_cell(how[f] if f in how else b.summary.get(f)) for b, how in zip(bts, made, strict=True)]) for f in fields
     ]
 
 

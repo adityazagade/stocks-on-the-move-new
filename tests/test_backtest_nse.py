@@ -1,8 +1,9 @@
-"""The harness over a store of NSE's daily files (ADR-039, step 5): what a run date reads, and the replay itself.
+"""The harness over a store of NSE's daily files (ADR-039, step 5): what a run date reads, the replay, the command.
 
 The stores of the first part are the ones ``test_nse_history`` builds from its fixture files: thirty-three days
 of 2011 with every kind of action and of link, and twelve days of 2022 with renames and changes of series. The
 replay has files of its own, served below: thirty-five weekdays of 2022 with a rising index and shares that trend.
+The command is run over the same files, and over copies of them that lack a bundle here and there.
 """
 
 from __future__ import annotations
@@ -10,8 +11,9 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
+import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -585,20 +587,36 @@ def trend_rows(session: int) -> list[tuple[str, ...]]:
     return rows
 
 
-def serve_trends(files_dir: Path, edit: Edit = lambda session, row: row) -> None:
-    """Thirty-five weekdays of 2022: a rising index, shares that trend, and every way a holding changes its name."""
+def serve_trends(
+    files_dir: Path,
+    edit: Edit = lambda session, row: row,
+    *,
+    no_bundle: Collection[int] = (),
+    early: date | None = None,
+) -> None:
+    """Thirty-five weekdays of 2022: a rising index, shares that trend, and every way a holding changes its name.
+
+    The archive has no bundle for the sessions of ``no_bundle``, nor for ``early``, a day long before the
+    first with a price file of its own: each is a day that is neither a session nor a holiday.
+    """
     archive = files.FakeArchive()
+    if early is not None:
+        files.serve_day(archive, files_dir, early, files.old_price_file(*trend_rows(0)), None)
     for n, day in enumerate(TRENDS_DAYS):
         level = round(5000 * 1.003**n, 2)
         index = ("Nifty 50", *map(str, (level, level + 20, level - 20, round(level * 1.003, 2))))
         records = files.record_file(*((symbol, T(ex), wording) for symbol, ex, wording in TRENDS_RECORDS.get(n, [])))
         price = files.old_price_file(*(edit(n, row) for row in trend_rows(n)))
-        files.serve_day(archive, files_dir, day, price, files.bundle(index, bc=records))
-    files.run(files_dir, archive, [], TRENDS_DAYS[0], TRENDS_DAYS[-1])
+        files.serve_day(archive, files_dir, day, price, None if n in no_bundle else files.bundle(index, bc=records))
+    files.run(files_dir, archive, [], early or TRENDS_DAYS[0], TRENDS_DAYS[-1])
 
 
-def trends_store(files_dir: Path, end: date = TRENDS_DAYS[-1]) -> nh.Store:
-    built = nh.build(files_dir, TRENDS_DAYS[0], end, funds_before_isin=files.FUNDS, changes=TRENDS_CHANGES)
+def trends_store(
+    files_dir: Path, end: date = TRENDS_DAYS[-1], *, start: date = TRENDS_DAYS[0], allow_gaps: bool = False
+) -> nh.Store:
+    built = nh.build(
+        files_dir, start, end, funds_before_isin=files.FUNDS, changes=TRENDS_CHANGES, allow_gaps=allow_gaps
+    )
     assert built.written
     return nh.Store(files_dir / "store")
 
@@ -727,7 +745,8 @@ def test_a_replay_over_a_store_buys_holds_through_every_change_of_name_and_sells
     assert sessions_of(trades, symbol="LATENEW", side="SELL") == [25]  # the resize sells a part of the sum
 
     # AWAY is held and does not trade from session 20 to 26. Its exit is formed once it is out of the ranked, and
-    # fills at the open of the day it is back: a holding can always be sold. The day after, it is ranked again
+    # on the day it is back it is an order like any other: here it fills at that open. No sale is forced. The day
+    # after, it is ranked again
     assert sessions_of(refusals, symbol="AWAY", reason="exit:unranked:not_in_universe") == [25, 26]
     assert sessions_of(trades, symbol="AWAY", side="SELL", reason="exit:unranked:not_in_universe") == [27]
     assert sessions_of(trades, symbol="AWAY", side="BUY") == [FIRST_RUN, 28]
@@ -832,3 +851,328 @@ def test_the_run_dates_close_and_volume_change_no_decision_and_no_fill_over_a_st
     assert ours["equity_daily"][:-1] == theirs["equity_daily"][:-1]
     marks = [float(tables["equity_daily"][-1]["market_value"]) for tables in (ours, theirs)]
     assert marks[0] != marks[1]  # the close is read for the mark, and for nothing else
+
+
+# ── the command over a store ─────────────────────────────────────────────────
+
+SETS = [arg for name, value in SHORT.items() for arg in ("--set", f"{name}={value}")]  # the short windows, as options
+WEDNESDAYS = [T(n) for n in (7, 12, 17, 22, 27, 32)]  # the run dates from the first the regime can be judged on
+TABLES = ("trades.csv", "refusals.csv", "equity_daily.csv", "equity.csv", "weekly.csv")
+EARLY = date(2021, 8, 2)  # further before the first run date than the widest window a run date reads
+MADE_FROM = ("source", "store", "store_to", "scheme_fall", "gaps")
+
+
+@pytest.fixture
+def command(monkeypatch, make_settings, tmp_path):
+    """``run(files_dir, *options)``: the ``run`` command over the store under a directory; its status and settings.
+
+    Wednesdays over the whole fixture unless the options say otherwise. The Kite cache it would read does not exist.
+    """
+
+    def no_cache(*args, **kwargs):
+        raise AssertionError("a replay of a store reads nothing of the Kite cache")
+
+    def run(files_dir: Path, *options: str, source: str = "nse", **settings):
+        made = make_settings(
+            cut_off_pct=0.9, nse_files_dir=files_dir, trading_weekday=2, cache_dir=tmp_path / "no-cache", **settings
+        )
+        monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: made))
+        monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+        if source == "nse":
+            monkeypatch.setattr(bt, "load_cache", no_cache)
+        span = [] if "--from" in options else ["--from", T(0).isoformat(), "--to", T(34).isoformat()]
+        asked = ["run", "--source", source, *span, "--cash", "1000000", *SETS, *options]
+        return bt.main(asked), made
+
+    return run
+
+
+def result(settings, label: str, dates: list[date] = WEDNESDAYS) -> Path:
+    return bt.backtests_dir(settings) / f"{dates[0]}_{dates[-1]}-{label}"
+
+
+def summary_of(settings, label: str, dates: list[date] = WEDNESDAYS) -> dict:
+    return json.loads((result(settings, label, dates) / "summary.json").read_text())
+
+
+def test_the_command_replays_a_store_as_the_harness_does_and_reads_nothing_of_the_cache(
+    trends, command, tmp_path, caplog, capsys
+):
+    """``run --source nse`` is the replay the tests above are of: the same files for the same run dates."""
+    files_dir, store = trends
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move.backtest"):
+        status, settings = command(files_dir, "--label", "cmd")
+    assert status == 0
+    out = result(settings, "cmd")
+    assert [p.name for p in bt.backtests_dir(settings).iterdir()] == [out.name]
+
+    # the first run date is the first the store's own index can judge the regime on, not the day asked for
+    assert f"The store starts {T(0)}" in caplog.text and f"starting at {T(5)}, not {T(0)}" in caplog.text
+    direct = replayed(store, settings, WEDNESDAYS, tmp_path / "direct")
+    assert direct["trades"] and direct["refusals"]
+    for name in TABLES:
+        assert (out / name).read_bytes() == (tmp_path / "direct" / name).read_bytes(), name
+    assert (out / "state" / "portfolio.csv").read_bytes() == (tmp_path / "direct/state/portfolio.csv").read_bytes()
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert {name: summary[name] for name in MADE_FROM} == {
+        "source": "nse",
+        "store": store.name,
+        "store_to": T(34).isoformat(),
+        "scheme_fall": 10.0,
+        "gaps": 0,
+    }
+    assert "gap_days" not in summary and (summary["weekday"], summary["weeks"]) == ("wed", 6)
+    params = json.loads((out / "params.json").read_text())
+    assert params["source"] == "nse" and params["params"]["regime_ma_period"] == 5  # ``--set`` reaches a store's replay
+    assert not Path(settings.cache_dir).exists()  # nothing was asked of the cache, and nothing made there
+    printed = capsys.readouterr().out
+    assert printed.startswith("Not a result yet: NSE's daily files") and summary["note"] in printed  # the note leads
+
+
+def test_each_weekday_replays_the_one_store_and_the_combined_summary_says_what_it_was_made_from(
+    trends, command, monkeypatch, capsys
+):
+    files_dir, store = trends
+    opened = []
+    monkeypatch.setattr(bt, "open_store", lambda *args: opened.append(args) or store)
+    status, settings = command(files_dir, "--label", "two", "--weekdays", "0,2", "--benchmark", "NIFTY 50")
+    assert status == 0 and len(opened) == 1  # one store for both, opened once
+
+    mondays = [T(n) for n in (5, 10, 15, 20, 25, 30)]
+    combined = json.loads((result(settings, "two", [mondays[0], WEDNESDAYS[-1]]) / "summary.json").read_text())
+    each = [summary_of(settings, "two-mon", mondays), summary_of(settings, "two-wed")]
+    for summary in (*each, combined):
+        assert [summary[name] for name in MADE_FROM] == ["nse", store.name, T(34).isoformat(), 10.0, 0]
+    assert (combined["weekday"], combined["replays"]) == ("mon,wed", 2)
+    assert combined["note"].startswith(each[0]["note"]) and each[0]["note"].startswith(bt.STORE_NOTE)
+    assert all(not isinstance(value, (dict, list)) for value in combined.values())
+    # the store's own index is the one benchmark a replay of it can have
+    assert {"benchmark_nifty_50_cagr", "benchmark_nifty_50_max_drawdown_daily"} <= each[1].keys()
+
+    capsys.readouterr()
+    assert bt.main(["compare", "two", "two-wed"]) == 0
+    printed = capsys.readouterr().out
+    lines = printed.splitlines()
+    assert lines[0].startswith("two: Not a result yet") and lines[1].startswith("two-wed: Not a result yet")
+    assert bt.SUMMARY_NOTE not in printed and "Not made the same way" not in printed  # neither is of the cache
+    rows = {line.split()[0]: line.split()[1:] for line in lines[2:] if line and not line.startswith(" ")}
+    assert rows["source"] == ["nse", "nse"] and rows["store"] == [store.name[:12]] * 2
+    assert rows["store_to"] == [T(34).isoformat()] * 2 and rows["scheme_fall"] == ["10.0000"] * 2
+    assert rows["gaps"] == ["0", "0"] and rows["weekday"] == ["mon,wed", "wed"]
+
+
+def test_a_range_with_a_day_that_is_neither_a_session_nor_a_holiday_is_refused_unless_told_to_go_ahead(
+    trends, command, make_settings, tmp_path, caplog
+):
+    """ADR-039, "One calendar, and a refusal": the replay's own range, warm-up included, and no day outside it."""
+    _, whole = trends
+    dates = WEDNESDAYS
+    span = ["--from", T(0).isoformat(), "--to", T(32).isoformat()]
+
+    # a day long before the warm-up and a day after the last run date: neither is in the range, and neither stops it
+    outside = tmp_path / "outside"
+    serve_trends(outside, early=EARLY, no_bundle={33})
+    store = trends_store(outside, start=EARLY, allow_gaps=True)
+    assert store.gaps(store.last) == [EARLY, T(33)] and store.first == EARLY
+    status, settings = command(outside, *span, "--label", "whole")
+    assert status == 0
+    summary = summary_of(settings, "whole")
+    assert summary["gaps"] == 0 and "gap_days" not in summary and summary["store"] != whole.name
+    direct = replayed(whole, settings, dates, tmp_path / "direct")  # and it replays as the store with every day does
+    assert direct["trades"]
+    for name in TABLES:
+        assert (result(settings, "whole") / name).read_bytes() == (tmp_path / "direct" / name).read_bytes(), name
+
+    # a day in the warm-up of the first run date and days between two run dates: all are in it
+    inside = tmp_path / "inside"
+    serve_trends(inside, early=EARLY, no_bundle={3, 20, 31, 33})
+    store = trends_store(inside, start=EARLY, allow_gaps=True)
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(inside, *span, "--label", "holed", runs_dir=tmp_path / "holed")
+    assert status == 1 and not Path(settings.runs_dir).exists()  # refused before anything is written
+    since, _ = window(5 + 60, T(6))  # the regime's window is the widest a run date reads: 65 candles, 140 days
+    assert EARLY < since == date(2021, 8, 24)
+    assert f"3 days from {since} to {T(32)} that are neither a session nor a holiday: " in caplog.text
+    assert f"holiday: {T(3)}, {T(20)}, {T(31)}. `nse_history fetch` asks for them again" in caplog.text
+    assert EARLY.isoformat() not in caplog.text and T(33).isoformat() not in caplog.text
+    assert "--allow-gaps replays over them" in caplog.text
+
+    status, settings = command(inside, *span, "--label", "holed", "--allow-gaps", runs_dir=tmp_path / "holed")
+    assert status == 0
+    summary = summary_of(settings, "holed")  # the Wednesdays all: none of the three is one
+    assert (summary["gaps"], summary["gap_days"]) == (3, f"{T(3)}, {T(20)}, {T(31)}")
+    marked = [row["date"] for row in read_table(result(settings, "holed") / "equity_daily.csv")]
+    assert T(20).isoformat() not in marked and T(21).isoformat() in marked  # no session, so no mark of it
+
+    # each weekday's range is its own, and their combined summary names every day that was a gap in any
+    status, settings = command(
+        inside, *span, "--label", "each", "--weekdays", "0,2", "--allow-gaps", runs_dir=tmp_path / "each"
+    )
+    assert status == 0
+    # a session fewer before it, so the regime is first judged a day later; the Monday with none is run on the Tuesday
+    mondays = [T(n) for n in (10, 15, 21, 25, 30)]
+    monday, wednesday = summary_of(settings, "each-mon", mondays), summary_of(settings, "each-wed")
+    assert (monday["gaps"], monday["gap_days"]) == (2, f"{T(3)}, {T(20)}")  # its last run date is before the third
+    assert (wednesday["gaps"], wednesday["gap_days"]) == (3, f"{T(3)}, {T(20)}, {T(31)}")
+    combined = summary_of(settings, "each", [dates[0], dates[-1]])
+    assert (combined["gaps"], combined["gap_days"]) == (3, f"{T(3)}, {T(20)}, {T(31)}")
+
+    # the replay itself refuses, whoever assembles it
+    params = dataclasses.replace(StrategyParams.from_settings(settings), **SHORT)
+    made = bt.over_store(store, settings, params, dates, "direct", cash=1_000_000.0)
+    with pytest.raises(ValueError, match="neither a session nor a holiday"):
+        bt.simulate(made, tmp_path / "refused")
+    assert not (tmp_path / "refused").exists()
+    assert bt.gaps_in(dataclasses.replace(made, allow_gaps=True)) == [T(3), T(20), T(31)]
+    assert bt.gaps_in(dataclasses.replace(made, allow_gaps=True, dates=dates[:2])) == [T(3)]  # to its last run date
+    assert dataclasses.replace(made, allow_gaps=True).allow_gaps and not made.allow_gaps  # refused unless asked
+
+    # more days than a line can name: the first twenty, and how many more
+    many = tmp_path / "many"
+    serve_trends(many, no_bundle=set(range(8, 30)))
+    trends_store(many, allow_gaps=True)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(many, *span, "--label", "many", runs_dir=tmp_path / "many-runs")
+    assert status == 1 and f"22 days from {since} to {T(32)}" in caplog.text
+    assert f"{T(8)}, {T(9)}, " in caplog.text and f", {T(27)} and 2 more. `nse_history fetch`" in caplog.text
+    assert T(28).isoformat() not in caplog.text
+
+
+def test_the_scheme_fall_is_the_stores_and_both_options_are_refused_over_the_cache(trends, command, caplog):
+    files_dir, _ = trends
+    one = ["--from", T(7).isoformat(), "--to", T(7).isoformat()]
+
+    for asked, read_with in (("3", 3.0), ("off", "off"), ("0", 0.0)):
+        status, settings = command(files_dir, *one, "--label", f"fall-{asked}", "--scheme-fall", asked)
+        assert status == 0
+        assert summary_of(settings, f"fall-{asked}", [T(7)])["scheme_fall"] == read_with
+    # the other options of a replay reach one of a store as they reach one of the cache
+    old = ["--fill", "close", "--locked", "fill", "--slippage", "flat"]
+    status, settings = command(files_dir, *one, "--label", "old", *old)
+    summary = summary_of(settings, "old", [T(7)])
+    assert status == 0 and (summary["fill"], summary["locked"], summary["slippage"]) == ("close", "fill", "flat")
+    assert (summary["source"], summary["scheme_fall"]) == ("nse", 10.0)
+    for bad in ("100", "-1", "ten", "nan", ""):
+        with pytest.raises(SystemExit):
+            command(files_dir, *one, "--label", "bad", "--scheme-fall", bad)
+
+    for option in (["--scheme-fall", "3"], ["--scheme-fall", "off"], ["--allow-gaps"]):
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+            status, settings = command(files_dir, *one, "--label", "kite", *option, source="kite")
+        assert status == 1 and "are of --source nse" in caplog.text
+        assert not result(settings, "kite", [T(7)]).exists()
+
+
+def test_the_command_says_what_stops_it_before_it_writes_anything(trends, command, tmp_path, caplog):
+    files_dir, _ = trends
+    one = ["--from", T(7).isoformat(), "--to", T(7).isoformat(), "--label", "x"]
+
+    def refused(*options: str, files_dir: Path = files_dir, **settings) -> str:
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+            status, made = command(files_dir, *one, *options, **settings)
+        assert status == 1 and not Path(made.runs_dir).exists()
+        return caplog.text
+
+    assert "holds no store: run `python -m stocks_on_the_move.nse_history build` first" in refused(
+        files_dir=tmp_path / "nothing"
+    )
+    # a store of another builder, or one whose file is not the manifest's: the reader's own words
+    other = tmp_path / "other"
+    shutil.copytree(files_dir / "store", other / "store")
+    manifest = json.loads((other / "store" / "manifest.json").read_text())
+    (other / "store" / "manifest.json").write_text(json.dumps({**manifest, "builder": nh.BUILDER_VERSION + 1}))
+    assert "build again" in refused(files_dir=other)
+    # the store holds one index, and the regime of its replay is judged on that one
+    assert "holds the NIFTY 50 and no other index: INDEX_SYMBOL is 'NIFTY 500'" in refused(index_symbol="NIFTY 500")
+    said = refused("--benchmark", "NIFTY MIDCAP 150")
+    assert "the store holds no candle of the benchmark 'NIFTY MIDCAP 150'" in said and "holds one index" in said
+    assert "warm" not in said  # nothing of the cache is the way to it
+    assert "buy nothing: pass --cash" in refused("--cash", "0")
+    said = refused("--from", T(0).isoformat(), "--to", T(6).isoformat())
+    assert f"no run dates between {T(5)} and {T(6)}" in said and f"the store's sessions are {T(0)} to {T(34)}" in said
+    assert "the regime needs 40" in refused("--set", "regime_ma_period=40")
+
+
+def test_a_store_that_ends_on_a_holiday_is_named_with_the_last_session_it_holds(trends, command, tmp_path):
+    files_dir, whole = trends
+    cut_dir = tmp_path / "files"
+    shutil.copytree(files_dir, cut_dir, ignore=shutil.ignore_patterns("store"))
+    sunday = T(29) + timedelta(days=2)
+    cut = trends_store(cut_dir, sunday)
+    assert cut.last == sunday and cut.sessions(sunday)[-1] == T(29)
+
+    status, settings = command(cut_dir, "--label", "cut")
+    assert status == 0
+    summary = summary_of(settings, "cut", WEDNESDAYS[:-1])  # as far as the store lets it
+    assert (summary["store"], summary["store_to"], summary["to"]) == (cut.name, T(29).isoformat(), T(27).isoformat())
+    assert cut.name != whole.name
+
+
+def test_a_candle_file_that_is_not_the_manifests_stops_the_replay_and_no_result_is_written(
+    trends, command, tmp_path, caplog
+):
+    files_dir, store = trends
+    changed = tmp_path / "changed"
+    shutil.copytree(files_dir / "store", changed / "store")
+    steady = files.named(store, "STEADY", T(34))
+    with (changed / "store" / "candles" / f"{steady}.csv").open("a") as f:
+        f.write("\n")
+
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(changed, "--label", "changed")
+    assert status == 1 and "changed: stopped, and no result is written" in caplog.text and "build again" in caplog.text
+    assert not (result(settings, "changed") / "summary.json").exists()
+
+
+def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_does_not_say_as_the_cache():
+    made = {"fill": "open", "locked": "refuse", "slippage": "tiered", "slippage_scale": 1.0, "charges": "flat"}
+    said = {**made, "weekday": "wed", "measured_from": "starting_cash", "from": "2022-01-12", "to": "2022-02-16"}
+    kite = {**said, "label": "kite", "weeks": 6, "cagr": 0.1, "note": bt.summary_note(bt.DEFAULT_CONVENTIONS)}
+    nse = {
+        **said,
+        "label": "nse",
+        "weeks": 6,
+        "cagr": 0.2,
+        "note": bt.summary_note(bt.DEFAULT_CONVENTIONS, caveat=bt.STORE_NOTE),
+        "source": "nse",
+        "store": "b750fa22c18c" + "0" * 52,
+        "store_to": "2022-02-18",
+        "scheme_fall": 10.0,
+        "gaps": 0,
+    }
+    old = {"label": "old", "from": "2021-01-06", "to": "2026-09-09", "weeks": 296, "cagr": 0.21}  # before ADR-038
+
+    # a summary written after ADR-038 and before this one names no source: it is of the cache, and says how it was made
+    assert bt.made_how(kite)["source"] == bt.made_how(old)["source"] == "kite"
+    assert bt.made_differently([kite, {**kite, "source": "kite"}]) == []
+    assert bt.made_differently([kite, nse]) == ["source", "store", "scheme_fall"]
+    line = bt.differently_line([kite, nse])
+    assert line is not None and "differ in source, store, scheme_fall." in line and "before ADR-038" not in line
+    line = bt.differently_line([old, nse])
+    assert line is not None and "measured_from, source" in line and "before ADR-038" in line
+    # two replays of stores are made alike when the store and the scheme fall are the same
+    assert bt.differently_line([nse, {**nse, "label": "again", "store_to": "2022-02-17", "gaps": 3}]) is None
+    assert bt.made_differently([nse, {**nse, "store": "f" * 64}]) == ["store"]
+    assert bt.made_differently([nse, {**nse, "scheme_fall": "off"}]) == ["scheme_fall"]
+    assert bt.made_differently([nse, {**nse, "scheme_fall": 3.0}]) == ["scheme_fall"]
+
+    rows = {r.split()[0]: r.split()[1:] for r in bt.compare_table([kite, nse]).splitlines()[1:]}
+    assert rows["source"] == ["kite", "nse"] and rows["store"] == ["-", "b750fa22c18c"]
+    assert rows["store_to"] == ["-", "2022-02-18"] and rows["scheme_fall"] == ["-", "10.0000"]
+    assert rows["gaps"] == ["-", "0"] and list(rows).index("source") < list(rows).index("cagr")
+    alone = {r.split()[0]: r.split()[1:] for r in bt.compare_table([kite, old]).splitlines()[1:]}
+    assert alone["source"] == ["kite", "kite"] and not alone.keys() & {"store", "store_to", "scheme_fall", "gaps"}
+
+    # each summary is printed under its own note: a replay of a store is not read under the cache's caveat
+    assert bt.notes([kite, {**kite, "label": "again"}]) == [kite["note"]]
+    again = {**kite, "label": "again"}  # and one with no note at all is read under the cache's caveat
+    assert bt.notes([kite, nse, again, old]) == [
+        f"kite, again: {kite['note']}",
+        f"nse: {nse['note']}",
+        f"old: {bt.SUMMARY_NOTE}",
+    ]
+    assert kite["note"].startswith(bt.SUMMARY_NOTE) and nse["note"].startswith(bt.STORE_NOTE)

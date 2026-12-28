@@ -1,4 +1,4 @@
-"""Replay the weekly pipeline over the candle cache with the live rules (ADR-023, ADR-038).
+"""Replay the weekly pipeline over the candle cache, or a store of NSE's daily files, with the live rules.
 
 Three commands behind ``python -m stocks_on_the_move.backtest``:
 
@@ -21,13 +21,23 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   convention back; ``--cash`` sets the money the replay starts with;
   ``--weekdays 0,1,2,3,4`` replays each weekday under its own label and
   combines them; ``--benchmark NAME`` measures an index over the same dates.
+  ``--source nse`` replays the store ``nse_history build`` made of NSE's
+  daily files in place of the cache, and reads nothing of the cache: each
+  run date ranks the companies that traded in the five sessions before it,
+  under the names of that date, and the regime index is NSE's own. It
+  refuses a range with a day that is neither a session nor a holiday unless
+  ``--allow-gaps`` says to go ahead, and ``--scheme-fall`` says how far an
+  open must fall for a scheme to be paid for.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
-The universe is today's constituents over the whole range, with no company
-that has since been delisted (ADR-039 is about that). The fill conventions
-are assumptions, and the summary names the ones it was made with: the
-numbers compare variants, they do not predict live returns.
+ADR-023 is the harness, ADR-038 its fills and marks, ADR-039 the store. Over
+the cache the universe is today's constituents over the whole range, with no
+company that has since been delisted. Over a store it is each date's own,
+and until the account between two runs is built (ADR-039, step 6) a summary
+is no result: its note says so. The fill conventions are assumptions, and
+the summary names the ones it was made with: the numbers compare variants,
+they do not predict live returns.
 """
 
 from __future__ import annotations
@@ -77,9 +87,9 @@ SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole ra
 # What a replay over a store of NSE's daily files says until the account between two runs is built (ADR-039, step 6).
 STORE_NOTE = (
     "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
-    "before it. A holding keeps its share count through a split, a bonus, a rights issue and a demerger, so its "
-    "value is wrong from that day on, and a share that stops trading is held at its last close for good. "
-    "Quote no figure of this summary."
+    "before it. A holding keeps its share count through a split, a consolidation and a bonus, so its value is "
+    "wrong from that day on; it is paid nothing for a rights issue or a demerger; and a share that stops trading "
+    "is held at its last close for good. Quote no figure of this summary."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
@@ -344,6 +354,7 @@ class ReplayCandles:
 
 # ── the same, read from a store built of NSE's daily files (ADR-039) ─────
 INDEX_TOKEN = -1  # the NIFTY 50 of a store: a company's id is 1 or more, and 0 is the pipeline's "no token"
+STORE_INDEX = "NIFTY 50"  # the one index a store holds, as Kite names it
 RANKED_WITHIN = 5  # a company is ranked on a date when it traded in this many sessions before it
 CANDLE_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
 
@@ -814,12 +825,22 @@ class Backtest:
     # A store of NSE's daily files (ADR-039). With one, ``candles`` reads it, each run date has its own
     # instruments and universe, and ``instruments`` holds the regime index alone.
     store: nse_history.Store | None = None
+    allow_gaps: bool = False  # over a store: replay a range that holds a day that is neither a session nor a holiday
 
 
 def over_store(
     store: nse_history.Store, settings: Settings, params: StrategyParams, dates: Sequence[date], label: str, **more: Any
 ) -> Backtest:
-    """A replay over a store of NSE's daily files, with a reader of its own (ADR-039, "The replay")."""
+    """A replay over a store of NSE's daily files, with a reader of its own (ADR-039, "The replay").
+
+    The store holds one index, and the regime is judged on it under whatever name the settings give:
+    a setting that names another index is refused, since the replay would not be of the rule it states.
+    """
+    if settings.index_symbol != STORE_INDEX:
+        raise ValueError(
+            f"a store of NSE's daily files holds the {STORE_INDEX} and no other index: INDEX_SYMBOL is "
+            f"{settings.index_symbol!r}, and its replay cannot judge the regime on that"
+        )
     return Backtest(
         settings, params, frozenset(), (store_index(settings),), StoreCandles(store), dates, label, store=store, **more
     )
@@ -913,14 +934,37 @@ def starting_cash(bt: Backtest) -> float:
     return cash
 
 
+def gaps_in(bt: Backtest) -> list[date]:
+    """The days of a store's replay that are neither a session nor a holiday (ADR-039, "One calendar, and a refusal").
+
+    Its own range, warm-up included: from the first day of the widest window the first run date reads
+    to the last run date. A day after that is no part of it, so a store that ends on the last run date
+    and one that goes on say the same. Raises when there is one and the replay was not told to go
+    ahead: the index has a hole on that day. A replay of the cache has no calendar, and none.
+    """
+    if bt.store is None:
+        return []
+    since, _ = window(max(bt.params.history_days, bt.params.regime_history_days), bt.dates[0] - timedelta(days=1))
+    days = bt.store.gaps(bt.dates[-1], since=since)
+    if days and not bt.allow_gaps:
+        named = ", ".join(day.isoformat() for day in days[: nse_history.LISTED])
+        more = f" and {len(days) - nse_history.LISTED} more" if len(days) > nse_history.LISTED else ""
+        raise ValueError(
+            f"the store holds {len(days)} days from {since} to {bt.dates[-1]} that are neither a session nor a "
+            f"holiday: {named}{more}. `nse_history fetch` asks for them again; --allow-gaps replays over them"
+        )
+    return days
+
+
 def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     """Replay every run date, write the seven output files, return the summary.
 
     The account is marked at every session's close from the first run date to the last; the weekly
     files hold the marks of the run dates. A replay that would start with no cash raises before it
-    writes anything.
+    writes anything, and so does one over a store whose range holds a gap it was not told to cross.
     """
     cash = starting_cash(bt)
+    gaps_in(bt)
     for name in bt.benchmarks:
         benchmark_start(bt, name)  # a benchmark the cache cannot price stops the replay here, not after it
     conventions = bt.conventions
@@ -1042,6 +1086,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "from": bt.dates[0].isoformat(),
                 "to": bt.dates[-1].isoformat(),
                 "run_dates": len(bt.dates),
+                "source": "kite" if bt.store is None else "nse",
                 "universe_size": len(bt.universe) if bt.store is None else None,  # a store's is each date's own
                 "cash": cash,
                 "conventions": dataclasses.asdict(conventions),
@@ -1060,9 +1105,14 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
 
 
 def made_with(bt: Backtest) -> dict[str, Any]:
-    """How a summary was made, as fields of it: a summary without them was written before ADR-038."""
+    """How a summary was made, as fields of it: a summary without them was written before ADR-038.
+
+    And what it was made from (ADR-039): the Kite cache, or a store of NSE's daily files. A store is
+    named by the digest of its manifest, with the last session it holds, the scheme fall its candles
+    were read with, and the days of the replay's range that were neither a session nor a holiday.
+    """
     c = bt.conventions
-    return {
+    made: dict[str, Any] = {
         "fill": c.fill,
         "locked": c.locked,
         "slippage": c.slippage,
@@ -1070,7 +1120,17 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         "charges": charges.label(bt.settings),  # flat, or the schedule and the day its rates were read (ADR-040)
         "weekday": WEEKDAYS[bt.settings.trading_weekday],
         "measured_from": "starting_cash",  # where the return and the falls start; "first_mark" before ADR-038
+        "source": "kite" if bt.store is None else "nse",
     }
+    if bt.store is not None:
+        days = gaps_in(bt)
+        made["store"] = bt.store.name
+        made["store_to"] = bt.store.sessions(bt.store.last)[-1].isoformat()
+        made["scheme_fall"] = "off" if bt.store.scheme_fall is None else bt.store.scheme_fall
+        made["gaps"] = len(days)
+        if days:
+            made["gap_days"] = ", ".join(day.isoformat() for day in days)
+    return made
 
 
 # What a summary written before ADR-038 is read as: it says none of this.
@@ -1085,15 +1145,24 @@ BEFORE_ADR_038: dict[str, Any] = {
 }
 
 
+# What a summary that names no source is read as (ADR-039): a replay of the Kite cache, which has no store.
+BEFORE_ADR_039: dict[str, Any] = {"source": "kite", "store": None, "scheme_fall": None}
+MADE: dict[str, Any] = {**BEFORE_ADR_038, **BEFORE_ADR_039}
+# What a replay of a store says of it, as the rows a table shows where a summary has them. The last session and
+# the gaps are not among ``MADE``: they follow from the store and the range, which have their rows.
+STORE_ROWS = ["store", "store_to", "scheme_fall", "gaps"]
+STORE_SHOWN = 12  # the characters of a store's digest a table of the terminal shows; the summary holds it whole
+
+
 def made_how(summary: Mapping[str, Any]) -> dict[str, Any]:
-    """How the summary says it was made, with what an older one is read as where it does not say."""
-    return {name: summary.get(name, default) for name, default in BEFORE_ADR_038.items()}
+    """How the summary says it was made and from what, with what an older one is read as where it does not say."""
+    return {name: summary.get(name, default) for name, default in MADE.items()}
 
 
 def made_differently(summaries: Sequence[Mapping[str, Any]]) -> list[str]:
     """The conventions the summaries do not share. The weekday is not one: it is a replay's own, and has its row."""
     made = [made_how(s) for s in summaries]
-    return [name for name in BEFORE_ADR_038 if name != "weekday" and len({m[name] for m in made}) > 1]
+    return [name for name in MADE if name != "weekday" and len({m[name] for m in made}) > 1]
 
 
 def differently_line(summaries: Sequence[Mapping[str, Any]]) -> str | None:
@@ -1102,7 +1171,7 @@ def differently_line(summaries: Sequence[Mapping[str, Any]]) -> str | None:
     if not differ:
         return None
     line = f"Not made the same way: these summaries differ in {', '.join(differ)}. Read those rows before the numbers."
-    if any(name not in s for s in summaries for name in differ):
+    if any(name not in s for s in summaries for name in differ if name in BEFORE_ADR_038):
         line += (
             " A summary written before ADR-038 does not say, and is read as close fills, locked days filled,"
             " flat slippage, flat charges and a return measured from the first mark."
@@ -1120,6 +1189,11 @@ def benchmark_start(bt: Backtest, name: str) -> tuple[int, float]:
     bar = bt.candles.bar_on(inst.token, bt.dates[0]) if inst is not None else None
     start = bar[0 if bt.conventions.fill == "open" else 3] if bar is not None else None
     if inst is None or start is None or not start > 0:
+        if bt.store is not None:
+            raise ValueError(
+                f"the store holds no candle of the benchmark {name!r} on {bt.dates[0]}: a store of NSE's daily "
+                f"files holds one index, {bt.settings.index_symbol!r}, and no other can be measured beside its replay"
+            )
         raise ValueError(
             f"the cache holds no candle of the benchmark {name!r} on {bt.dates[0]}: "
             f"`warm --index {name!r}` fetches it, as far back as Kite serves it"
@@ -1183,7 +1257,24 @@ def combine(label: str, summaries: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "largest_position_weekday": largest["weekday"],
         **{name: first[name] for name in BEFORE_ADR_038 if name != "weekday"},
         "weekday": ",".join(s["weekday"] for s in summaries),
+        **made_from(summaries),
     }
+
+
+def made_from(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What the replays of one command were made from, for their combined summary (ADR-039).
+
+    They share a source, and under ``nse`` one store read with one scheme fall. Their ranges differ by
+    days, so the gaps are every day that was one in any of them.
+    """
+    first = summaries[0]
+    made = {name: first[name] for name in (*BEFORE_ADR_039, "store_to") if name in first}
+    if "gaps" in first:
+        days = sorted({day for s in summaries for day in str(s.get("gap_days", "")).split(", ") if day})
+        made["gaps"] = len(days)
+        if days:
+            made["gap_days"] = ", ".join(days)
+    return made
 
 
 REPLAY_FILES = ("equity.csv", "equity_daily.csv", "weekly.csv", "trades.csv", "refusals.csv", "params.json")
@@ -1332,12 +1423,27 @@ OPTIONAL_FIELDS = [
 ]
 
 
+def notes(summaries: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Each distinct note of the summaries, with the labels that carry it where there is more than one.
+
+    A summary's own note says what it is: a replay of the cache, or of a store that is no result yet
+    (ADR-039). One with no note is read as a replay of the cache.
+    """
+    grouped: dict[str, list[str]] = {}
+    for s in summaries:
+        grouped.setdefault(str(s.get("note") or SUMMARY_NOTE), []).append(str(s["label"]))
+    if len(grouped) == 1:
+        return list(grouped)
+    return [f"{', '.join(labels)}: {note}" for note, labels in grouped.items()]
+
+
 def compare_table(summaries: Sequence[dict[str, Any]]) -> str:
     """The summaries side by side: how each was made, then its numbers; a dash where a summary has no such field."""
     labels = [str(s["label"]) for s in summaries]
     width = max(24, *(len(label) + 2 for label in labels))
     present = {name for s in summaries for name in s}
-    fields = ["from", "to", "weeks", *BEFORE_ADR_038, *COMPARE_FIELDS]
+    fields = ["from", "to", "weeks", *BEFORE_ADR_038, "source", *(name for name in STORE_ROWS if name in present)]
+    fields += COMPARE_FIELDS
     fields += [name for name in OPTIONAL_FIELDS if name in present]
     fields += sorted(name for name in present if name.startswith("benchmark_"))
     first = max(24, *(len(name) + 2 for name in fields))
@@ -1345,8 +1451,10 @@ def compare_table(summaries: Sequence[dict[str, Any]]) -> str:
     for field_name in fields:
         cells = []
         for s in summaries:
-            value = made_how(s)[field_name] if field_name in BEFORE_ADR_038 else s.get(field_name)
+            value = made_how(s)[field_name] if field_name in MADE else s.get(field_name)
             text = "-" if value is None else f"{value:.4f}" if isinstance(value, float) else str(value)
+            if field_name == "store":
+                text = text[:STORE_SHOWN]
             cells.append(f"{text:>{width}}")
         lines.append(f"{field_name:<{first}}" + "".join(cells))
     return "\n".join(lines)
@@ -1402,13 +1510,37 @@ def _build(
     if cache is None:
         cache = load_cache(settings, benchmarks)
     params = parse_overrides(overrides, StrategyParams.from_settings(settings))
-    index_days = cache.index_days
+    dates = _dates(cache.index_days, settings, params, start, end, "cache")
+    return Backtest(
+        settings,
+        params,
+        cache.saved,
+        cache.instruments,
+        cache.candles,
+        dates,
+        label,
+        conventions,
+        cash,
+        tuple(benchmarks),
+    )
+
+
+def _dates(
+    index_days: Sequence[date], settings: Settings, params: StrategyParams, start: date, end: date, held_in: str
+) -> list[date]:
+    """The run dates of a replay: the settings' weekday from ``start`` to ``end``, or as far as the index lets it.
+
+    ``index_days`` are the regime index's, and ``held_in`` says where from, the cache or the store.
+    """
     earliest = first_feasible_date(index_days, params)
     if earliest is None:
-        raise ValueError(f"the cache holds {len(index_days)} index candles; the regime needs {params.regime_ma_period}")
+        raise ValueError(
+            f"the {held_in} holds {len(index_days)} index candles; the regime needs {params.regime_ma_period}"
+        )
     if start < earliest:
         logger.warning(
-            "The cache starts %s and the index needs %d candles before a run date; starting at %s, not %s",
+            "The %s starts %s and the index needs %d candles before a run date; starting at %s, not %s",
+            held_in,
             index_days[0],
             params.regime_ma_period,
             earliest,
@@ -1423,24 +1555,119 @@ def _build(
         )
     dates = run_dates(index_days, start, end, settings.trading_weekday)
     if not dates:
-        raise ValueError(f"no run dates between {start} and {end} with index candles; is the cache warm that far back?")
+        reach = (
+            "is the cache warm that far back?"
+            if held_in == "cache"
+            else f"the store's sessions are {index_days[0]} to {index_days[-1]}"
+        )
+        raise ValueError(f"no run dates between {start} and {end} with index candles; {reach}")
     weeks_in_range = (end - start).days // 7 + 1
     if len(dates) < weeks_in_range // 2:
         logger.warning(
-            "Only %d run dates over %d weeks; check TRADING_WEEKDAY and the cache", len(dates), weeks_in_range
+            "Only %d run dates over %d weeks; check TRADING_WEEKDAY and the %s", len(dates), weeks_in_range, held_in
         )
-    return Backtest(
+    return dates
+
+
+def open_store(settings: Settings, scheme_fall: float | None = nse_history.SCHEME_FALL) -> nse_history.Store:
+    """The store ``nse_history build`` wrote under ``NSE_FILES_DIR``, read with a replay's scheme fall."""
+    directory = Path(settings.nse_files_dir) / nse_history.STORE_DIR
+    if not (directory / nse_history.MANIFEST_FILE).exists():
+        raise FileNotFoundError(
+            f"{directory} holds no store: run `python -m stocks_on_the_move.nse_history build` first"
+        )
+    return nse_history.Store(directory, scheme_fall=scheme_fall)
+
+
+def _build_store(
+    settings: Settings,
+    store: nse_history.Store,
+    start: date,
+    end: date,
+    label: str,
+    overrides: Sequence[str],
+    conventions: Conventions = DEFAULT_CONVENTIONS,
+    cash: float | None = None,
+    benchmarks: Sequence[str] = (),
+    allow_gaps: bool = False,
+) -> Backtest:
+    """One replay over a store: the settings' weekday from ``start`` to ``end``, or as far as the store lets it.
+
+    The run dates are sessions of the store, the first one late enough for its own index to judge the
+    regime. Nothing is read of the Kite cache (ADR-039, "The replay").
+    """
+    params = parse_overrides(overrides, StrategyParams.from_settings(settings))
+    dates = _dates(store.sessions(store.last), settings, params, start, end, "store")
+    return over_store(
+        store,
         settings,
         params,
-        cache.saved,
-        cache.instruments,
-        cache.candles,
         dates,
         label,
-        conventions,
-        cash,
-        tuple(benchmarks),
+        conventions=conventions,
+        cash=cash,
+        benchmarks=tuple(benchmarks),
+        allow_gaps=allow_gaps,
     )
+
+
+def _assemble(settings: Settings, args: argparse.Namespace) -> list[Backtest]:
+    """Every replay of one ``run`` command, built and checked before one is written. Raises what stops it.
+
+    One replay, or one for each of ``--weekdays``. They share what they read: the cache, or one store.
+    """
+    conventions = Conventions(args.fill, args.locked, args.slippage, args.slippage_scale)
+    if args.source == "nse":
+        asked = args.scheme_fall  # not given, a percentage, or off
+        store = open_store(settings, nse_history.SCHEME_FALL if asked is None else None if asked == "off" else asked)
+
+        def build(its: Settings, label: str) -> Backtest:
+            return _build_store(
+                its,
+                store,
+                args.start,
+                args.end,
+                label,
+                args.set,
+                conventions,
+                args.cash,
+                args.benchmark,
+                args.allow_gaps,
+            )
+    else:
+        if args.scheme_fall is not None or args.allow_gaps:
+            raise ValueError(
+                "--scheme-fall and --allow-gaps are of --source nse: a replay of the Kite cache reads no scheme "
+                "record, and has no calendar to find a gap in"
+            )
+        cache = load_cache(settings, args.benchmark)
+
+        def build(its: Settings, label: str) -> Backtest:
+            return _build(its, args.start, args.end, label, args.set, conventions, args.cash, args.benchmark, cache)
+
+    replays = []
+    for weekday in args.weekdays or [None]:
+        its = settings if weekday is None else _changed(settings, trading_weekday=weekday)
+        bt = build(its, args.label if weekday is None else f"{args.label}-{WEEKDAYS[weekday]}")
+        starting_cash(bt)  # none to start with: stop here, before anything is written
+        gaps_in(bt)
+        for name in bt.benchmarks:
+            benchmark_start(bt, name)
+        replays.append(bt)
+    return replays
+
+
+def _scheme_fall(text: str) -> float | Literal["off"]:
+    """``--scheme-fall``: a percentage from 0 up to 100, or ``off`` for no scheme at all."""
+    if text == "off":
+        return "off"
+    try:
+        fall = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is neither a percentage nor off") from None
+    if not 0 <= fall < 100:
+        raise argparse.ArgumentTypeError(f"{text!r}: a scheme fall is a percentage from 0 up to 100, or off")
+    return fall
 
 
 def _weekdays(text: str) -> list[int]:
@@ -1470,7 +1697,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     warm.add_argument(
         "--index", action="append", default=[], metavar="NAME", help="also fetch this index, for run --benchmark"
     )
-    runp = sub.add_parser("run", help="replay the pipeline over the cache and write a labelled result")
+    runp = sub.add_parser("run", help="replay the pipeline over the cache or a store and write a labelled result")
     runp.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="first run date, YYYY-MM-DD")
     runp.add_argument("--to", dest="end", type=date.fromisoformat, required=True, help="last run date, YYYY-MM-DD")
     runp.add_argument("--label", default="baseline", help="name of this variant (default baseline)")
@@ -1510,7 +1737,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="NAME",
-        help="an index in the cache to measure over the same dates (a price index: no dividends); repeatable",
+        help="an index to measure over the same dates (a price index: no dividends); repeatable. One in the cache, "
+        "or under --source nse the store's own index and no other",
+    )
+    runp.add_argument(
+        "--source",
+        choices=("kite", "nse"),
+        default="kite",
+        help="what to replay: the Kite candle cache (default), or the store `nse_history build` made of NSE's files",
+    )
+    runp.add_argument(
+        "--scheme-fall",
+        type=_scheme_fall,
+        default=None,
+        metavar="N|off",
+        help="under --source nse: pay for a scheme whose open fell more than N per cent (default 10), or for none",
+    )
+    runp.add_argument(
+        "--allow-gaps",
+        action="store_true",
+        help="under --source nse: replay a range that holds a day that is neither a session nor a holiday",
     )
     comp = sub.add_parser("compare", help="print the summaries of labelled runs side by side")
     comp.add_argument("labels", nargs="+")
@@ -1550,18 +1796,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run":
         try:
-            conventions = Conventions(args.fill, args.locked, args.slippage, args.slippage_scale)
-            cache = load_cache(settings, args.benchmark)
-            replays = []
-            for weekday in args.weekdays or [None]:  # every replay is built before one is written
-                its = settings if weekday is None else _changed(settings, trading_weekday=weekday)
-                label = args.label if weekday is None else f"{args.label}-{WEEKDAYS[weekday]}"
-                bt = _build(its, args.start, args.end, label, args.set, conventions, args.cash, args.benchmark, cache)
-                starting_cash(bt)  # none to start with: stop here, before anything is written
-                for name in bt.benchmarks:
-                    benchmark_start(bt, name)
-                replays.append(bt)
-        except (FileNotFoundError, ValueError) as exc:
+            replays = _assemble(settings, args)  # every replay is built before one is written
+        except (FileNotFoundError, ValueError, nse_history.Unreadable) as exc:
             logger.error("%s", exc)
             return 1
         summaries = []
@@ -1570,7 +1806,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.info(
                 "Replaying %d run dates from %s to %s into %s", len(bt.dates), bt.dates[0], bt.dates[-1], out_dir
             )
-            summaries.append(simulate(bt, out_dir))
+            try:
+                summaries.append(simulate(bt, out_dir))
+            except nse_history.Unreadable as exc:  # a candle file is read when a date first asks for it
+                logger.error("%s: stopped, and no result is written: %s", bt.label, exc)
+                return 1
         if args.weekdays:
             combined = combine(args.label, summaries)
             write_combined(result_dir(settings, combined["from"], combined["to"], args.label), combined)
@@ -1586,7 +1826,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         except FileNotFoundError as exc:
             logger.error("%s", exc)
             return 1
-    print(SUMMARY_NOTE)
+    for note in notes(summaries):
+        print(note)
     line = differently_line(summaries)
     if line:
         print(line)

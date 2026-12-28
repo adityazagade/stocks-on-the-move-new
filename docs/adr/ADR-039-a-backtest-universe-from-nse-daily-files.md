@@ -866,9 +866,8 @@ after that morning's orders.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, after three reviews and the
-owner's answers to the twelve questions in Notes. Steps 1 and 2 of
-eight are done, and the first part of step 3. The ADR stays Accepted
-until step 8.
+owner's answers to the twelve questions in Notes. Steps 1 to 5 of
+eight are built. The ADR stays Accepted until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -2185,8 +2184,9 @@ owner's clarification covers the first.
   median. A share that has missed more than that is short of
   history, ranked or not, in the replay and in the weekly run
   alike. Its exit is `unranked:history`.
-- **If it trades again on a run date**, the exit fills at that
-  open.
+- **If it trades again on a run date**, the exit is an order like
+  any other. It fills at that open, unless the day is locked
+  against a sale. No sale is forced.
 - **A sale for the five sessions alone** is then of a share away
   for six sessions or more, and no more than the window spares,
   that is back on a run date. The weekly run would not make it:
@@ -2204,6 +2204,13 @@ owner's clarification covers the first.
 - **A position that no instrument of its date names stops the
   replay.** None should exist. The cache's replay marks such a
   name at nothing, and says nothing.
+
+The owner accepted both on 2026-12-28, and with them the sale of
+a share that is back, with one clarification. That sale is the
+run's own `unranked` exit and nothing more: an order under the
+executor's usual refusals. No sale is to be forced. It stays
+open for step 6, since it can differ from what the weekly run
+does.
 
 **The plan's test, and what it runs on.** The plan asks that
 every cut of step 4 replay as the whole store does. Step 4's
@@ -2269,6 +2276,109 @@ into this part one at a time each fail a test. One passed at
 first: nothing held the universe size a cache replay writes,
 and a test now does. A twenty-ninth was the same program and
 was left out.
+
+**Step 5, third part: the command.** `backtest run --source nse`
+replays the store under `NSE_FILES_DIR`. The default stays
+`kite`.
+
+- **One store for a command.** It is opened once, with the scheme
+  fall asked for, and the replays of `--weekdays` share it. The
+  cache is not read: in the test its directory does not exist,
+  before the run or after it.
+- **The run dates are the store's sessions**: the settings'
+  weekday, from the first date the store's own index can judge
+  the regime on. `--set`, the fill conventions, `--cash` and
+  `--weekdays` reach a store's replay as they reach the cache's.
+- **A range with a gap is refused, by the replay itself.** Its
+  own range runs from the first day of the widest window the
+  first run date reads to the last run date. That window is the
+  regime's: 260 candles asked for, 390 days of the calendar. The
+  refusal names the days, twenty at most, and says how many
+  more. `--allow-gaps` goes ahead.
+- **A day outside that range is none of the replay's.** A gap
+  after the last run date neither refuses nor is counted. So a
+  store that ends on the last run date and a longer one say the
+  same, which the plan's test asks of everything else.
+- **`Store.gaps` is the reader's new question**: the days up to
+  a date that are neither a session nor a holiday. The builder
+  is untouched and its version is still 3, so the owner's store
+  keeps its name.
+- **`--scheme-fall`** takes a percentage from 0 up to 100, or
+  `off`, and is given to the store's reader. Today it changes
+  the candles the rules read. A scheme's cash is step 6's.
+- **The summary's fields.** Every summary gains `source`. Under
+  `nse` it also gains `store`, the digest of the manifest;
+  `store_to`, the last session the store holds; `scheme_fall`,
+  a number or `off`; and `gaps`, a count, with `gap_days` where
+  there is one. The three fields of the stopped-share rule wait
+  for step 6. `params.json` gains `source`.
+- **Both comparisons.** `source`, `store` and `scheme_fall` are
+  part of how a summary was made, in `backtest compare` and in
+  the console. A summary that names no source is read as
+  `kite`. Two that differ in one of the three are said not to be
+  made the same way. The sentence about a summary from before
+  ADR-038 is kept for that ADR's seven fields: a summary that
+  only names no source is not one. A test holds the console's
+  defaults equal to the harness's.
+- **A combined summary** keeps what its replays were made from,
+  and counts each day that was a gap in any of them.
+
+**Beyond the Decision's words, in this part.**
+
+- **Two fields for the store, and two for the gaps.** The
+  Decision gives `store` the digest and the last session, and
+  `gaps` whether `--allow-gaps` was needed and which days. A
+  summary's fields are plain values, so each became two.
+- **`compare` prints each summary's own note**, with its labels
+  where the notes differ. It printed the cache's caveat over
+  every summary, and under that a store's replay would be read
+  as a result.
+- **An option that does nothing is refused**: `--scheme-fall`
+  and `--allow-gaps` under `kite`, as ADR-038 refuses
+  `--slippage-scale` beside flat slippage.
+- **`INDEX_SYMBOL` must be NIFTY 50 under `nse`.** The store
+  holds that index alone. Under another name the regime would
+  be judged on an index the settings do not state.
+- **A benchmark is the store's own index, or none.** Another is
+  refused before anything is written, in words that do not send
+  the owner to `warm`.
+- **A store that is missing, of another builder, or changed
+  since it was built** ends the command with one line and
+  status 1. A candle file is read when a date first asks for
+  it, so a changed one can stop a replay midway. No result is
+  written for that replay.
+- **The table `run` prints still holds the return rows.** The
+  note leads, there, in `compare` and on both pages of the
+  console, and it says to quote no figure. The numbers stay in
+  `summary.json`: step 6 is measured against them.
+- **The terminal's table shows twelve characters of the
+  digest.** The summary holds it whole, and the console shows
+  it whole.
+- **The note is reworded.** It said a holding's value is wrong
+  through a rights issue and a demerger. There the share count
+  rightly stays, and what is missing is the cash.
+
+**On the owner's files.** One run of the command over the store
+`b750fa22…`: Wednesdays from 2010-10-20 to 2011-10-26, 54 run
+dates in 81 seconds, 14 of them the store's first read. Asked to
+start on 2010-01-04, it started on the first date the regime
+could be judged on. Its trades, refusals, daily marks and weekly
+rows are the first rows of the second part's replay, line for
+line: 409 trades, 74 refusals, 255 marks. `gaps` is 0. The cache
+directory it was pointed at was never made.
+
+**Deferred by the owner on 2026-12-28**, until step 6's account
+is built: any speed-up of the replay, and the reporting of
+returns.
+
+**Not this ADR's.** The harness's progress lines do not print
+under `python -m`: that fault of its logger is older than this
+ADR and needs one of its own. Warnings and refusals do print.
+
+Suite: 1,235 pass, ten of them new. Eighty-three faults put
+into this part one at a time each fail a test. One passed at
+first: nothing held that the console shows a store's field
+once, and a test now does.
 
 ## Notes
 

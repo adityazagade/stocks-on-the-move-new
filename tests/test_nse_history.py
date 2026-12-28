@@ -4326,6 +4326,27 @@ HISTORY_RECORDS = {
 }
 
 
+def test_a_store_names_the_days_that_are_neither_a_session_nor_a_holiday_up_to_the_day_asked(week):
+    """What a replay refuses a range for (ADR-039, "One calendar, and a refusal"). No day after the one asked."""
+    files_dir, days = week
+    assert nh.build(files_dir, days["session"], days["gold_only"], funds_before_isin=FUNDS, allow_gaps=True).written
+    whole = nh.Store(files_dir / "store")
+    gaps = [days["price_only"], days["damaged"], days["two_rows"]]  # missing, unreadable, unreadable
+
+    assert whole.gaps(days["gold_only"]) == whole.gaps(days["two_rows"]) == gaps  # a holiday is not one
+    assert whole.gaps(days["damaged"]) == gaps[:2] and whole.gaps(days["second"]) == []
+    assert whole.gaps(days["gold_only"], since=days["damaged"]) == gaps[1:]
+    assert whole.gaps(days["damaged"], since=days["damaged"]) == [days["damaged"]]
+    assert whole.gaps(days["gold_only"], since=days["saturday"]) == []
+    assert whole.sessions(days["gold_only"]) == [days["session"], days["second"]]  # and none of them is a session
+
+    assert nh.build(files_dir, days["session"], days["damaged"], funds_before_isin=FUNDS, allow_gaps=True).written
+    cut = nh.Store(files_dir / "store")  # a store that ends on a gap says what the longer one says up to it
+    assert cut.name != whole.name and cut.gaps(days["damaged"]) == gaps[:2]
+    with pytest.raises(nh.NotHeld, match="is outside the store"):
+        cut.gaps(days["two_rows"])
+
+
 def serve_history(files_dir: Path, archive: FakeArchive, sleeps: list[float]) -> list[date]:
     """Thirty-three days of 2011 across the day the files begin to carry an ISIN: every kind of action and of link."""
     days = [H(n) for n in range(33)]
@@ -4373,7 +4394,7 @@ def answers(store: nh.Store, day: date) -> tuple:
     """Everything a store says as of a day."""
     listed = store.companies(day)
     of_each = {c: (store.candles(c, day), store.printed(c, day), store.applied(c, day)) for c in listed}
-    return store.sessions(day), store.index(day), listed, of_each
+    return store.sessions(day), store.index(day), store.gaps(day), listed, of_each
 
 
 def test_the_history_holds_every_kind_of_action_and_of_link_the_reader_is_tested_on(history):

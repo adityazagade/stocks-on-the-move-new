@@ -450,6 +450,57 @@ def test_research_shows_how_each_backtest_was_made_and_says_when_they_differ(cli
     assert client.get(f"/research/{bt.name}").status_code == 200  # a result with a summary and no tables opens
 
 
+def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names_no_source_as_the_cache(
+    client, runs_tree
+):
+    """ADR-039: a replay of a store of NSE's daily files beside one of the Kite cache."""
+    made = {"fill": "open", "locked": "refuse", "slippage": "tiered", "slippage_scale": 1.0, "charges": "flat"}
+    said = {**made, "weekday": "wed", "measured_from": "starting_cash", "from": "2022-07-13", "to": "2026-09-09"}
+    kite = {**said, "label": "cache", "weeks": 3, "cagr": 0.09, "note": "Relative comparison only. Fills at the open."}
+    store = {
+        **said,
+        "label": "files",
+        "weeks": 3,
+        "cagr": 0.12,
+        "note": "Not a result yet: NSE's daily files. Quote no figure of this summary.",
+        "source": "nse",
+        "store": "b750fa22c18c" + "0" * 52,
+        "store_to": "2026-12-24",
+        "scheme_fall": 10.0,
+        "gaps": 1,
+        "gap_days": "2024-04-06",
+    }
+    names = {}
+    for summary, stamp in ((kite, 3_000_000_000), (store, 3_000_000_001)):  # the store's replay is the newest
+        names[summary["label"]] = f"2022-07-13_2026-09-09-{summary['label']}"
+        directory = runs_tree / "backtests" / names[summary["label"]]
+        directory.mkdir()
+        (directory / "summary.json").write_text(json.dumps(summary))
+        os.utime(directory / "summary.json", (stamp, stamp))
+
+    html = client.get("/research", params={"select": list(names.values())}).text
+    # the two say how they were made, so nothing here was written before ADR-038: what differs is the source
+    assert "differ in source, store, scheme_fall." in html and "before ADR-038" not in html
+    assert "Read first (files):" in html and "Not a result yet" in html and "Read first (cache):" in html
+    assert re.search(r"<th>source</th><td[^>]*>nse</td><td[^>]*>kite</td>", html)
+    assert re.search(r"<th>store</th><td[^>]*>b750fa22c18c0+</td><td[^>]*></td>", html)
+    assert re.search(r"<th>scheme_fall</th><td[^>]*>10.0</td><td[^>]*></td>", html)
+    assert re.search(r"<th>gap_days</th><td[^>]*>2024-04-06</td><td[^>]*></td>", html)
+    order = [html.index(f"<th>{name}</th>") for name in ("measured_from", "source", "store", "gaps", "start_equity")]
+    assert order == sorted(order)  # what it was made from, beside how
+    assert all(html.count(f"<th>{name}</th>") == 1 for name in ("source", "store", "gaps", "gap_days"))  # and once
+
+    old = client.get("/research").text  # with the two written before ADR-038, which name nothing
+    assert "differ in fill, locked, slippage, measured_from, source, store, scheme_fall." in old
+    assert "before ADR-038" in old
+    assert re.search(r"<th>source</th><td[^>]*>nse</td>(<td[^>]*>kite</td>){3}", old)
+    alone = client.get("/research", params={"select": names["cache"]}).text
+    assert "Not made the same way" not in alone and re.search(r"<th>source</th><td[^>]*>kite</td>", alone)
+    assert "<th>store</th>" not in alone and "<th>gaps</th>" not in alone  # no summary on the page has them
+    page = client.get(f"/research/{names['files']}").text
+    assert "Read first:</strong> Not a result yet" in page and "<dt>store_to</dt><dd>2026-12-24</dd>" in page
+
+
 def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):
     url = "/research/2022-07-13_2026-09-09-slope"
     html = client.get(url).text

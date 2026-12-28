@@ -581,11 +581,14 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
         "weekday": "wed",
         "measured_from": "starting_cash",
     }
+    # and what it was made from (ADR-039): the cache, which has no store, no scheme fall and no calendar
+    assert summary["source"] == "kite" and not summary.keys() & {"store", "store_to", "scheme_fall", "gaps", "gap_days"}
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
     assert f"the broker's charges as read on {SCHEDULE.read_on.isoformat()}, on every date" in summary["note"]
     params = json.loads((tmp_path / "out" / "params.json").read_text())
     assert params["cash"] == 250_000.0 and params["conventions"] == dataclasses.asdict(bt.DEFAULT_CONVENTIONS)
+    assert params["source"] == "kite"
     assert params["charges"] == {
         "model": "schedule",
         "read_on": SCHEDULE.read_on.isoformat(),
@@ -866,6 +869,7 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
     assert combined["largest_position_symbol"] and combined["largest_position_weekday"] in days
     assert (combined["weekday"], combined["replays"], combined["label"]) == ("mon,tue,wed,thu,fri", 5, "five")
     assert (combined["from"], combined["to"], combined["fill"]) == ("2026-07-06", "2026-07-24", "open")
+    assert combined["source"] == "kite" and "store" not in combined and "gaps" not in combined
     assert all(not isinstance(v, (dict, list)) for v in combined.values())  # each field one plain value
     printed = capsys.readouterr().out
     assert "five-mon" in printed and "cagr_mean" in printed
@@ -873,7 +877,11 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
     # compare opens the combined result beside a weekday's
     assert bt.main(["compare", "five", "five-wed"]) == 0
     printed = capsys.readouterr().out
-    rows = {line.split()[0]: line.split()[1:] for line in printed.splitlines() if line and not line.startswith(" ")}
+    # each under its own note, which says what it is a replay of
+    assert printed.splitlines()[:2] == [f"five: {combined['note']}", f"five-wed: {summaries['wed']['note']}"]
+    assert summaries["wed"]["note"].startswith(bt.SUMMARY_NOTE)
+    rows = {line.split()[0]: line.split()[1:] for line in printed.splitlines()[2:] if not line.startswith(" ")}
+    assert rows["source"] == ["kite", "kite"] and "store" not in rows
     assert rows["cagr_mean"] == [f"{combined['cagr_mean']:.4f}", "-"] and rows["cagr"][0] == "-"
     assert rows["weekday"] == ["mon,tue,wed,thu,fri", "wed"] and rows["benchmark_nifty_50_cagr"][0] == "-"
     assert "Not made the same way" not in printed
@@ -1036,6 +1044,7 @@ def test_compare_table_lines_up_the_summaries():
     assert rows["measured_from"] == ["first_mark", "first_mark"] and rows["weekday"] == ["-", "-"]
     assert rows["annual_volatility"] == ["-", "-"]  # a dash where a summary has no such field
     assert "max_drawdown_daily" not in rows and "cagr_mean" not in rows  # no summary has them
+    assert rows["source"] == ["kite", "kite"] and "store" not in rows  # one that names no source is of the cache
     assert bt.differently_line([a, b]) is None
 
 
@@ -1070,6 +1079,8 @@ def test_compare_names_what_two_summaries_made_differently_differ_in():
 
 def test_the_console_reads_an_older_summary_as_compare_does():
     assert research.MADE_FIELDS == bt.BEFORE_ADR_038  # ADR-031 keeps the console from importing the backtest
+    assert research.SOURCE_FIELDS == bt.BEFORE_ADR_039  # and a summary that names no source is of the cache in both
+    assert research.STORE_FIELDS[:-1] == bt.STORE_ROWS  # the console also lists the days of the gaps
 
 
 def test_weekdays_are_parsed_once_each_in_the_order_given():
