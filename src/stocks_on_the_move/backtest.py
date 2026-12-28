@@ -102,10 +102,11 @@ IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
-# What a replay over a store of NSE's daily files says of itself until the store is validated (ADR-039,
-# step 8): what its figures rest on, where it parts from the weekly run, and how a figure of it is quoted.
+# What a replay over a store of NSE's daily files says of itself (ADR-039): what its figures rest on, where it
+# parts from the weekly run, and how a figure of it is quoted. Until the store's validation, step 8, was done
+# its lead was "Not validated yet", which a summary written before 2026-12-29 still carries.
 STORE_NOTE = (
-    "Not validated yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
+    "Rests on assumptions: NSE's daily files, each run date ranking the companies that traded in the five sessions "
     "before it. A holding's share count follows a split, a consolidation and a bonus, and it is paid in cash "
     "what a rights issue or a demerger took out of its price. A share that stops trading is written down and "
     "then written off at a recovery that is an assumption, not a measurement. The summary counts the "
@@ -2089,8 +2090,8 @@ OPTIONAL_FIELDS = [
 def notes(summaries: Sequence[Mapping[str, Any]]) -> list[str]:
     """Each distinct note of the summaries, with the labels that carry it where there is more than one.
 
-    A summary's own note says what it is: a replay of the cache, or of a store that is not validated yet
-    (ADR-039). One with no note is read as a replay of the cache.
+    A summary's own note says what it is: a replay of the cache, or of a store, with what its figures rest
+    on (ADR-039). One with no note is read as a replay of the cache.
     """
     grouped: dict[str, list[str]] = {}
     for s in summaries:

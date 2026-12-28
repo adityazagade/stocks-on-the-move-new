@@ -1,8 +1,8 @@
 # ADR-039: A backtest universe with the delisted companies, from NSE's daily files
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-28
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
@@ -881,26 +881,26 @@ after that morning's orders.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, after three reviews and the
-owner's answers to the twelve questions in Notes. Steps 1 to 7 of
-eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Of step 8 all that was to
-be built is built: `check`, with the calendar, the index and ten
-lists to read, and `warm --index-only`, with which the owner brought
-Kite's index into the cache. Its five checks have run, and *Where
-step 8 stands* gives each. The index differs from Kite's on 168
-closes, by one to six paise. The owner allowed six paise on
-2026-12-28, with the regime read on both, and under that rule the
-index passes. The owner read the unresolved and the unexplained on
-2026-12-29 and gave three rows for the overrides table: the tenth
-part. The seventh and eighth parts were of the store before those
-rows, and were repeated on the new one: the eleventh part. Nothing
-of step 8 is left to build or to run. The ADR stays Accepted until
-the owner says to mark it Implemented, and until then the note of a
-store's summary keeps its lead, "Not validated yet". Four follow-ups
-are open: two of step 6, which *What step 6 leaves open now* names,
-and two of the longer index, which *Two things a longer index
-changes* names. *What step 8 turned up* lists what the checks found
-for the owner to read.
+owner's answers to the twelve questions in Notes. Implemented on
+2026-12-29, on the owner's word: the twelfth part of step 8. All
+eight steps are built, and the guard that keeps a replay of one
+source from writing over a result of the other. Step 8 built
+`check`, with the calendar, the index and ten lists to read, and
+`warm --index-only`, with which the owner brought Kite's index into
+the cache. Its five checks have run, and *Where step 8 stands* gives
+each. The index differs from Kite's on 168 closes, by one to six
+paise. The owner allowed six paise on 2026-12-28, with the regime
+read on both, and under that rule the index passes. The owner read
+the unresolved and the unexplained on 2026-12-29 and gave three rows
+for the overrides table: the tenth part. The seventh and eighth
+parts were of the store before those rows, and were repeated on the
+new one: the eleventh part. The note of a store's summary begins
+"Rests on assumptions" where it began "Not validated yet". Four
+follow-ups stay open, and none is this ADR's to build: two of
+step 6, which *What step 6 leaves open now* names, and two of the
+longer index, which *Two things a longer index changes* names. *What
+step 8 turned up* lists what the checks found for the owner to read,
+DUCON's bonus among it.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -4313,11 +4313,9 @@ the broker's charges as read on 2026-12-25, on every date."
   seventh and eighth parts, and again on the store with the
   owner's three rows, in the eleventh. Neither is a pass or
   a fail.
-- **What is left** is the owner's word. Nothing of step 8
-  is left to build or to run. Marking the ADR Implemented,
-  and what the note of a store's summary says once it is,
-  are the owner's to say. Until then the note's lead
-  stays "Not validated yet".
+- **The owner's word** came on 2026-12-29: the ADR is
+  Implemented, and the note of a store's summary has a new
+  lead. The twelfth part records both.
 
 **What step 8 turned up, for the owner to read.** None of
 it is acted on here.
@@ -4646,6 +4644,52 @@ charges as read on 2026-12-25, on every date."
   unresolved action, 12 to 14 sales before a credit, no
   purchase refused for unsettled cash, and no gap in the
   range.
+
+**Step 8, twelfth part: Implemented.** The owner's word of
+2026-12-29, after the eleventh part: "ADR-039 is complete."
+
+- **The owner's own store is the new one.** The owner built
+  it again on their own files and ran `check`: store
+  `84ee62a6`, 1,459 actions established, 243 unresolved and
+  142 unexplained moves, and both checks passed.
+- **The three choices of the eleventh part are accepted**:
+  Kite's replay used again, since the code a replay runs
+  did not change; the list of differing trades made again
+  in its file; and what follows a replay's first difference
+  not traced trade by trade. The 655 trades not explained
+  one by one stay as they are recorded, "as documented
+  limitations": the owner's words.
+- **The note's lead.** A store's summary began "Not
+  validated yet". It begins "Rests on assumptions". The
+  rest of the note is as it was, word for word, with its
+  last sentence: "Quote a figure of this summary only with
+  this note." The wording was put to the owner, who asked
+  for it.
+- **A summary keeps the note it was written with.** A
+  replay made before this part says "Not validated yet",
+  on disk and in the console, and nothing rewrites it.
+- **The owner's rule for a figure now.** The label
+  "preliminary and unvalidated" is retired for a replay
+  made from here on. Every reported performance figure
+  still goes with its summary's note. That takes the place
+  of the rule of step 6's last slice, which ran until
+  step 8 was complete.
+- **The figures in this ADR keep their label.** Those of
+  the eighth and the eleventh parts are of replays made
+  before this part, each under the earlier note.
+- **What stays open, recorded and not built here**: the
+  two follow-ups of step 6, the two of the longer index,
+  DUCON's bonus, and the rest of *What step 8 turned up*.
+  Each needs the owner's word, and a rule that changes
+  needs an ADR of its own.
+
+**The suite**: 1,372 tests pass, as many as before, with
+`ruff`, `ty` and the hooks. Three tests pin the new lead:
+in a replay's summary, and in what `run` and `compare`
+print. The first also holds that the old lead is gone. The
+old lead planted in the source fails all three. The
+console shows a summary's note as it was written, so its
+two tests pin no lead: their sample carries the new one.
 
 ## Notes
 

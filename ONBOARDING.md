@@ -547,7 +547,7 @@ later day** (ADR-039). Four things hold it together:
 | `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
 | `.cache_nse/check/` | `nse_history check` | the owner | What the last `check` came to (ADR-039): `checks.csv`, one row for each check, with its outcome, and for each list; and a file for each with what it found, but for a list that was not made. Written again on each run. Beside the store and never in it, so the store's manifest stays a build's. Git-ignored |
 | `docs/nse-overrides.csv`, `docs/nse-funds-before-isin.csv` | the owner, each row with its source | `nse_history build` | In git. What NSE's records do not settle, as `link`, `no_link`, `index`, `paid` and `record` rows, and the 32 symbols that are funds before the files carry an ISIN (ADR-039). A changed row changes the store's digest |
-| `docs/adr-039-differing-trades.csv` | step 8 of ADR-039, once | nothing | In git. The 1,068 trades that differ between the two sources' replays from December 2021, on the store with the owner's rows of 2026-12-29, each with the cause it was put down to. A record of that check and no input |
+| `docs/adr-039-differing-trades.csv` | step 8 of ADR-039 | nothing | In git. The 1,068 trades that differ between the two sources' replays from December 2021, on the store with the owner's rows of 2026-12-29, each with the cause it was put down to. A record of that check and no input |
 
 The gap between step 12 and the next run's step 2 is deliberate: promoting
 the snapshot is a human act. Since ADR-019 the snapshot records what the
@@ -838,14 +838,16 @@ cache's does not:
   sale as `unranked:history` is not that rule's mark: the weekly run
   makes it too.
 
-**Quoting a figure of a store's replay.** Its summary's note begins "Not
-validated yet", and the owner's rule holds until ADR-039's step 8 is done:
+**Quoting a figure of a store's replay.** Its summary's note begins "Rests
+on assumptions" and names them: the recovery of a share that stops trading,
+the actions NSE's records did not establish, the five-session rule the
+weekly run does not have. The owner's rule (ADR-039):
 
-- every reported figure goes with the summary's note, and is labelled
-  preliminary and unvalidated;
-- a figure may be used for research and for comparing variants;
-- none is presented as validated performance, or as evidence that anything
-  is ready to trade live.
+- every reported performance figure goes with its summary's note;
+- a replay made before ADR-039's step 8 was done, on 2026-12-29, carries a
+  note that begins "Not validated yet". Its figures keep the label they
+  were given, preliminary and unvalidated. The label is retired for a
+  replay made since.
 
 **One label a source.** A result's directory is named by its range and its
 label, and by nothing of its source. A `run` whose directory holds a result

@@ -857,7 +857,7 @@ def test_a_replay_over_a_store_buys_holds_through_every_change_of_name_and_sells
     assert float(demerged["last_close"]) == float(bonus["last_close"]) / 2
 
 
-def test_what_a_replay_over_a_store_writes_says_it_is_not_validated_and_what_a_figure_rests_on(
+def test_what_a_replay_over_a_store_writes_says_what_a_figure_rests_on_and_how_one_is_quoted(
     trends, make_settings, tmp_path
 ):
     _, store = trends
@@ -866,10 +866,10 @@ def test_what_a_replay_over_a_store_writes_says_it_is_not_validated_and_what_a_f
 
     # SPLITCO is held through its split with five times the count, a holding is paid for a rights issue and a
     # demerger, one that stops trading is written down and then off, and the summary counts the holdings held
-    # through an action NSE's records did not establish. The account between two runs is built (step 6): what
-    # is left is the store's validation (step 8), and until then a figure goes with the note
-    assert note.startswith("Not validated yet: NSE's daily files, each run date ranking the companies that traded")
-    assert "Not a result yet" not in note and "Quote no figure" not in note
+    # through an action NSE's records did not establish. The account between two runs is built (step 6) and the
+    # store's validation is done (step 8): the lead no longer says otherwise, and a figure still goes with the note
+    assert note.startswith("Rests on assumptions: NSE's daily files, each run date ranking the companies that traded")
+    assert "Not validated yet" not in note and "Not a result yet" not in note and "Quote no figure" not in note
     assert "Quote a figure of this summary only with this note." in note
     assert "share count follows a split, a consolidation and a bonus" in note and "keeps its share count" not in note
     assert "paid in cash what a rights issue or a demerger took out of its price" in note
@@ -2895,7 +2895,7 @@ def test_the_command_replays_a_store_as_the_harness_does_and_reads_nothing_of_th
     assert params["source"] == "nse" and params["params"]["regime_ma_period"] == 5  # ``--set`` reaches a store's replay
     assert not Path(settings.cache_dir).exists()  # nothing was asked of the cache, and nothing made there
     printed = capsys.readouterr().out
-    assert printed.startswith("Not validated yet: NSE's daily files") and summary["note"] in printed  # the note leads
+    assert printed.startswith("Rests on assumptions: NSE's daily files") and summary["note"] in printed  # it leads
 
 
 def test_each_weekday_replays_the_one_store_and_the_combined_summary_says_what_it_was_made_from(
@@ -2923,7 +2923,7 @@ def test_each_weekday_replays_the_one_store_and_the_combined_summary_says_what_i
     assert bt.main(["compare", "two", "two-wed"]) == 0
     printed = capsys.readouterr().out
     lines = printed.splitlines()
-    assert lines[0].startswith("two: Not validated yet") and lines[1].startswith("two-wed: Not validated yet")
+    assert lines[0].startswith("two: Rests on assumptions") and lines[1].startswith("two-wed: Rests on assumptions")
     assert bt.SUMMARY_NOTE not in printed and "Not made the same way" not in printed  # neither is of the cache
     rows = {line.split()[0]: line.split()[1:] for line in lines[2:] if line and not line.startswith(" ")}
     assert rows["source"] == ["nse", "nse"] and rows["store"] == [store.name[:12]] * 2

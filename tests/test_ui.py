@@ -462,7 +462,7 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "label": "files",
         "weeks": 3,
         "cagr": 0.12,
-        "note": "Not validated yet: NSE's daily files. Quote a figure of this summary only with this note.",
+        "note": "Rests on assumptions: NSE's daily files. Quote a figure of this summary only with this note.",
         "source": "nse",
         "store": "b750fa22c18c" + "0" * 52,
         "store_to": "2026-12-24",
@@ -504,7 +504,7 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     # the two say how they were made, so nothing here was written before ADR-038: what differs is the source
     differ = "differ in source, store, scheme_fall, stopped_recovery, write_down_after, write_off_after."
     assert differ in html and "before ADR-038" not in html
-    assert "Read first (files):" in html and "Not validated yet" in html and "Read first (cache):" in html
+    assert "Read first (files):" in html and "Rests on assumptions" in html and "Read first (cache):" in html
     assert re.search(r"<th>source</th><td[^>]*>nse</td><td[^>]*>kite</td>", html)
     assert re.search(r"<th>store</th><td[^>]*>b750fa22c18c0+</td><td[^>]*></td>", html)
     assert re.search(r"<th>scheme_fall</th><td[^>]*>10.0</td><td[^>]*></td>", html)
@@ -553,7 +553,7 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     assert "<th>stopped_recovery</th>" not in alone and "<th>write_offs</th>" not in alone
     assert "<th>held_through_late</th>" not in alone and "<th>sold_before_credit</th>" not in alone
     page = client.get(f"/research/{names['files']}").text
-    assert "Read first:</strong> Not validated yet" in page and "<dt>store_to</dt><dd>2026-12-24</dd>" in page
+    assert "Read first:</strong> Rests on assumptions" in page and "<dt>store_to</dt><dd>2026-12-24</dd>" in page
 
 
 def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):
