@@ -3925,6 +3925,54 @@ reads, listed; a bundle of another day read; no bundle at
 all given as an empty list; and an earlier run's file left
 for a list that was not made.
 
+**Step 8, fifth part: the engine on the same candles.** The
+third of the five checks has run and passed, in the suite
+and on the owner's candles.
+
+- **The export goes through the builder.** The cache's
+  candles are written as the price files and bundles NSE
+  would have published for them, and `build` reads those.
+  Each share is a company under an ISIN made for it, with
+  no record, so the store has no factor and no link. The
+  exporter is in the tests and is not a command.
+- **In the suite**, on the golden fixtures: the 31 shares
+  that trade on each of the 260 sessions, two of them in
+  `BE`, over eight run dates. First the two readers are
+  compared, price for price: the window, the bar, the
+  previous close, the mark and the turnover. Then the two
+  replays. The five tables and the three state files are
+  equal, through purchases, an exit, resizes, a purchase
+  refused on a one-price day and a sale filled on one.
+- **On the owner's candles**, in scratch: the 1,917 shares
+  of the cache that trade on each of the 498 sessions from
+  2024-12-23 to 2026-12-24, 98 of them named with a
+  series. The copy of the cache was cut to those sessions,
+  so neither source reads a candle the other lacks. The
+  command replayed both from 2025-10-15, on the defaults
+  with Rs 10 lakh: 63 run dates, 457 trades, 17 refusals,
+  and 114 trades in a share named with its series.
+  `trades.csv`, `refusals.csv`, `weekly.csv`, `equity.csv`,
+  `equity_daily.csv` and the three state files are the
+  same bytes, and every field the two summaries share is
+  equal.
+- **My first export differed, by my own mistake.** It took
+  a depositary receipt of the fixture, which the harness
+  does not rank from the cache, and the store's replay
+  bought it. The shares are now chosen by the harness's own
+  rule. No difference was found in the engine.
+- **What it does not show**: anything of NSE's data, of a
+  share that misses a session, of a change of name or of a
+  factor. Steps 4 to 6 test those on fixtures.
+
+**The suite**: 1,361 tests pass, 2 of them new. Nine faults
+planted in the store's reader each fail one of the two: the
+window short of its last candle; the turnover of one
+session fewer, or at the open; the mark at the close
+before; a bar that closes at its open; a share named
+without its series; every factor read from the open; a
+ranking window of no session; and the day's own close as
+the previous one.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

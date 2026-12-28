@@ -13,7 +13,7 @@ import dataclasses
 import json
 import logging
 import shutil
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
@@ -3404,3 +3404,140 @@ def test_check_reads_the_index_of_a_cache_that_warm_wrote(trends, make_settings,
     bt.warm_cache(broker, settings, set(), history_days=400, today=store.last + timedelta(days=1), index_only=True)
     found = {one.name: one for one in nh.check(files_dir, Path(settings.cache_dir)).checks}["index-kite"]
     assert found.outcome == "differs" and [row[:2] for row in found.rows] == [(T(3).isoformat(), "close")]
+
+
+# ── the engine, on the same candles (ADR-039, step 8) ────────────────────────
+
+GOLDEN = Path(__file__).parent / "fixtures" / "golden"
+SAME_TABLES = ("trades", "refusals", "weekly", "equity", "equity_daily")
+LOCKED = ("2026-09-16", "BUY", "HOLDFAST", "locked")  # the one order the fixture has both replays refuse
+
+
+def candles_of(cache: Path, token: int) -> dict[str, dict[str, str]]:
+    """A cache's candles of a token by day, each number as its file writes it; none where it has no file."""
+    path = cache / f"{token}.csv"
+    if not path.exists():
+        return {}
+    with path.open(newline="") as f:
+        return {row["date"][:10]: row for row in csv.DictReader(f)}
+
+
+def whole(cache: Path, shares: Sequence[Instrument], index: Instrument) -> list[Instrument]:
+    """The shares with a candle on every day the index has one: what the same-candles check may export."""
+    days = set(candles_of(cache, index.token))
+    return [one for one in shares if set(candles_of(cache, one.token)) == days]
+
+
+def exported(cache: Path, files_dir: Path, shares: Sequence[Instrument], index: Instrument) -> nh.Store:
+    """A store of a Kite cache's own candles: the files NSE would have published for them, built.
+
+    Each share is a company of its own, under an ISIN made for it here, and trades on every day
+    the index has a candle. No file holds a record, so the store has no factor, and no share
+    changes its name or its series. The index's candles are the bundles' index rows. The days
+    are of NSE's newer price file, which is the only one written here.
+    """
+    held = {i.token: candles_of(cache, i.token) for i in (*shares, index)}
+    days = sorted(date.fromisoformat(day) for day in held[index.token])
+    assert days[0] > nh.OLD_PRICE_LAST
+    archive, before = files.FakeArchive(), {}
+    for day in days:
+        rows = []
+        for n, share in enumerate(shares, start=1):
+            c = held[share.token][day.isoformat()]
+            prices = (c["open"], c["high"], c["low"], c["close"], before.get(share.token, c["open"]))
+            traded = (str(int(float(c["volume"]))), str(round(float(c["close"]) * float(c["volume"]), 2)))
+            name = (base_symbol(share.tradingsymbol), series_of(share.tradingsymbol))
+            rows.append((*name, *prices, *traded, f"INE{n:04d}01011"))
+            before[share.token] = c["close"]
+        nifty = held[index.token][day.isoformat()]
+        pr = files.bundle(("Nifty 50", nifty["open"], nifty["high"], nifty["low"], nifty["close"]))
+        files.serve_day(archive, files_dir, day, files.new_price_file(*rows), pr)
+    files.run(files_dir, archive, [], days[0], days[-1], today=days[-1] + timedelta(days=30))
+    assert nh.build(files_dir, days[0], days[-1], funds_before_isin=frozenset()).written
+    return nh.Store(files_dir / "store")
+
+
+@pytest.fixture(scope="module")
+def same_candles(tmp_path_factory) -> tuple[Path, nh.Store, list[Instrument], Instrument]:
+    """The golden fixtures as a warm cache, and the store exported from it: the shares that trade on every day."""
+    root = tmp_path_factory.mktemp("same")
+    cache = root / "cache"
+    shutil.copytree(GOLDEN / "candles", cache)
+    # two shares at one price all day, above the close before it, on the run date the replay would buy the
+    # one and sell the other: the purchase is refused as locked, and the sale fills
+    for token, price in ((1021, "1195.0"), (1023, "2010.0")):
+        one_price = cache / f"{token}.csv"
+        lines = one_price.read_text().splitlines()
+        at = next(n for n, line in enumerate(lines) if line.startswith(LOCKED[0]))
+        lines[at] = ",".join([lines[at].split(",")[0], *[price] * 4, lines[at].split(",")[-1]])
+        one_price.write_text("\n".join(lines) + "\n")
+    shutil.copy(GOLDEN / "instruments.csv", cache / bt.INSTRUMENTS_FILE)
+    listed = bt.load_instruments(cache / bt.INSTRUMENTS_FILE)
+    index = next(i for i in listed if i.tradingsymbol == bt.STORE_INDEX)
+    named = set((GOLDEN / "nifty500.txt").read_text().split())
+    ranked = [  # what the harness ranks of a cache: an equity of the NSE that the saved list names
+        i for i in listed if i.instrument_type == "EQ" and i.segment == "NSE" and base_symbol(i.tradingsymbol) in named
+    ]
+    shares = whole(cache, ranked, index)
+    return cache, exported(cache, root / "files", shares, index), shares, index
+
+
+def both_sources(same_candles, make_settings, start: date, end: date) -> tuple[bt.Backtest, bt.Backtest]:
+    """One replay over the cache and one over the store exported from it: the same dates, rules and cash."""
+    cache, store, shares, index = same_candles
+    made = make_settings(**json.loads((GOLDEN / "meta.json").read_text())["settings"], cache_dir=cache)
+    params = StrategyParams.from_settings(made)
+    candles = bt.ReplayCandles.load(cache, [i.token for i in (*shares, index)])
+    dates = bt.run_dates(candles.trading_days(index.token), start, end, made.trading_weekday)
+    universe = frozenset(base_symbol(i.tradingsymbol) for i in shares)
+    kite = bt.Backtest(made, params, universe, [*shares, index], candles, dates, "same")
+    return kite, bt.over_store(store, made, params, dates, "same")
+
+
+def test_a_store_exported_from_the_cache_holds_the_caches_candles(same_candles, make_settings):
+    """Before a trade is compared: what each source hands the rules is the same, price for price."""
+    cache, store, shares, index = same_candles
+    assert len(shares) >= 25 and any(i.tradingsymbol.endswith("-BE") for i in shares)
+    assert not store.factors and not store.table(nh.LINKS_FILE) and len(store.companies(store.last)) == len(shares)
+    kite = bt.ReplayCandles.load(cache, [i.token for i in (*shares, index)])
+    nse = bt.StoreCandles(store)
+    days = kite.trading_days(index.token)
+    assert days == store.sessions(store.last) == nse.trading_days(bt.INDEX_TOKEN)
+    company = {i.tradingsymbol: i.token for i in bt.listed_on(store, make_settings(), days[-1]).instruments}
+    assert set(company) == {i.tradingsymbol for i in (*shares, index)}  # each under the name Kite gives it
+    for day in (days[130], days[200], days[-1]):
+        kite.as_of = nse.as_of = day
+        for one in (*shares, index):
+            token = company[one.tradingsymbol]
+            ours, theirs = rows_of(nse.get(token, ALL)), rows_of(kite.get(one.token, ALL))
+            assert len(ours) >= 130 and [row[:5] for row in ours] == [row[:5] for row in theirs]
+            assert nse.bar_on(token, day) == kite.bar_on(one.token, day)
+            assert nse.close_before(token, day) == kite.close_before(one.token, day)
+            assert nse.mark_price(token, day) == kite.mark_price(one.token, day)
+            if one is not index:  # a store keeps no volume of its index
+                assert ours == theirs and nse.turnover_before(token, day) == kite.turnover_before(one.token, day)
+
+
+def test_the_same_candles_make_the_same_trades_on_either_source(same_candles, make_settings, tmp_path):
+    """ADR-039, step 8, "The engine, on the same candles": the new path, and nothing about the data."""
+    kite, nse = both_sources(same_candles, make_settings, date(2026, 8, 5), date(2026, 9, 23))
+    assert len(kite.dates) == 8
+
+    made = {"kite": bt.simulate(kite, tmp_path / "kite"), "nse": bt.simulate(nse, tmp_path / "nse")}
+
+    tables = {source: {name: read_table(tmp_path / source / f"{name}.csv") for name in SAME_TABLES} for source in made}
+    for name in SAME_TABLES:
+        assert tables["nse"][name] == tables["kite"][name], name
+    for name in ("portfolio.csv", "trades_ledger.csv", "strategy_state.json"):
+        assert (tmp_path / "nse" / "state" / name).read_bytes() == (tmp_path / "kite" / "state" / name).read_bytes()
+    # and the comparison is of something: purchases, an exit, a resize, a refusal, and holdings at the end
+    trades, refusals = tables["kite"]["trades"], tables["kite"]["refusals"]
+    assert {t["reason"].split(":")[0] for t in trades} == {"new_position", "exit", "resize"} and len(trades) >= 15
+    assert [(r["date"], r["side"], r["symbol"], r["refusal"]) for r in refusals] == [LOCKED]
+    sold = [t for t in trades if (t["date"], t["side"], t["symbol"]) == (LOCKED[0], "SELL", "CLIFF")]
+    assert [(t["price"], t["reason"]) for t in sold] == [("2010.0000", "exit:trailing_stop")]  # at its one price
+    assert (tmp_path / "kite" / "state" / "portfolio.csv").read_text().count("\n") >= 5
+    assert made["kite"]["source"] == "kite" and made["nse"]["source"] == "nse"
+    same = set(made["kite"]) & set(made["nse"]) - {"note", "source"}
+    assert {k: made["nse"][k] for k in same} == {k: made["kite"][k] for k in same}
+    assert not read_table(tmp_path / "nse" / "events.csv") and not read_table(tmp_path / "nse" / "closures.csv")
