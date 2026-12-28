@@ -873,10 +873,12 @@ after that morning's orders.
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
 eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Of step 8 the first part
-is built: `check`, with the calendar and the index. Two follow-ups
-of step 6 are open: *What step 6 leaves open now*, below, names
-them. The ADR stays Accepted until step 8 is done.
+from writing over a result of the other. Of step 8 two parts are
+built: `check`, with the calendar and the index, and `warm
+--index-only`, with which the owner brings Kite's index into the
+cache. Two follow-ups of step 6 are open: *What step 6 leaves open
+now*, below, names them. The ADR stays Accepted until step 8 is
+done.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -3597,6 +3599,83 @@ index alone.**
   share; it keeps what the cache holds, and `warm` without
   the option stays as it is; and it reaches back to 2010.
   The cache is not warmed by the build.
+
+**Step 8, second part: `warm --index-only`.** For the owner
+to run. The build did not run it, and did not log in to
+Kite.
+
+- **It asks Kite for its instrument list and for the
+  index**, in requests of 1,900 days, up to the day before it
+  runs. `--history-days 6400` is four requests for the index,
+  and from 2026-12-28 reaches back to 2009-06-20.
+- **NSE's list is not read**, so the saved universe is not
+  written again.
+- **Every other file of the cache stays byte for byte**: the
+  instrument list, each share's candles, the saved universe
+  and the day's checklist.
+- **The index's file is merged as `warm` always merges.**
+  Candles outside what Kite answered stay. A candle of the
+  day itself is dropped (ADR-037).
+- **`warm` without the option is as it was.** Its tests are
+  unchanged, and the command without the option now has a
+  test of its own.
+- **Every index it is asked for must come, or it ends with
+  status 1.** Where Kite's list lacks the regime index or
+  one named with `--index`, it stops before anything is
+  written. Where Kite gave no candle for one, it says which.
+
+**Beyond the owner's three requirements, five readings**:
+
+- **A candle the cache holds for a day Kite answers again is
+  replaced by Kite's.** That is how `warm` merges, and the
+  option does not change it. Every other row is kept.
+- **An instrument list the cache holds is not written
+  again.** A replay over the cache reads that list beside
+  the shares' candles, and none of those was fetched. Where
+  the cache holds no list, one is written: `check` and a
+  replay find the index by it.
+- **"The index" is the regime index**, `INDEX_SYMBOL`. That
+  is the NIFTY 50 unless the settings say otherwise, and
+  `check` reads the NIFTY 50.
+- **`--index NAME` beside the option** fetches that index
+  too, and still no share.
+- **An index that does not come is an error.** A warm of
+  the universe warns of an `--index` that Kite does not
+  list, and passes over a name Kite gave no candle for. It
+  still does both.
+
+**Two things a longer index changes**, read in the code and
+not mended:
+
+- **`run --source kite` starts where it is asked.** A replay
+  over the cache is moved forward to the index's 201st
+  candle, which is 2022-07-04 on the owner's cache today.
+  With the index back to 2010 a `--from` before that day
+  stands, and the first run dates fall where the shares' own
+  candles are few. No such replay was made.
+- **A weekly run can cut the file back.** When the close of
+  the first day it compares with Kite's differs, it deletes
+  the candle file and fetches its own window. `check` then
+  counts the sessions it could not compare, and the warm is
+  run again.
+
+**A rehearsal of the owner's check**, in scratch: the copy
+of store `b750fa22` beside an index file put together from
+the research kit's Kite history, up to 2021-09-13, and the
+owner's cache after it. `calendar` passed. `index-kite`
+differs: each of the 4,213 sessions has a candle, no candle
+is on another day, and 168 closes differ, by 6 paise at
+most. That is what to expect of the owner's warm if Kite
+answers as it did on 2026-12-23: `differs`, with nothing
+left uncompared.
+
+**The suite**: 1,336 tests pass, 11 of them new, with
+`ruff`, `ty` and the hooks. A fake Kite stands in for the
+login. 19 faults planted by hand each fail a test. Among
+them: a share fetched all the same; the list written again;
+a held candle thrown away; NSE's list read; an index that
+did not come ending the command well; and `warm` without the
+option changed.
 
 ## Notes
 

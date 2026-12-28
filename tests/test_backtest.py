@@ -1144,6 +1144,236 @@ def test_warm_cache_never_asks_for_or_keeps_a_candle_for_the_day_it_runs(make_se
     assert all(float(row["close"]) != 999.0 for row in cached)
 
 
+# ── a warm of the index alone (ADR-039) ──────────────────────────────────
+
+NIFTY = Instrument(256265, "NIFTY 50", "NSE", "INDICES", "EQ")
+MONDAY_28 = date(2026, 12, 28)  # the day these warms run on; the last candle Kite has is of Thursday the 24th
+
+
+def kite_with_the_index(sessions: int = 30) -> FakeBroker:
+    """Kite with two shares and the NIFTY 50, the index's candles ``sessions`` weekdays back from 2026-12-24."""
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, trending_closes(30), end=date(2026, 12, 24))
+    broker.add_equity("NEW", 2, trending_closes(30), end=date(2026, 12, 24))
+    broker._instruments.append(NIFTY)
+    broker.candles[NIFTY.token] = make_candles(
+        trending_closes(sessions, start=5000.0, daily=0.0004), end=date(2026, 12, 24)
+    )
+    return broker
+
+
+def asked_for(broker: FakeBroker) -> list[tuple[int, date, date]]:
+    return [(c[1][0], c[1][1], c[1][2]) for c in broker.calls if c[0] == "historical_data"]
+
+
+def cache_files(cache: Path, *, but: str = "") -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(cache.iterdir()) if p.name != but}
+
+
+def a_cache_warmed_some_time_ago(cache: Path) -> None:
+    """What a warm of the whole universe left: a list, two shares' candles, the saved universe and a checklist.
+
+    The list names a share Kite has since dropped, and not the one it has since listed.
+    """
+    cache.mkdir()
+    listed = [Instrument(1, "AAA", "NSE", "NSE", "EQ"), Instrument(9, "GONE", "NSE", "NSE", "EQ"), NIFTY]
+    bt.save_instruments(cache / bt.INSTRUMENTS_FILE, listed)
+    for token in (1, 9):
+        pd.DataFrame(make_candles(trending_closes(30), end=date(2026, 9, 11))).to_csv(
+            cache / f"{token}.csv", index=False
+        )
+    (cache / "universe-nifty500.txt").write_text("# saved 2026-09-13\nAAA\nGONE\n")
+    (cache / "checked-2026-12-27.txt").write_text("1\n256265\n")
+
+
+def test_a_warm_of_the_index_alone_fetches_no_share_and_leaves_every_other_file_of_the_cache_as_it_is(
+    make_settings, tmp_path
+):
+    cache = tmp_path / "cache"
+    settings = make_settings(cache_dir=cache)
+    broker = kite_with_the_index(sessions=4450)  # back to December 2009
+    a_cache_warmed_some_time_ago(cache)
+    # the index as the cache holds it: a candle older than any Kite gives, one Kite now gives otherwise, and one
+    # of the day itself, which an earlier run left
+    held = [make_candles([close], end=day)[0] for day, close in ((date(2004, 6, 1), 1500.0), (date(2026, 12, 23), 1.0))]
+    pd.DataFrame([*held, *make_candles([2.0], end=MONDAY_28)]).to_csv(cache / "256265.csv", index=False)
+    others = cache_files(cache, but="256265.csv")
+
+    counts = bt.warm_cache(broker, settings, {"AAA", "NEW"}, history_days=6400, today=MONDAY_28, index_only=True)
+
+    asked = asked_for(broker)
+    assert {token for token, _, _ in asked} == {NIFTY.token}  # no share, though the universe given names both
+    assert counts == {"instruments": 3, "tokens": 1, "requests": 4}
+    # back to 2010: four requests Kite accepts, one after the other, up to the day before the warm
+    assert asked[0][1] == MONDAY_28 - timedelta(days=6400) < date(2010, 1, 1) and asked[-1][2] == date(2026, 12, 27)
+    assert all((end - start).days < bt.CHUNK_DAYS for _, start, end in asked)
+    assert all(later[1] == earlier[2] + timedelta(days=1) for earlier, later in zip(asked, asked[1:], strict=False))
+    # the list, the shares' candles, the saved universe and the checklist are byte for byte what they were
+    assert cache_files(cache, but="256265.csv") == others
+
+    rows = read_table(cache / "256265.csv")
+    days = [row["date"][:10] for row in rows]
+    kites = {c["date"].date().isoformat(): c["close"] for c in broker.candles[NIFTY.token]}
+    assert days == sorted(set(days)) and days == ["2004-06-01", *kites]  # the old candle stays, beside all Kite gave
+    assert "2010-01-04" in days and days[-1] == "2026-12-24"  # and none of the day itself (ADR-037)
+    closes = {row["date"][:10]: float(row["close"]) for row in rows}
+    assert closes["2004-06-01"] == 1500.0
+    # a candle held for a day Kite answers again is Kite's afterwards, as after any warm
+    assert closes["2026-12-23"] == pytest.approx(kites["2026-12-23"]) and closes["2026-12-23"] != 1.0
+
+
+def test_a_warm_of_the_index_alone_writes_the_instrument_list_where_the_cache_holds_none(make_settings, tmp_path):
+    settings = make_settings(cache_dir=tmp_path / "cache")
+
+    bt.warm_cache(kite_with_the_index(), settings, set(), history_days=60, today=MONDAY_28, index_only=True)
+
+    assert [i.tradingsymbol for i in bt.load_instruments(bt.instruments_path(settings))] == ["AAA", "NEW", "NIFTY 50"]
+    assert sorted(p.name for p in (tmp_path / "cache").iterdir()) == ["256265.csv", bt.INSTRUMENTS_FILE]
+
+
+def test_a_warm_of_the_index_alone_also_fetches_an_index_named_beside_it(make_settings, tmp_path):
+    settings = make_settings(cache_dir=tmp_path / "cache")
+    broker = kite_with_the_index()
+    broker._instruments.append(Instrument(900, "NIFTY200MOMENTM30", "NSE", "INDICES", "EQ"))
+    broker.candles[900] = make_candles(trending_closes(30, start=20_000.0), end=date(2026, 12, 24))
+
+    counts = bt.warm_cache(
+        broker, settings, {"AAA"}, history_days=60, today=MONDAY_28, indices=["NIFTY200MOMENTM30"], index_only=True
+    )
+
+    assert counts["tokens"] == 2 and {token for token, _, _ in asked_for(broker)} == {NIFTY.token, 900}
+    assert len(read_table(tmp_path / "cache" / "900.csv")) == 30 and not (tmp_path / "cache" / "1.csv").exists()
+
+
+@pytest.mark.parametrize(
+    ("listed", "named", "lacking"),
+    [
+        (False, [], "'NIFTY 50'"),
+        (True, ["NO SUCH INDEX"], "'NO SUCH INDEX'"),
+        (False, ["NO SUCH INDEX", "NOR THIS"], "'NIFTY 50', 'NO SUCH INDEX', 'NOR THIS'"),
+    ],
+    ids=["the regime index", "an index named beside it", "each of them"],
+)
+def test_a_warm_of_the_index_alone_stops_before_it_writes_when_kites_list_lacks_an_index_it_is_asked_for(
+    make_settings, tmp_path, listed, named, lacking
+):
+    settings = make_settings(cache_dir=tmp_path / "cache")
+    broker = kite_with_the_index()
+    if not listed:
+        broker._instruments.remove(NIFTY)
+
+    with pytest.raises(bt.NoIndexFetched) as stopped:
+        bt.warm_cache(broker, settings, {"AAA"}, history_days=60, today=MONDAY_28, indices=named, index_only=True)
+
+    assert str(stopped.value) == f"Kite's list names no {lacking} on NSE: nothing is fetched"
+    assert not (tmp_path / "cache").exists() and asked_for(broker) == []  # no list, no candle, no request for one
+
+
+def test_a_warm_of_the_index_alone_that_kite_gives_no_candle_for_says_so_and_leaves_the_cache_as_it_was(
+    make_settings, tmp_path
+):
+    cache = tmp_path / "cache"
+    settings = make_settings(cache_dir=cache)
+    a_cache_warmed_some_time_ago(cache)
+    pd.DataFrame(make_candles([21_000.0], end=date(2026, 12, 23))).to_csv(cache / "256265.csv", index=False)
+    held = cache_files(cache)
+    broker = kite_with_the_index()
+    broker.candles[NIFTY.token] = []
+
+    said = "Kite gave no candle of NIFTY 50 from 2026-10-29 to 2026-12-27: nothing is written for it"
+    with pytest.raises(bt.NoIndexFetched, match=said):
+        bt.warm_cache(broker, settings, set(), history_days=60, today=MONDAY_28, index_only=True)
+    assert cache_files(cache) == held
+
+    # a warm of the universe says nothing of it, as before, and is not stopped by it
+    assert bt.warm_cache(broker, settings, {"AAA"}, history_days=60, today=MONDAY_28)["tokens"] == 2
+    assert cache_files(cache, but=bt.INSTRUMENTS_FILE).keys() == held.keys() - {bt.INSTRUMENTS_FILE}
+
+
+@pytest.fixture
+def warm_command(make_settings, monkeypatch, tmp_path):
+    """The ``warm`` command on a fixed Monday over a fake Kite: its settings, the broker, each read of NSE's list."""
+    settings = make_settings(cache_dir=tmp_path / "cache")
+    broker = kite_with_the_index()
+    read: list[str] = []
+
+    class Archives:
+        def __init__(self, settings) -> None:
+            pass
+
+        def symbols(self) -> set[str]:
+            read.append("universe")
+            return {"AAA"}
+
+    class Monday(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 28, 8, 30, tzinfo=tz)
+
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    monkeypatch.setattr(bt, "authenticate", lambda settings: broker)
+    monkeypatch.setattr(bt, "NseArchives", Archives)
+    monkeypatch.setattr(bt, "datetime", Monday)
+    return settings, broker, read
+
+
+def test_the_warm_command_for_the_index_alone_reads_no_universe_and_writes_only_the_index(warm_command, caplog):
+    settings, broker, read = warm_command
+    cache = Path(settings.cache_dir)
+    a_cache_warmed_some_time_ago(cache)
+    others = cache_files(cache)
+
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.backtest"):
+        assert bt.main(["warm", "--index-only", "--history-days", "6400"]) == 0
+
+    assert read == []  # NSE's list is neither fetched nor saved again
+    asked = asked_for(broker)
+    assert {token for token, _, _ in asked} == {NIFTY.token} and len(asked) == 4
+    assert asked[0][1] == MONDAY_28 - timedelta(days=6400) and asked[-1][2] == date(2026, 12, 27)
+    assert cache_files(cache, but="256265.csv") == others and len(read_table(cache / "256265.csv")) == 30
+    assert (
+        f"Warm of the index alone: 1 tokens fetched in 4 requests into {cache}. No share was asked for" in caplog.text
+    )
+
+
+def test_the_warm_command_without_the_option_is_as_it_was(warm_command, caplog):
+    settings, broker, read = warm_command
+    cache = Path(settings.cache_dir)
+    a_cache_warmed_some_time_ago(cache)
+
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.backtest"):
+        assert bt.main(["warm", "--history-days", "60"]) == 0
+
+    assert read == ["universe"]
+    assert {token for token, _, _ in asked_for(broker)} == {1, NIFTY.token}  # the universe's share and the index
+    # the list is written again, with what Kite lists today
+    assert [i.tradingsymbol for i in bt.load_instruments(cache / bt.INSTRUMENTS_FILE)] == ["AAA", "NEW", "NIFTY 50"]
+    assert f"Warm: 3 instruments saved, 2 tokens fetched in 2 requests into {cache}" in caplog.text
+    assert "the index alone" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("lost", "said"),
+    [
+        ("the index", "Kite's list names no 'NIFTY 50' on NSE: nothing is fetched"),
+        ("its candles", "Kite gave no candle of NIFTY 50 from 2023-12-29 to 2026-12-27: nothing is written for it"),
+    ],
+)
+def test_the_warm_command_for_the_index_alone_ends_badly_when_nothing_came(warm_command, caplog, lost, said):
+    settings, broker, read = warm_command
+    if lost == "the index":
+        broker._instruments.remove(NIFTY)
+    else:
+        broker.candles[NIFTY.token] = []
+
+    with caplog.at_level(logging.INFO, logger="stocks_on_the_move.backtest"):
+        assert bt.main(["warm", "--index-only", "--history-days", "1095"]) == 1
+
+    assert said in caplog.text and "Warm of the index alone" not in caplog.text and read == []
+    assert not (Path(settings.cache_dir) / "256265.csv").exists()
+
+
 # ── the command ──────────────────────────────────────────────────────────
 
 

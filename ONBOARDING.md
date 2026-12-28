@@ -636,6 +636,17 @@ logs in once and fetches five years of daily candles for the universe and the
 index, through the day before it runs (ADR-037), into the same cache the live
 run reads, plus the instrument list; after that everything is offline.
 `warm --index NIFTY200MOMENTM30` also fetches that index, for a benchmark.
+`warm --index-only` fetches the regime index and each `--index`, and no
+share (ADR-039). It does not read NSE's list, and it leaves the instrument
+list, the saved universe and every share's candles as they are; where the
+cache holds no instrument list it writes one. Every index it is asked for
+must come: it ends with status 1 when Kite's list lacks one, before
+anything is written, or when Kite gave no candle for one. An index
+that reaches further back than the shares changes two things. `run` over
+the cache no longer moves an early `--from` forward to where the index
+begins, so its first run dates can fall where the shares have few candles.
+And a weekly run that finds Kite's candle of the index changed fetches its
+own window again, and the longer history goes.
 
 `run --from 2021-01-06 --to 2026-09-09 --label baseline --cash 100000`
 replays every trading Wednesday (`TRADING_WEEKDAY`). The pipeline sees candles
@@ -753,6 +764,13 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
     has a count and no verdict.
   - The reports are written again on each run in `NSE_FILES_DIR/check/`:
     `checks.csv`, and a file a check with what it found.
+  - Kite's index for the store's whole range comes from a warm of the
+    index alone, which logs in to Kite and fetches no share:
+    `python -m stocks_on_the_move.backtest warm --index-only
+    --history-days 6400`, or as many days as reach the store's first
+    day. Run `check` after it. Should a weekly run cut
+    the index's file back to its own window, `check` says how many
+    sessions it could not compare, and the warm is run again.
 
 Between two run dates a store's replay walks every session, which the
 cache's does not:

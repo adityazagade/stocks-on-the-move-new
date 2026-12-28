@@ -5,7 +5,9 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
 - ``warm``: log in once and fetch years of daily candles for the universe and
   the regime index into the same per-token cache the live run reads, plus the
   instrument list the replay needs. ``--index NAME`` fetches a further index,
-  for a benchmark. Everything after this is offline.
+  for a benchmark. ``--index-only`` fetches the indices and no share, and
+  leaves every other file of the cache as it is: what ``nse_history check``
+  compares a store's index with (ADR-039). Everything after this is offline.
 - ``run``: walk every configured trading weekday from ``--from`` to ``--to``.
   For each run date the pipeline sees candles strictly before that date, and
   ``ReplayExecutor`` fills an intent in full at that date's open or refuses
@@ -233,6 +235,10 @@ def index_instrument(instruments: Iterable[Instrument], name: str, settings: Set
 
 
 # ── warm-up: years of candles into the same cache the live run reads ─────
+class NoIndexFetched(Exception):
+    """A warm of the index alone that got nothing for an index it asked for: said, and never a warm that went well."""
+
+
 def warm_cache(
     broker: Broker,
     settings: Settings,
@@ -241,6 +247,7 @@ def warm_cache(
     history_days: int,
     today: date,
     indices: Sequence[str] = (),
+    index_only: bool = False,
 ) -> dict[str, int]:
     """Fetch ``history_days`` of daily candles per instrument in chunks Kite accepts, merging into the cache files.
 
@@ -249,21 +256,39 @@ def warm_cache(
     before ``today``, and a row a file already holds for ``today`` or later is
     dropped: a candle for the day itself is not finished (ADR-037). ``indices``
     names further indices to fetch, for ``run --benchmark`` (ADR-038).
+
+    ``index_only`` fetches the regime index and those ``indices``, and no share
+    whatever the ``universe`` (ADR-039). It then leaves every other file of the
+    cache as it is: an instrument list the cache holds is not written again,
+    since a replay over the cache reads that list beside the shares' candles
+    and none of those was fetched. Where the cache holds no list it writes one.
+    An index's file is merged as any file is: a candle it holds for a day Kite
+    answers again is replaced by Kite's, and every other row stays. Every
+    index it is asked for must come. It raises ``NoIndexFetched`` when Kite's
+    list lacks the regime index or one of the ``indices``, before anything is
+    written, and when Kite gave no candle for one of them.
     """
     instruments = broker.instruments("NSE")
-    save_instruments(instruments_path(settings), instruments)
-    wanted = universe_instruments(instruments, universe, settings)
+    wanted = universe_instruments(instruments, set() if index_only else universe, settings)
+    unlisted = [] if wanted else [settings.index_symbol]
     for name in indices:
         extra = index_instrument(instruments, name, settings)
         if extra is None:
             logger.warning("No instrument named %r on %s; nothing fetched for it", name, settings.index_exchange)
+            unlisted.append(name)
         elif extra not in wanted:
             wanted.append(extra)
+    if index_only and unlisted:
+        names = ", ".join(repr(name) for name in unlisted)
+        raise NoIndexFetched(f"Kite's list names no {names} on {settings.index_exchange}: nothing is fetched")
+    if not (index_only and instruments_path(settings).exists()):
+        save_instruments(instruments_path(settings), instruments)
     start = today - timedelta(days=history_days)
     last_day = today - timedelta(days=1)
     cache_dir = Path(settings.cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     requests = 0
+    unanswered: list[str] = []
     for inst in wanted:
         frames: list[pd.DataFrame] = []
         chunk_start = start
@@ -275,6 +300,7 @@ def warm_cache(
                 frames.append(pd.DataFrame(rows))
             chunk_start = chunk_end + timedelta(days=1)
         if not frames:
+            unanswered.append(inst.tradingsymbol)
             continue
         fresh = pd.concat(frames, ignore_index=True)
         fresh["date"] = pd.to_datetime(fresh["date"])
@@ -284,6 +310,10 @@ def warm_cache(
             fresh = pd.concat([cached, fresh], ignore_index=True)
         merged = fresh.drop_duplicates(subset="date", keep="last").sort_values(by="date").reset_index(drop=True)
         before(merged, today).to_csv(path, index=False)
+    if index_only and unanswered:
+        raise NoIndexFetched(
+            f"Kite gave no candle of {', '.join(unanswered)} from {start} to {last_day}: nothing is written for it"
+        )
     return {"instruments": len(instruments), "tokens": len(wanted), "requests": requests}
 
 
@@ -2401,6 +2431,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     warm.add_argument(
         "--index", action="append", default=[], metavar="NAME", help="also fetch this index, for run --benchmark"
     )
+    warm.add_argument(
+        "--index-only",
+        action="store_true",
+        help="fetch the regime index and each --index, and no share; the universe is not read, and every other file "
+        "of the cache stays as it is (for `nse_history check`)",
+    )
     runp = sub.add_parser("run", help="replay the pipeline over the cache or a store and write a labelled result")
     runp.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="first run date, YYYY-MM-DD")
     runp.add_argument("--to", dest="end", type=date.fromisoformat, required=True, help="last run date, YYYY-MM-DD")
@@ -2499,20 +2535,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(settings.log_level)
 
     if args.command == "warm":
-        source = NseArchives(settings)
-        universe = source.symbols()
-        if not universe:
-            logger.error("Empty universe; nothing to warm")
-            return 1
+        universe: set[str] = set()
+        if not args.index_only:  # the universe is NSE's list, fetched and saved: a warm of the index reads none
+            universe = NseArchives(settings).symbols()
+            if not universe:
+                logger.error("Empty universe; nothing to warm")
+                return 1
         broker = authenticate(settings)
-        counts = warm_cache(
-            broker,
-            settings,
-            universe,
-            history_days=args.history_days,
-            today=datetime.now(IST).date(),
-            indices=args.index,
-        )
+        try:
+            counts = warm_cache(
+                broker,
+                settings,
+                universe,
+                history_days=args.history_days,
+                today=datetime.now(IST).date(),
+                indices=args.index,
+                index_only=args.index_only,
+            )
+        except NoIndexFetched as exc:
+            logger.error("%s", exc)
+            return 1
+        if args.index_only:
+            logger.info(
+                "Warm of the index alone: %d tokens fetched in %d requests into %s. No share was asked for",
+                counts["tokens"],
+                counts["requests"],
+                settings.cache_dir,
+            )
+            return 0
         logger.info(
             "Warm: %d instruments saved, %d tokens fetched in %d requests into %s",
             counts["instruments"],
