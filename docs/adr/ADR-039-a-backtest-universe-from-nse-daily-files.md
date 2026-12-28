@@ -2901,8 +2901,8 @@ three readings.
 
 The answer came after the fourth part's first slice was
 built. That slice rests on none of the three. **The fourth
-part's readings are a separate decision**, as the owner said,
-and are still open.
+part's readings were a separate decision**, as the owner
+said. It follows the slice below.
 
 **Step 6, fourth part, first slice: what the summary counts.**
 The store's reader now says what its records left in a price,
@@ -3114,6 +3114,140 @@ changed: the console's list, the note and the summary's
 fields. Five were put in again as the code now reads, and
 each fails a test. The sixth, of the note's old wording, gave
 way to this slice's two.
+
+**Accepted by the owner on 2026-12-28**, of the fourth part's
+first slice: three readings.
+
+- A wording that did not read is counted apart, as
+  `held_through_unread`.
+- A record without an established session of effect is not
+  counted. **DSKULKARNI 2026-08-03 and BURNPUR 2026-08-11
+  stay with step 8**, as the owner asked.
+- Seven sessions are the action's session and the seven after
+  it. The 13 early sales stand, and not the 9.
+
+**A follow-up, as the owner asked**: the count that is too
+low where a second rise falls inside the seven sessions of a
+first. Nothing is built for it yet. The slice's other readings
+were not put to the owner one by one, the unlisted holding at
+a link among them. They stand as written above.
+
+**Step 6, fourth part, second slice: the sale of a share that
+is back.** A measurement. No rule is changed, and no code.
+
+**Where a replay and the weekly run can part.** For a holding
+still held, in one place. The replay ranks the companies that
+traded in the five sessions before a run date, and the weekly
+run ranks what its list names. A holding the replay's list
+has dropped is asked to leave as `unranked`, before any other
+rule is looked at. The order can fill only on a run date on
+which the share trades again, after five sessions or more
+away. Its reason says whose rule it is:
+
+- `unranked:history`: the share is short of the run's 127
+  candles. The weekly run sells it by the same rule.
+- `unranked:below_ma100` and `unranked:gap`: the list dropped
+  it, and the weekly run's own rule of that name sells it too.
+- `unranked:not_in_universe`, and `unranked:` with any other
+  entry filter, as `volume` or `non_compliant`: a cause the
+  weekly run lacks, called the five sessions alone below.
+  The weekly run would rank the share. Whether its rank
+  cut-off or its trailing stop would then sell it was not
+  evaluated: the replay looks at neither for such a holding.
+  Under `not_in_universe` the share fails no entry filter,
+  so the trend average and the gap rule would keep it. Under
+  `volume` it is above its trend average, and its gap was
+  not looked at. Under `non_compliant` nothing was.
+
+**A holding written off is the other place.** The weekly run
+would still hold the shares if the company traded again. In
+the five replays below 40 holdings were written off, of 11
+companies. None of the 11 has a candle after its write-off.
+
+**Method.** The whole range was replayed on each weekday, on
+a starting cash of Rs 10,00,000. Wednesday's is the first
+slice's last replay, made before that slice's last two edits:
+a docstring, and one line of the reader, which reads the same
+283 on this store. The other four are on the code as pushed.
+Each summary names the store `b750fa22…`.
+For each replay the positions were built again from its
+`trades.csv`, the count rows of `events.csv` and the
+write-offs of `closures.csv`, and each holding's sessions
+without a trade were read from the store's candles. On every
+weekday the halts of 60 sessions or more are as many as the
+write-downs of `closures.csv`, and those of 250 as many as
+its write-offs.
+
+|                                    | Mon    | Tue    | Wed    | Thu    | Fri    |
+|------------------------------------|--------|--------|--------|--------|--------|
+| Run dates                          | 844    | 845    | 845    | 837    | 790    |
+| Trades                             | 10,165 | 10,104 | 10,282 | 10,090 | 9,890  |
+| Halts of a holding                 | 37     | 28     | 28     | 32     | 22     |
+| of them back while it was held     | 30     | 20     | 18     | 23     | 16     |
+| of them after six sessions or more | 7      | 5      | 1      | 4      | 1      |
+| of them written off                | 7      | 8      | 10     | 9      | 6      |
+| Orders for the five sessions alone | 16     | 13     | 11     | 18     | 9      |
+| refused, the share had no price    | 15     | 12     | 11     | 18     | 9      |
+| refused, the day was locked        | 1      | 1      | 0      | 0      | 0      |
+| filled                             | 0      | 0      | 0      | 0      | 0      |
+| Sales as `unranked:history`        | 8      | 5      | 3      | 3      | 4      |
+
+**What the five replays show.**
+
+- **No sale was made for the five sessions alone.** The five
+  replays made 50,531 trades and formed 67 such orders: 51
+  as `not_in_universe`, 9 as `non_compliant` and 7 as
+  `volume`. 65 found no price: the share was still away, and
+  no rule could have sold it. One more order, on a Friday,
+  read `unranked:below_ma100`, and found no price either.
+- **Two found the share back on the run date itself**, and
+  were refused because the day was locked against a sale:
+  SABEVENTS on Monday 2022-01-24, back after nine sessions,
+  and SHEKHAWATI on Tuesday 2024-09-10, back after nine
+  sessions and a consolidation of ten into one. These are the
+  only two orders under such a cause that met a price. Both
+  read `not_in_universe`: the trend average and the gap rule
+  would have kept the share that day, and the rank cut-off
+  and the trailing stop were not evaluated. In both, the
+  run's own rules asked for the sale from the next run date:
+  `unranked:history` for the one, the trailing stop for the
+  other. Each was refused for weeks more, locked or without
+  a price.
+- **23 sales were made as `unranked:history`**, of shares
+  with 77 to 126 candles of the 127. 22 had traded in the
+  five sessions before. One, VIPULLTD on Thursday 2015-04-23,
+  was back that day after 55 sessions, out of the list and
+  short of history at once. The weekly run would make all
+  23, on candles that hold the same sessions. Kite's candles
+  were not compared.
+- **After a halt of five sessions or fewer** a holding was
+  kept, resized, sold by an ordinary rule or as short of
+  history, or its order was refused on a locked day.
+- **No holding came back from a write-down**, on any
+  weekday. Each one written down was written off: 7, 8, 10,
+  9 and 6. A return from a write-down is still shown by
+  fixtures alone.
+
+**Across the whole store**, whatever a replay holds. Since
+2010-10-19 a company traded again after five sessions or more
+away 6,385 times. On 176 of them it had its 127 candles: 105
+Mondays, 31 Tuesdays, 16 Wednesdays, 14 Thursdays and 10
+Fridays, of 160 companies. Only on such a day, where it is a
+run date, can the five sessions alone sell a holding. The
+five replays held a share on two of them, the two above.
+
+**Not measured.** On those same days the replay cannot buy a
+share that the weekly run could rank. It is in the list again
+at the next run date. Whether any of the 176 would have been
+bought was not looked at. Nor was any setting but the
+default, or any threshold of the stopped share but 60 and
+250.
+
+**The note is as it was.** It still says that the sale of a
+share that is back has not been looked at. Its last wording
+is the next slice, with the owner's word on when a figure may
+be quoted. No return is quoted here, and nothing is claimed
+of the time a replay takes.
 
 ## Notes
 
