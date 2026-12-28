@@ -892,12 +892,15 @@ closes, by one to six paise. The owner allowed six paise on
 2026-12-28, with the regime read on both, and under that rule the
 index passes. The owner read the unresolved and the unexplained on
 2026-12-29 and gave three rows for the overrides table: the tenth
-part. The seventh and eighth parts are of the store before those
-rows, and are to be repeated on the new one. The ADR stays Accepted
-until then. Four follow-ups are open: two of step 6, which *What
-step 6 leaves open now* names, and two of the longer index, which
-*Two things a longer index changes* names. *What step 8 turned up*
-lists what the checks found for the owner to read.
+part. The seventh and eighth parts were of the store before those
+rows, and were repeated on the new one: the eleventh part. Nothing
+of step 8 is left to build or to run. The ADR stays Accepted until
+the owner says to mark it Implemented, and until then the note of a
+store's summary keeps its lead, "Not validated yet". Four follow-ups
+are open: two of step 6, which *What step 6 leaves open now* names,
+and two of the longer index, which *Two things a longer index
+changes* names. *What step 8 turned up* lists what the checks found
+for the owner to read.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -4207,6 +4210,8 @@ package. Trades are counted here, and no return is quoted.
   1,104, each with its cause and what was seen. Keeping
   that file is my choice. The plan asks for what is left to
   be listed here, and 674 rows are too many for this page.
+  The eleventh part made the file again on the store with
+  the owner's three rows: it holds that part's 1,068.
 - **What it does not show.** A company's candles are
   compared only where a trade differs. Kite's candles are
   the kit's copy and not the owner's cache. Whether the
@@ -4305,7 +4310,14 @@ the broker's charges as read on 2026-12-25, on every date."
 - **The engine**: passed, in the suite and on the owner's
   candles.
 - **The differences and the assumptions**: recorded, in the
-  seventh and eighth parts. Neither is a pass or a fail.
+  seventh and eighth parts, and again on the store with the
+  owner's three rows, in the eleventh. Neither is a pass or
+  a fail.
+- **What is left** is the owner's word. Nothing of step 8
+  is left to build or to run. Marking the ADR Implemented,
+  and what the note of a store's summary says once it is,
+  are the owner's to say. Until then the note's lead
+  stays "Not validated yet".
 
 **What step 8 turned up, for the owner to read.** None of
 it is acted on here.
@@ -4475,6 +4487,165 @@ Nothing in the module changed.
 
 **The suite** is as it was, 1,372 tests, with `ruff`, `ty`
 and the hooks: no test reads the repository's table.
+
+**Step 8, eleventh part: the two comparisons again, on the
+store with the three rows.** The seventh and eighth parts
+were made on store `b750fa22`. The owner asked for both
+again on the new store. They were run in scratch on
+`84ee62a6`, by the source of `875ce49`. Since `723e8a5`
+that source differs in `check` alone, so a replay runs the
+same code, and Kite's replay of the seventh part stands as
+it was. Seven replays were made: the December 2021 variant
+on the store, and the six of the eighth part. Nothing is
+added to the package.
+
+- **Each ran as its twin did**: status 0, the same run
+  dates and settings, the same note, and the new store's
+  name in its summary.
+- **Each makes its twin's trades up to 2022-03-30**, NGIL's
+  session and the earliest of the three. That day NGIL's
+  holder is credited the rights' part, and the credit
+  counts in the equity a position is sized by. In five of
+  the seven the first trade that differs is a purchase of
+  that day, one share larger. In the other two it is
+  NGIL's own sale on 2022-04-06: the same shares at the
+  same price, sold by the rank alone, where its twin's
+  sale was also for a close below the 100-session average.
+- **What the three rows do in a replay.** NGIL's holder is
+  paid on 2022-03-30 and HILTON's on 2022-10-20. DUCON is
+  still held through its bonus. So a summary counts one
+  holding held through an unresolved action where it
+  counted three, in all seven.
+- **DOLPHIN moves a replay most.** With its split left in
+  the price the share read as a fall of nine tenths, and
+  no replay of the store bought it before 2024-06-12. Each
+  of the seven now buys it on 2024-04-18, where its twin
+  bought SOMATEX, and none buys VIJIFIN on 2024-05-02,
+  which each twin did.
+- **What follows is not traced trade by trade.** A replay
+  that parts from its twin trades differently from that
+  date on. Of the first replay's trades, matched by run
+  date, name and side, 10,238 are in both. 48 are the new
+  one's alone and 44 its twin's.
+
+**The December 2021 pair.** Kite's replay makes 3,214
+trades, as it did, and the store's 3,130 where it made
+3,124. The regime is the same on each of the 265 run
+dates. 2,638 trades are in both, and 412 of those are of
+the same share count. 492 are the store's alone and 576
+Kite's alone: 1,068 where there were 1,104. Each is put
+down as the seventh part says.
+
+| Put down to | The store's alone | Kite's alone | Companies |
+|---|---|---|---|
+| Kite's list lacks the company | 90 | 0 | 17 |
+| Kite's candles for it begin later | 9 | 0 | 2 |
+| The store lacks its SME period | 0 | 185 | 20 |
+| The `BZ` rule, read from the name of another day | 20 | 34 | 8 |
+| A step in Kite's candles at a change of series | 20 | 0 | 3 |
+| A factor only one source applies | 13 | 3 | 5 |
+| A later factor lifts Kite's volume over the floor | 0 | 32 | 7 |
+| A move the store leaves in the price | 1 | 1 | 1 |
+| A dividend Kite takes out of the price | 3 | 2 | 1 |
+| A constant between the two, and nothing else | 84 | 130 | 69 |
+| The candles agree in every field | 252 | 189 | 157 |
+| All | 492 | 576 | |
+
+- **In the three companies the store's replay now trades
+  as Kite's does.** DOLPHIN: all ten trades on the same
+  dates, where six differed. HILTON: the sale of 2022-12-21
+  in place of one a fortnight earlier. Four of its trades
+  still differ and are put down to a constant: its two
+  later rights issues, which Kite's candles carry back.
+  VIJIFIN: the four trades from 2024-05-02 that Kite's
+  replay never made are gone, and with them the sixth
+  company of a factor only one source applies. NGIL's
+  three trades were on Kite's dates before and are now.
+- **DUCON's two trades are the one move left in the
+  store's price.**
+- **Not explained one by one: 655**, where 674 were. 214
+  are in 69 companies whose candles differ by a constant
+  and nothing else, and 441 in 157 whose candles agree in
+  every field.
+- **Between the two lists**: 1,027 rows are in both, 77 in
+  the earlier alone and 41 in the new alone.
+- **The first date is as it was**: it is before 2022-03-30.
+- **The constants beside the store's own factors.** Over
+  the 69 companies there are 199 pairs of a date and a
+  company. On 183 the constant is the product of the
+  store's later factors. The other 16 are of GNFC, LANCER,
+  MAGNUM, RSYSTEMS, INDUSTOWER and WEL, six of the seven
+  the seventh part names. The same count on the store
+  before gives 188 of 204. The seventh part's 260 took in
+  the seven companies of the volume floor, and that count
+  was not made again.
+- **The rows** in `docs/adr-039-differing-trades.csv` are
+  these 1,068 now. The 1,104 of the seventh part are in
+  the file's history.
+
+**The six of the eighth part.** Every company, on
+Wednesdays from 2010-10-20 to 2026-12-23, 845 run dates,
+the defaults with Rs 10 lakh, as before.
+
+**Every figure of this part is preliminary and
+unvalidated.** Each comes with its summary's note, which is
+the eighth part's, word for word, in all six: "Not
+validated yet: NSE's daily files, each run date ranking the
+companies that traded in the five sessions before it. A
+holding's share count follows a split, a consolidation and
+a bonus, and it is paid in cash what a rights issue or a
+demerger took out of its price. A share that stops trading
+is written down and then written off at a recovery that is
+an assumption, not a measurement. The summary counts the
+holdings held through an action that NSE's records did not
+establish, and events.csv lists them. A company that traded
+in none of those five sessions is not bought and, if held,
+is asked to leave, a rule the weekly run does not have.
+Quote a figure of this summary only with this note. Fills
+at the run date's open; an order on a one-price day that
+moved against it is refused, which is an assumption;
+slippage by turnover tier, a guess, times 1; the broker's
+charges as read on 2026-12-25, on every date."
+
+| Replay, preliminary and unvalidated | End equity, Rs | A year | Deepest fall, weekly | Trades | Recovered, Rs | For schemes, Rs |
+|---|---|---|---|---|---|---|
+| The Decision's: recovery 0.5, 60 and 250 sessions, 10% | 1,773,228 | 3.60% | -41.0% | 10,286 | 177,613 | 37,342 |
+| Recovery 0 | 1,512,370 | 2.59% | -42.2% | 10,233 | 0 | 31,949 |
+| Recovery 1 | 2,098,622 | 4.69% | -39.6% | 10,311 | 384,641 | 43,703 |
+| 125 and 500 sessions | 1,747,976 | 3.51% | -41.5% | 9,975 | 177,852 | 36,919 |
+| Scheme fall 3% | 1,760,424 | 3.56% | -41.1% | 10,260 | 176,842 | 36,736 |
+| Scheme fall `off` | 1,736,857 | 3.47% | -41.2% | 10,267 | 176,799 | 0 |
+
+- **Each row ends Rs 44,688 to Rs 58,558 above its row in
+  the eighth part**, preliminary and unvalidated as both
+  are. In the first replay the two equities are Rs 2,158
+  apart on 2022-03-30, NGIL's credit, and Rs 6,290 on
+  2024-01-31. They are Rs 60,636 apart on 2024-06-12,
+  after the weeks in which the new replay held DOLPHIN
+  and its twin SOMATEX and then VIJIFIN. Which holding
+  made how much of that was not worked out. The deepest
+  fall is of earlier years, and is the same in each.
+- **The rights received fall**, from Rs 23,560 to Rs 7,038
+  in the first replay, though two more issues are paid:
+  Rs 2,158 on 94 shares of NGIL and Rs 1,306 on 313 of
+  HILTON. The twin was paid Rs 20,075 for VIJIFIN's issue
+  of 2024-05-15, which the new replay does not hold.
+- **What stands from the eighth part.** The same ten
+  holdings stop in all six, each written down and then
+  written off, and none comes back. The ten were worth
+  Rs 355,227 at their last closes in the first replay, as
+  before. The schemes are the store's, which did not
+  change, and the replays part from one another on the
+  dates given there, all before 2022.
+- **The recovery still moves the result most.** Between a
+  recovery of 0 and of 1 the end equity differs by
+  Rs 586,253, where it differed by Rs 572,383.
+- **One path each**, as before. A row here differs from
+  its row there by the three rows and the path together.
+- **Counted in all six**: one holding held through an
+  unresolved action, 12 to 14 sales before a credit, no
+  purchase refused for unsettled cash, and no gap in the
+  range.
 
 ## Notes
 
