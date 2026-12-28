@@ -873,14 +873,19 @@ after that morning's orders.
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
 eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Of step 8 four parts are
-built: `check`, with the calendar, the index and ten lists to read,
-and `warm --index-only`, with which the owner brought Kite's index
-into the cache. The owner's check of the index
-ran in full on 2026-12-28 and differs on 168 closes. Four follow-ups
-are open: two of step 6, which *What step 6 leaves open now* names,
-and two of the longer index, which *Two things a longer index
-changes* names. The ADR stays Accepted until step 8 is done.
+from writing over a result of the other. Of step 8 all that was to
+be built is built: `check`, with the calendar, the index and ten
+lists to read, and `warm --index-only`, with which the owner brought
+Kite's index into the cache. Its five checks have run, and *Where
+step 8 stands* gives each. One has not passed: the owner's check of
+the index ran in full on 2026-12-28 and differs from Kite's on 168
+closes, by one to six paise. The plan asks for equal closes, and it
+gives the owner the reading of the unresolved and the unexplained.
+The ADR stays Accepted until the owner has ruled on the one and
+read the other. Four follow-ups are open: two of step 6, which
+*What step 6 leaves open now* names, and two of the longer index,
+which *Two things a longer index changes* names. *What step 8
+turned up* lists what the checks found for the owner to read.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -4195,6 +4200,126 @@ package. Trades are counted here, and no return is quoted.
   the kit's copy and not the owner's cache. Whether the
   weekly run's candles hold the same steps and dividends
   was not looked at.
+
+**Step 8, eighth part: what rests on the assumptions.** The
+fifth check. Six replays by the command, in scratch, on the
+source of `723e8a5` and store `b750fa22`: every company, on
+Wednesdays from 2010-10-20 to 2026-12-23, 845 run dates,
+the defaults with Rs 10 lakh. One is on the Decision's
+assumptions and five change one of them. The two thresholds
+are changed together, in one replay: that is my reading of
+the plan's six.
+
+**Every figure of this part is preliminary and
+unvalidated.** Each comes with its summary's note, which is
+the same in all six: "Not validated yet: NSE's daily files,
+each run date ranking the companies that traded in the five
+sessions before it. A holding's share count follows a
+split, a consolidation and a bonus, and it is paid in cash
+what a rights issue or a demerger took out of its price. A
+share that stops trading is written down and then written
+off at a recovery that is an assumption, not a measurement.
+The summary counts the holdings held through an action that
+NSE's records did not establish, and events.csv lists them.
+A company that traded in none of those five sessions is not
+bought and, if held, is asked to leave, a rule the weekly
+run does not have. Quote a figure of this summary only with
+this note. Fills at the run date's open; an order on a
+one-price day that moved against it is refused, which is an
+assumption; slippage by turnover tier, a guess, times 1;
+the broker's charges as read on 2026-12-25, on every date."
+
+| Replay, preliminary and unvalidated | End equity, Rs | A year | Deepest fall, weekly | Trades | Recovered, Rs | For schemes, Rs |
+|---|---|---|---|---|---|---|
+| The Decision's: recovery 0.5, 60 and 250 sessions, 10% | 1,727,331 | 3.43% | -41.0% | 10,282 | 177,613 | 36,374 |
+| Recovery 0 | 1,467,681 | 2.40% | -42.2% | 10,231 | 0 | 31,465 |
+| Recovery 1 | 2,040,064 | 4.50% | -39.6% | 10,307 | 384,078 | 42,735 |
+| 125 and 500 sessions | 1,701,075 | 3.34% | -41.5% | 9,992 | 177,570 | 35,951 |
+| Scheme fall 3% | 1,713,594 | 3.38% | -41.1% | 10,264 | 176,842 | 36,252 |
+| Scheme fall `off` | 1,686,509 | 3.28% | -41.2% | 10,289 | 176,799 | 0 |
+
+- **The same ten holdings stop in all six.** Each is
+  written down and then written off, and none comes back:
+  `write_downs_ended` is 0 six times. So the thresholds of
+  125 and 500 moved the dates of the same ten, and tested
+  no share that returns.
+- **The recovery moves the result most.** The ten were
+  worth Rs 355,227 at their last closes in the first
+  replay. Between a recovery of 0 and of 1 the end equity
+  differs by Rs 572,383: the replays part on 2011-02-23,
+  after the first write-down, and trade differently from
+  there.
+- **The ten are not ten failures.** ALOKTEXT and SUBEX
+  traded on as ALOKINDS and SUBEXLTD, 20 and 15 days
+  later: two of the links the research build makes and the
+  store does not. NSE's last record for each is a capital
+  reduction. COMSYS, VARUNSHIP and JSLHISAR end on a scheme
+  of amalgamation, a scheme of arrangement and a merger.
+  CHEMPLAST, DENSO, NEOCORP, PANASONIC and ELECTROSL have
+  no record of an action in the bundles from 45 days before
+  their last session to 11 after. So part of the spread is
+  of links and mergers the store does not hold, and not of
+  what a failed company returns.
+- **The scheme fall.** At 10% the store rebases 139
+  schemes, at 3% 172 and at `off` none. The first replay
+  and the one at 3% held the same two schemes and were paid
+  for both. They part on 2013-04-17 all the same, through
+  the candles of the 33 more that are rebased. At `off`
+  nothing is paid, and the fall is a loss in the price:
+  that replay parts from the first on 2012-03-21.
+- **One path each.** A replay that parts from the first
+  trades differently from that date on. A difference
+  between two rows is the assumption and the path together.
+  A second variant was not run.
+- **Counted in all six**: three holdings held through an
+  unresolved action, 12 to 14 sales before a credit, no
+  purchase refused for unsettled cash, and no gap in the
+  range.
+
+**Where step 8 stands.** The five checks have run.
+
+- **The index**: the calendar passes. 168 of the 4,213
+  closes differ from Kite's, by one to six paise, and
+  Kite's is the lower each time. The plan asks for equal
+  closes, and the owner keeps the comparison exact. So
+  this check has not passed, and the ADR stays Accepted
+  until the owner rules on it.
+- **The data**: the lists of the third and fourth parts are
+  made, and the comparison of the sixth is recorded. The
+  plan ends this check with the owner reading the
+  unresolved and the unexplained, 245 and 143 rows. That
+  reading is the owner's, and none is recorded here.
+- **The engine**: passed, in the suite and on the owner's
+  candles.
+- **The differences and the assumptions**: recorded, in the
+  seventh and eighth parts. Neither is a pass or a fail.
+
+**What step 8 turned up, for the owner to read.** None of
+it is acted on here.
+
+- **Links for the overrides table**: the 13 pairs by the
+  issuer's part that the research build makes. Two of
+  them, ALOKTEXT and SUBEX, were held and written off in
+  the six replays.
+- **A merger or a scheme at the end of a company**: COMSYS,
+  VARUNSHIP and JSLHISAR were written off at the recovery,
+  where a holder may have received another company's
+  shares. The store has no rule for that.
+- **Moves beside which Kite's basis changes**: DOLPHIN on
+  2024-01-29, WEL on 2024-11-12 and LANCER on 2026-08-17,
+  after the ones the fourth part names. Each would take an
+  owner's row, with a source.
+- **Kite's candles**, as the kit holds them: a step at a
+  change of series in three shares; dividends taken out of
+  VEDL's and GNFC's prices; the SME period of a share that
+  moved to the main board; a volume on today's share count;
+  and the `BZ` rule read from the saved list's name. A
+  replay under `--source kite` meets all five. The weekly
+  run reads Kite's candles too: whether the first two reach
+  it was not looked at.
+
+**The suite** is as it was, 1,361 tests: the sixth, seventh
+and eighth parts change no code.
 
 ## Notes
 
