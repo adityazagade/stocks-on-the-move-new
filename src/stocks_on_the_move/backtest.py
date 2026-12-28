@@ -39,7 +39,10 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   250th is marked at the market from that open. ``closures.csv`` lists each.
   The summary counts the holdings held through an action NSE's records did not
   establish, which ``events.csv`` lists too, and the sales that sold the new
-  shares of a split or a bonus within seven sessions of it.
+  shares of a split or a bonus within seven sessions of it. A result's
+  directory is named by its dates and its label, on either source: a command
+  that would write into one that holds a result of the other source is
+  refused before it writes anything.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
@@ -1672,7 +1675,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
                 "from": bt.dates[0].isoformat(),
                 "to": bt.dates[-1].isoformat(),
                 "run_dates": len(bt.dates),
-                "source": "kite" if bt.store is None else "nse",
+                "source": source_of(bt),
                 "universe_size": len(bt.universe) if bt.store is None else None,  # a store's is each date's own
                 "cash": cash,
                 "conventions": dataclasses.asdict(conventions),
@@ -1688,6 +1691,11 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     )
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
+
+
+def source_of(bt: Backtest) -> str:
+    """What a replay reads, as its summary names it: the Kite cache, or a store of NSE's daily files (ADR-039)."""
+    return "kite" if bt.store is None else "nse"
 
 
 def made_with(bt: Backtest) -> dict[str, Any]:
@@ -1707,7 +1715,7 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         "charges": charges.label(bt.settings),  # flat, or the schedule and the day its rates were read (ADR-040)
         "weekday": WEEKDAYS[bt.settings.trading_weekday],
         "measured_from": "starting_cash",  # where the return and the falls start; "first_mark" before ADR-038
-        "source": "kite" if bt.store is None else "nse",
+        "source": source_of(bt),
     }
     if bt.store is not None:
         days = gaps_in(bt)
@@ -2324,6 +2332,63 @@ def result_dir(settings: Settings, first: str, last: str, label: str) -> Path:
     return backtests_dir(settings) / f"{first}_{last}-{label}"
 
 
+def destinations(settings: Settings, replays: Sequence[Backtest], label: str, *, combined: bool) -> list[Path]:
+    """Every directory one ``run`` command writes: one for each replay, then the combined summary's when it has one.
+
+    The command checks this list before it writes anything and then writes into it, so that no
+    directory is written that was not looked at.
+    """
+    dirs = [result_dir(settings, bt.dates[0].isoformat(), bt.dates[-1].isoformat(), bt.label) for bt in replays]
+    if combined:  # as ``combine`` names it: from the earliest first run date to the latest last one
+        first = min(bt.dates[0] for bt in replays)
+        last = max(bt.dates[-1] for bt in replays)
+        dirs.append(result_dir(settings, first.isoformat(), last.isoformat(), label))
+    return dirs
+
+
+SOURCE_NAMES = {"kite": "the Kite cache", "nse": "a store of NSE's daily files"}
+
+
+def held_source(out_dir: Path) -> str | None:
+    """The source of the result a directory holds, as its summary says; ``None`` when it holds no summary.
+
+    A summary that names no source was written when there was one source, and is of the Kite cache.
+    One that does not read cannot say what it is of, and may be the other source's: that stops the
+    command. A directory with no summary holds no result, whatever a replay that stopped left in it.
+    """
+    path = out_dir / "summary.json"
+    if not path.is_file():
+        return None
+    try:
+        summary = json.loads(path.read_text())
+    except ValueError:  # not JSON, or not text
+        summary = None
+    if not isinstance(summary, dict):
+        raise ValueError(
+            f"{path} does not read as a summary, so what it is a result of cannot be told: nothing is written. "
+            "Move that directory away, or pass another --label"
+        )
+    return str(made_how(summary)["source"])
+
+
+def refuse_other_source(source: str, dirs: Sequence[Path]) -> None:
+    """Stop a command that would write over a result of the other source, before it writes anything (ADR-039).
+
+    A result's directory is named by its dates and its label, and by nothing of its source, so a
+    replay of the cache and one of a store can name the same one. A replay of the same source goes
+    ahead and replaces what is there, as it always has.
+    """
+    others = [(out_dir, held) for out_dir in dirs if (held := held_source(out_dir)) not in (None, source)]
+    if not others:
+        return
+    theirs = SOURCE_NAMES.get(others[0][1], others[0][1])
+    raise ValueError(
+        f"A result of {theirs} is already in {', '.join(str(out_dir) for out_dir, _ in others)}. This replay is "
+        f"of {SOURCE_NAMES[source]} and would replace it: a result's directory is named by its dates and its "
+        "label alone. Nothing is written. Pass another --label"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m stocks_on_the_move.backtest", description=(__doc__ or "").split("\n\n")[0]
@@ -2460,12 +2525,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run":
         try:
             replays = _assemble(settings, args)  # every replay is built before one is written
+            dirs = destinations(settings, replays, args.label, combined=bool(args.weekdays))
+            refuse_other_source(source_of(replays[0]), dirs)  # and every directory looked at
         except (FileNotFoundError, ValueError, nse_history.Unreadable) as exc:
             logger.error("%s", exc)
             return 1
         summaries = []
-        for bt in replays:
-            out_dir = result_dir(settings, bt.dates[0].isoformat(), bt.dates[-1].isoformat(), bt.label)
+        for bt, out_dir in zip(replays, dirs[: len(replays)], strict=True):
             logger.info(
                 "Replaying %d run dates from %s to %s into %s", len(bt.dates), bt.dates[0], bt.dates[-1], out_dir
             )
@@ -2476,7 +2542,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
         if args.weekdays:
             combined = combine(args.label, summaries)
-            write_combined(result_dir(settings, combined["from"], combined["to"], args.label), combined)
+            write_combined(dirs[-1], combined)
             summaries.append(combined)
         print(summaries[0]["note"])
         print(compare_table(summaries))

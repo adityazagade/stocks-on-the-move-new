@@ -943,6 +943,75 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
     assert "cagr_worst_weekday" in client.get(f"/research/{combined_dir.name}").text
 
 
+def other_sources(out: Path) -> dict[str, bytes]:
+    """A result's directory as a replay of a store left it; every file of it, byte for byte."""
+    (out / "state").mkdir(parents=True)
+    (out / "summary.json").write_text(json.dumps({"label": "theirs", "source": "nse", "store": "a digest"}))
+    (out / "events.csv").write_text("a store's events\n")
+    (out / "state" / "trades_ledger.csv").write_text("a store's ledger\n")
+    return {str(p.relative_to(out)): p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file()}
+
+
+def test_a_replay_of_the_cache_does_not_write_over_a_result_of_a_store_and_replaces_one_of_its_own(
+    replay, monkeypatch, caplog
+):
+    """ADR-039: a result's directory is named by its dates and its label, and by nothing of its source."""
+    settings = replay[0]
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    out = bt.backtests_dir(settings)
+    day = ["--from", "2026-07-08", "--to", "2026-07-08", "--cash", "250000"]
+    taken = out / "2026-07-08_2026-07-08-taken"
+    before = other_sources(taken)
+
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        assert bt.main(["run", *day, "--label", "taken"]) == 1
+    assert {str(p.relative_to(taken)): p.read_bytes() for p in sorted(taken.rglob("*")) if p.is_file()} == before
+    assert [p.name for p in out.iterdir()] == [taken.name]  # and nothing else was written
+    assert f"A result of a store of NSE's daily files is already in {taken}. " in caplog.text
+    assert "This replay is of the Kite cache and would replace it" in caplog.text
+    assert "Nothing is written. Pass another --label" in caplog.text
+
+    # other dates under the same label name another directory, and go ahead
+    week_later = ["--from", "2026-07-15", "--to", "2026-07-15", "--cash", "250000"]
+    assert bt.main(["run", *week_later, "--label", "taken"]) == 0
+    assert (taken / "events.csv").read_text() == "a store's events\n"
+
+    # a summary that names no source was written when the cache was the one source: it is the cache's, and replaced
+    old = out / "2026-07-08_2026-07-08-old"
+    old.mkdir()
+    (old / "summary.json").write_text(json.dumps({"label": "stale", "cagr": 0.1}))
+    assert bt.main(["run", *day, "--label", "old"]) == 0
+    first = json.loads((old / "summary.json").read_text())
+    assert (first["label"], first["source"]) == ("old", "kite")
+    # and so is one that names the cache, as every replay of it has been
+    (old / "summary.json").write_text(json.dumps({**first, "label": "stale"}))
+    assert bt.main(["run", *day, "--label", "old"]) == 0
+    assert json.loads((old / "summary.json").read_text()) == first
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["2026-07-10_2026-07-24-five-fri", "2026-07-06_2026-07-24-five"],
+    ids=["the last weekday's", "the combined's"],
+)
+def test_a_command_by_weekday_over_the_cache_looks_at_every_directory_before_it_writes_one(
+    replay, monkeypatch, caplog, name
+):
+    settings = replay[0]
+    monkeypatch.setattr(bt.Settings, "from_env", classmethod(lambda cls: settings))
+    monkeypatch.setattr(bt, "configure_logging", lambda level: None)
+    out = bt.backtests_dir(settings)
+    before = other_sources(out / name)
+    command = ["run", "--from", "2026-07-06", "--to", "2026-07-24", "--label", "five", "--cash", "500000"]
+
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        assert bt.main([*command, "--weekdays", "0,1,2,3,4"]) == 1
+    assert [p.name for p in out.iterdir()] == [name]  # Monday's replay was not begun
+    held = {str(p.relative_to(out / name)): p.read_bytes() for p in sorted((out / name).rglob("*")) if p.is_file()}
+    assert held == before and f"A result of a store of NSE's daily files is already in {out / name}. " in caplog.text
+
+
 def test_a_combined_summary_stands_alone_in_its_directory(tmp_path):
     out = tmp_path / "2026-07-06_2026-07-24-five"
     out.mkdir()

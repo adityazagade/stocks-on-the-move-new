@@ -724,9 +724,10 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
   other than `NIFTY 50`; a `--benchmark` other than the store's own
   index; and, under `--source kite`, each of a store's five options,
   `--scheme-fall`, `--allow-gaps`, `--stopped-recovery`,
-  `--write-down-after` and `--write-off-after`. A store that is missing,
-  built by another version of the builder, or changed since it was built
-  ends the command with status 1.
+  `--write-down-after` and `--write-off-after`. On either source it
+  refuses a directory that holds a result of the other. A store that is
+  missing, built by another version of the builder, or changed since it
+  was built ends the command with status 1.
 - **All three load the settings**, so the two Kite fields must be set
   though nothing is asked of Kite: that is what `--env-file .env` is for.
   Without them a command stops at once with `Configuration error in the
@@ -776,11 +777,15 @@ validated yet", and the owner's rule holds until ADR-039's step 8 is done:
   is ready to trade live.
 
 **One label a source.** A result's directory is named by its range and its
-label, and by nothing of its source. A replay of the cache and one of a
-store, under one label over the same dates, write into one directory, and
-the later replaces the earlier. Nothing guards that yet; ADR-039 records it
-as to be closed before step 8. Until then give a store's replay a label of
-its own.
+label, and by nothing of its source. A `run` whose directory holds a result
+of the other source is refused before it writes anything, on either source,
+and says to pass another `--label` (ADR-039). Under `--weekdays` every
+directory is looked at first, the combined summary's among them. A replay
+of the same source replaces what is there, as it always has, and a summary
+that names no source is the cache's. `compare` finds a result by its label
+and takes the newest, whatever its dates and its source: one label over
+other dates on the other source is not refused, so give a store's replays
+labels of their own.
 
 **Tests.** `tests/test_settings.py` covers parsing, ranges and the generated
 `.env.example`. `tests/test_kite_auth.py` covers the login module against a

@@ -867,9 +867,10 @@ after that morning's orders.
 
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
-eight are built. Three follow-ups of step 6 are open: *What
-step 6 leaves open*, below, names them. The ADR stays Accepted
-until step 8.
+eight are built, and the guard that keeps a replay of one source
+from writing over a result of the other. Two follow-ups of step 6
+are open: *What step 6 leaves open now*, below, names them. The
+ADR stays Accepted until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -3374,6 +3375,73 @@ writing.
   `README.md` gains the module, and the glossary two words.
 - **The docs hold no figure of a replay**, no time one takes
   and no digest of a store.
+
+**Accepted by the owner on 2026-12-28: step 7, and how the
+guard is to work.** A refusal, with a directory's name left
+as it is. Four rules, as the owner gave them:
+
+- the same source under the same label and dates replaces
+  what is there, as before;
+- another source under the same label and dates is refused,
+  with an error that says to choose another label;
+- a summary that names no source is read as Kite's;
+- under `--weekdays` every destination is looked at before
+  anything is written, the combined summary's among them.
+
+**The guard, as built.** It closes the follow-up recorded in
+step 5's third part.
+
+- **One list of what a command writes**: the directory of
+  each replay and, under `--weekdays`, the combined
+  summary's. The command looks at each, and then writes into
+  that same list.
+- **It looks after every replay is built and before the
+  first is begun.** A replay empties its `state/` as it
+  starts, so a later look would find the other's result
+  already damaged.
+- **What a directory holds is what its `summary.json`
+  says**: its `source`, and Kite's where it names none.
+- **The refusal** names each directory that is taken and
+  both sources. It says that nothing is written and to pass
+  another `--label`, and the command ends with status 1.
+- **It acts on both sources.** A replay of the cache is
+  refused a directory that holds a store's result, as a
+  store's is refused the cache's.
+- **A replay of one store over a result of another store**
+  is of the same source, and goes ahead.
+
+**Beyond the owner's four rules**, three readings:
+
+- **A directory with no `summary.json` holds no result**,
+  whatever a replay that stopped left in it. The command
+  goes ahead.
+- **A summary that does not read stops the command.** It
+  cannot say what it is a result of, and may be the other
+  source's. The message names the file, and says to move the
+  directory away or to pass another label.
+- **One label over other dates on the other source is not
+  guarded.** It names another directory, so nothing is
+  replaced. `compare` still finds a result by its label and
+  takes the newest, whatever its source. The guide says to
+  give a store's replays labels of their own.
+
+**The suite**: 1,305 tests pass, 13 of them new, with
+`ruff`, `ty` and the hooks. The new ones plant a summary by
+hand in a destination and run the command, on each source.
+The refused command leaves that directory byte for byte, its
+`state/` too, and makes no other. Seven faults planted by
+hand each fail a test: the comparison turned round; a summary
+without a source read as a store's; the combined directory
+not looked at; only the first looked at; each looked at only
+as its replay begins; a directory with no summary refused;
+and a summary that does not read taken for the command's own.
+No replay of the owner's files was made.
+
+**What step 6 leaves open now**: two follow-ups, neither
+built. The count of new shares sold too soon is too low where
+a second rise falls within seven sessions of a first. A
+holding that a link carried past a session whose record was
+first published after the link is not listed.
 
 ## Notes
 

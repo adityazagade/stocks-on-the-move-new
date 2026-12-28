@@ -2930,6 +2930,110 @@ def test_each_weekday_replays_the_one_store_and_the_combined_summary_says_what_i
     assert rows["gaps"] == ["0", "0"] and rows["weekday"] == ["mon,wed", "wed"]
 
 
+# ── a result of the other source is not written over (ADR-039) ───────────────
+
+COMMAND_MONDAYS = [T(n) for n in (5, 10, 15, 20, 25, 30)]  # the run dates of ``--weekdays 0`` over the whole fixture
+
+
+def files_of(out: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(out)): p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file()}
+
+
+def planted(out: Path, summary: dict | str | bytes) -> dict[str, bytes]:
+    """A result's directory as another replay left it, under this summary; every file of it, byte for byte."""
+    (out / "state").mkdir(parents=True)
+    said = json.dumps(summary) if isinstance(summary, dict) else summary
+    (out / "summary.json").write_bytes(said if isinstance(said, bytes) else said.encode())
+    (out / "trades.csv").write_text("the other replay's trades\n")
+    (out / "state" / "trades_ledger.csv").write_text("the other replay's ledger\n")
+    return files_of(out)
+
+
+@pytest.mark.parametrize("theirs", [{"label": "taken", "source": "kite"}, {"label": "taken", "cagr": 0.1}])
+def test_a_replay_of_a_store_does_not_write_over_a_result_of_the_cache(trends, command, make_settings, caplog, theirs):
+    """A result's directory is named by its dates and its label alone. A summary that names no source is the cache's."""
+    files_dir, _ = trends
+    out = result(make_settings(), "taken")
+    before = planted(out, theirs)
+
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(files_dir, "--label", "taken")
+    assert status == 1 and files_of(out) == before  # the other's files are as they were, those of its state too
+    assert [p.name for p in bt.backtests_dir(settings).iterdir()] == [out.name]
+    assert f"A result of the Kite cache is already in {out}. " in caplog.text
+    assert "This replay is of a store of NSE's daily files and would replace it" in caplog.text
+    assert "Nothing is written. Pass another --label" in caplog.text
+
+    # another label names another directory, and so do other dates: both go ahead
+    assert command(files_dir, "--label", "free")[0] == 0
+    later = ["--from", T(20).isoformat(), "--to", T(34).isoformat()]
+    assert command(files_dir, "--label", "taken", *later)[0] == 0
+    assert summary_of(settings, "free")["source"] == summary_of(settings, "taken", WEDNESDAYS[3:])["source"] == "nse"
+    assert files_of(out) == before
+
+
+def test_a_replay_of_a_store_replaces_a_result_of_a_store_as_it_always_has(trends, command, make_settings):
+    files_dir, store = trends
+    out = result(make_settings(), "again")
+    planted(out, {"label": "stale", "source": "nse", "store": "the digest of another store"})
+
+    status, settings = command(files_dir, "--label", "again")
+    assert status == 0
+    summary = summary_of(settings, "again")
+    assert (summary["label"], summary["source"], summary["store"]) == ("again", "nse", store.name)
+    assert (out / "trades.csv").read_text() != "the other replay's trades\n"
+
+    # a directory with no summary holds no result: what a replay that stopped left in it is no one's to keep
+    (out / "summary.json").unlink()
+    (out / "trades.csv").write_text("left by a replay that stopped\n")
+    assert command(files_dir, "--label", "again")[0] == 0 and summary_of(settings, "again")["label"] == "again"
+
+
+@pytest.mark.parametrize("unread", ["{not json", "[]", '"words"', b"\xff\xfe\x00"])
+def test_a_summary_that_does_not_read_stops_the_command_since_it_may_be_the_other_sources(
+    trends, command, make_settings, caplog, unread
+):
+    files_dir, _ = trends
+    out = result(make_settings(), "odd")
+    before = planted(out, unread)
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, _ = command(files_dir, "--label", "odd")
+    assert status == 1 and files_of(out) == before
+    assert f"{out / 'summary.json'} does not read as a summary" in caplog.text
+    assert "nothing is written. Move that directory away, or pass another --label" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("label", "dates"),
+    [("two-wed", WEDNESDAYS), ("two", [COMMAND_MONDAYS[0], WEDNESDAYS[-1]])],
+    ids=["the last weekday's", "the combined summary's"],
+)
+def test_every_directory_of_a_command_by_weekday_is_looked_at_before_one_is_written(
+    trends, command, make_settings, caplog, label, dates
+):
+    """Monday's replay comes first, and its directory is free: it is not begun when a later one is taken."""
+    files_dir, _ = trends
+    out = result(make_settings(), label, dates)
+    before = planted(out, {"label": label, "source": "kite"})
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(files_dir, "--label", "two", "--weekdays", "0,2")
+    assert status == 1 and files_of(out) == before
+    assert [p.name for p in bt.backtests_dir(settings).iterdir()] == [out.name]
+    assert f"A result of the Kite cache is already in {out}. " in caplog.text
+
+
+def test_the_refusal_names_each_directory_that_is_taken(trends, command, make_settings, caplog):
+    files_dir, _ = trends
+    combined = [COMMAND_MONDAYS[0], WEDNESDAYS[-1]]
+    taken = [result(make_settings(), "two-mon", COMMAND_MONDAYS), result(make_settings(), "two", combined)]
+    for out in taken:
+        planted(out, {"source": "kite"})
+    with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+        status, settings = command(files_dir, "--label", "two", "--weekdays", "0,2")
+    assert status == 1 and f"is already in {taken[0]}, {taken[1]}. " in caplog.text
+    assert sorted(p.name for p in bt.backtests_dir(settings).iterdir()) == sorted(out.name for out in taken)
+
+
 def test_a_range_with_a_day_that_is_neither_a_session_nor_a_holiday_is_refused_unless_told_to_go_ahead(
     trends, command, make_settings, tmp_path, caplog
 ):
