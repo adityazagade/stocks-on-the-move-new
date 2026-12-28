@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-27
+- **Last Updated**: 2026-12-28
 - **Author**: Aditya Zagade
 
 ## Context
@@ -867,8 +867,8 @@ after that morning's orders.
 
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 5 of
-eight are built, and the first of step 6's four parts. The ADR
-stays Accepted until step 8.
+eight are built, and the first two of step 6's four parts. The
+ADR stays Accepted until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -2543,6 +2543,174 @@ question and the reader's method for it were taken out. A
 float in place of the exact fraction was tried on ten factors
 at every count up to 300,000 and loses no share, so no test
 can hold it; the code keeps the exact fraction.
+
+**Accepted by the owner on 2026-12-28**, of the first part: that
+a link which leaves the share count uncertain stops the replay;
+that a purchase which needs unsettled cash is refused whole,
+with the credit kept in the equity that sizes positions; and
+that the count factors of one session multiply before one
+division and one rounding. **With one clarification for the
+second part:** the link's safeguard also covers a cash
+entitlement that a rights issue or a demerger leaves uncertain.
+
+**Step 6, second part: the cash of a rights issue and of a
+demerger.** At a session's open, after the count:
+
+- the rights factors of the session's actions leave something
+  out of the last close as the count left it. That, on each
+  share of the new count, is paid in cash;
+- then the scheme factors, on what the rights left;
+- each payment is a row of `events.csv`, of kind `rights` or
+  `scheme`, and a row of the cash ledger with a note such as
+  `rights:STEADY` or `scheme:PCBL`;
+- on a run date the cash is unsettled for that run, as the
+  cash for a part of a share is.
+
+The two payments add up to the Decision's cash: the last close
+on the new basis, less that close times both factors. With
+AHLEAST's prices the test reads the Decision's figures: three
+shares for every two held, and Rs 48.57 on each. A scheme is
+paid for where the store applies it at the replay's
+`--scheme-fall`. A fall of 5% is paid for at 3; at the default
+and at `off` it is left in the price. `off` leaves the counts
+and the rights issues as they are. The summary totals the cash
+by kind: `received_rights` and `received_schemes`, beside
+`received_fractions`.
+
+**The session of one price.** The executor asks whether a
+factor of the run date was read from that date's open. Only a
+scheme that is paid for is. Where that session has one price,
+no order in the company fills: a purchase or a sale, of a
+share that is held or of one that is not. Each is refused as
+`locked`. `--locked fill` fills them, as it fills every locked
+day. A count and a rights factor come from a record, so their
+sessions take the test as before. With SHAKTIPUMP's prices the
+test reads Rs 787.38, refuses a purchase and fills a sale. A
+scheme that is not paid for is no factor: its session is
+tested against the close as printed.
+
+**Beyond the Decision's words, in this part.**
+
+- **Two payments, in the order the factors are taken.** The
+  Decision gives one sum. It is paid as the rights' part, on
+  the close after the count, and the scheme's part, on what
+  the rights left. The summary can then total each kind.
+- **What a `rights` or a `scheme` row holds.** Its
+  `last_close` is the close its factor was taken on. That is
+  the printed close only where no factor came before it. Its
+  `factor` is what the price was multiplied by. The shares
+  before and after are both the new count. The cash is the
+  shares times that close times what the factor left out, so
+  the row still checks from itself. No column was added.
+- **Each payment is rounded to the paisa on its own**, and
+  has its own row in the ledger.
+- **Nothing is paid on a share that was not made.** A holding
+  that makes no whole share is paid for in full as the part
+  of a share, at the last close as printed. That close holds
+  the value of what was demerged.
+- **No row takes cash away.** A factor of one or more pays
+  nothing. The store establishes none: a rise beside a scheme
+  is unresolved, and a price paid at or above the close gives
+  no rights factor.
+- **The factors of one session multiply, kind by kind**, as
+  the counts do.
+- **The link's safeguard needed a test and a word, and no new
+  code.** It reads the actions the store applies. Those list
+  a rights issue and a scheme that is paid for, beside a
+  count. The message now ends "or what cash it was due". A
+  scheme that is not paid for at the replay's fall stops
+  nothing, since nothing was due. The same files read at 3%
+  stop.
+- **An action the store could not establish is another
+  matter.** It is applied to no holding, with a link or
+  without one, so the replay does not stop for it. The fourth
+  part counts the holdings held through one.
+- **Before this part the direction on such a session was
+  noise.** The rebased close is the close times a ratio kept
+  to ten digits, and misses the open by a part in a billion.
+  On the fixture a price of Rs 80.80 read as a fall from
+  Rs 80.800000000665: a sale was refused and a purchase
+  filled.
+- **A resize on a demerger's session buys.** On the fixture
+  the Monday run on the session of ALOKTEXT's bonus and
+  demerger used to sell a part. The holding is now worth a
+  fifth less than it was sized for, and the run buys more.
+  What it buys is paid nothing.
+- **The broker answers one more question**, `from_open`. The
+  cache's reader answers no: its candles come adjusted.
+- **The note is reworded.** The cash is paid, and a share
+  that stops trading is still held at its last close for
+  good.
+
+**The unsettled purchase, from the files to `refusals.csv`.**
+No replay had produced one, so a fixture of its own now does.
+Two shares are held at a third of the account each, and one
+demerges a fifth on session 20. A third share is ranked for
+the first time on that session. The run wants a third of the
+account of it, sized on equity with the credit in it. The
+cash covers that only with the credit, and the order is
+refused whole, as `unsettled`. On the session after, it
+fills. With `--scheme-fall off` nothing is credited: the
+account falls by what was demerged, and the rules sell the
+share for the gap.
+
+**On the owner's files**, the store `b750fa22…`, in scratch.
+
+- **Every action a replay applies, at each fall**, on a
+  holding of 1, of 7 and of 101 shares. At the default that
+  is 1,379 actions: 1,111 with a count, 130 with a rights
+  factor and 139 with a scheme that is paid for. In all 4,137
+  holdings the holding is worth what it was with its cash, to
+  half a paisa a payment. Each `rights` and `scheme` row
+  checks from itself. Where a scheme is paid for, what the
+  factors leave of the last close is the session's open, to
+  two parts in a billion. Every factor paid on lies between 0
+  and 1. At 3%, 172 schemes are paid for. At `off` none is,
+  and the counts and the rights issues are as they were.
+- **What they take.** At the default the median action with
+  cash takes 16% of the price. 49 schemes take more than
+  half, and three leave a twentieth: PIRLIFE on 2011-12-23,
+  SUVEN on 2020-01-21 and KESORAMIND on 2025-03-10. 17 rights
+  issues take more than a fifth. The largest is SADHNANIQ's
+  of 2026-02-18, at 73%: its factor is 0.270, and the share
+  opened at 0.296 of its last close. TIL's of 2024-03-26 is
+  next, at 72%.
+- **The session of a scheme that is paid for.** Three of the
+  139 have one price: RADIOCITY on 2023-01-13, GREENPLY on
+  2014-11-26 and ZUARIAGRO on 2012-04-09. No order fills
+  there. On 15 sessions the close is more than 5% above the
+  open that gave the factor, and on 19 more than 5% below.
+  PIRLIFE closed 51% above it, and SINTEX on 2017-05-25 44%.
+  The Decision reads the factor from the open and from
+  nothing later, so that move is the holder's, as any
+  session's is.
+- **For step 8 to check.** PIRLIFE and KESORAMIND opened
+  within a paisa of a twentieth of the last close, and SUVEN
+  within fifteen paise of it. Such an open may be a floor of
+  the session that reopens a share, and not a price the
+  market found. If it is, the cash paid there is too much.
+- **The command, over three ranges.** The year of the first
+  part's check holds no rights issue and no scheme on a
+  holding: its trades, marks and events are that part's, byte
+  for byte. Nor does 2024-06-05 to 2025-06-25, with four
+  counts. From 2025-07-02 to 2026-12-23 a holding of 236
+  LLOYDSENT is paid Rs 1,616.60 for a rights issue on
+  2025-08-14, and one of 30 VEDL Rs 14,523.00 for a scheme on
+  2026-04-30. Each is the store's factor on its session, at
+  the store's last close, on the shares the trades had left.
+  The cash of the marks rises by each on its day, and the
+  cash ledger holds the two rows. Neither fell on a run date,
+  so the owner's files have still refused no purchase as
+  `unsettled`.
+
+Suite: 1,256 pass, twelve of them new. 119 faults put into
+the first two parts one at a time each fail a test: the first
+part's were put in again, against the tests as this part
+changed them. Two passed at first. No test held a one-price
+day with no close before it, which fills both sides, and one
+now does. The console's test did not see the two new totals
+listed out of their place: its summary now holds a field the
+console does not know, which must come after them.
 
 ## Notes
 

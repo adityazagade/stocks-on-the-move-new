@@ -473,6 +473,9 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "refused_unsettled": 2,
         "count_changes": 31,
         "received_fractions": 1204.5,
+        "received_rights": 310.25,
+        "received_schemes": 88000.0,
+        "a_later_field": 7,  # one the console does not know: listed after those it does
     }
     names = {}
     for summary, stamp in ((kite, 3_000_000_000), (store, 3_000_000_001)):  # the store's replay is the newest
@@ -496,7 +499,10 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     # what the walk between two runs did to the store's account (ADR-039), after the orders that were refused
     assert re.search(r"<th>count_changes</th><td[^>]*>31</td><td[^>]*></td>", html)
     assert re.search(r"<th>received_fractions</th><td[^>]*>1204.5</td><td[^>]*></td>", html)
+    assert re.search(r"<th>received_rights</th><td[^>]*>310.25</td><td[^>]*></td>", html)
+    assert re.search(r"<th>received_schemes</th><td[^>]*>88000.0</td><td[^>]*></td>", html)
     account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
+    account += ("received_rights", "received_schemes", "a_later_field")
     order = [html.index(f"<th>{name}</th>") for name in account]
     assert order == sorted(order) and all(html.count(f"<th>{name}</th>") == 1 for name in account)
 

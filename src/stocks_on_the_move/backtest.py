@@ -30,7 +30,8 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   open must fall for a scheme to be paid for. Its account is walked through
   every session: a holding's share count follows a split, a consolidation
   and a bonus at the open of the session it takes effect, the part of a new
-  share is paid in cash, and ``events.csv`` lists each.
+  share is paid in cash, and so is what a rights issue or a demerger took
+  out of the price. ``events.csv`` lists each.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
@@ -89,12 +90,12 @@ INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
 # What a replay over a store of NSE's daily files says until the account between two runs is built whole
-# (ADR-039, step 6): what its first part does, and what is still missing.
+# (ADR-039, step 6): what its first two parts do, and what is still missing.
 STORE_NOTE = (
     "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
-    "before it. A holding's share count follows a split, a consolidation and a bonus. It is still paid nothing "
-    "for a rights issue or a demerger, so its value falls by what they took, and a share that stops trading "
-    "is held at its last close for good. Quote no figure of this summary."
+    "before it. A holding's share count follows a split, a consolidation and a bonus, and it is paid in cash "
+    "what a rights issue or a demerger took out of its price. A share that stops trading is still held at its "
+    "last close for good. Quote no figure of this summary."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
@@ -356,6 +357,10 @@ class ReplayCandles:
     def trading_days(self, token: int) -> list[date]:
         return sorted(self._closes.get(token, {}))
 
+    def from_open(self, token: int, day: date) -> bool:
+        """The cache's candles come adjusted: no factor of a day is read from that day's open."""
+        return False
+
 
 # ── the same, read from a store built of NSE's daily files (ADR-039) ─────
 INDEX_TOKEN = -1  # the NIFTY 50 of a store: a company's id is 1 or more, and 0 is the pipeline's "no token"
@@ -446,6 +451,17 @@ class StoreCandles:
         rows = self.store.printed(self._company(token, day), day, last=sessions + 1)
         traded = [c.close * c.volume for c in rows if c.day < day][-sessions:]
         return float(np.array(traded).mean()) if traded else None
+
+    def from_open(self, token: int, day: date) -> bool:
+        """Whether a factor that takes effect on the day was read from the day's own open: a scheme that is paid for.
+
+        The previous close on the day's basis is then that open by construction, and says nothing of
+        which way the day moved ("Prices as of the replay date").
+        """
+        if token == INDEX_TOKEN:
+            return False
+        made = self.store.applied(self._company(token, day), day)
+        return any(one.session == day and one.scheme != 1.0 for one in made)
 
     def trading_days(self, token: int) -> list[date]:
         """The store's sessions. Only the index is asked for its days: a company's are read as of a date."""
@@ -601,6 +617,11 @@ class ReplayBroker:
         token = self._token(symbol)
         return self._candles.close_before(token, self.as_of) if token is not None and self.as_of is not None else None
 
+    def from_open(self, symbol: str) -> bool:
+        """Whether the name's previous close of the run date was made from the run date's own open (ADR-039)."""
+        token = self._token(symbol)
+        return token is not None and self.as_of is not None and self._candles.from_open(token, self.as_of)
+
     def turnover(self, symbol: str) -> float | None:
         token = self._token(symbol)
         return (
@@ -647,7 +668,9 @@ class ReplayExecutor:
     a name with no candle on the run date is refused as ``no_price``, since
     its quote is only its last close; an order on a day with one price is
     refused as ``locked`` when that price is above the previous close for a
-    buy or below it for a sell, unless the conventions fill such days; and a
+    buy or below it for a sell, unless the conventions fill such days. Where
+    that close was made from the day's own open, as a scheme's factor is, the
+    one price shows no direction and both sides are refused (ADR-039). A
     buy is refused as ``no_cash`` when the cash does not cover it with the
     slippage it will be booked at. That test stands in for the live one,
     which counts the flat ``SLIPPAGE_PCT``. The fill names the rate, and the
@@ -687,8 +710,11 @@ class ReplayExecutor:
             return None
         price, _ = checked
         prev = self._broker.prev_close(intent.symbol)
-        if self._conventions.locked == "refuse" and bar[1] == bar[2] and prev is not None:
-            against = bar[1] > prev if intent.side == "BUY" else bar[2] < prev
+        if self._conventions.locked == "refuse" and bar[1] == bar[2]:
+            if self._broker.from_open(intent.symbol):  # the previous close is this open by construction
+                against = True
+            else:
+                against = prev is not None and (bar[1] > prev if intent.side == "BUY" else bar[2] < prev)
             if against:  # one price all day, and nobody on the other side of it
                 pf.refusals[intent] = "locked"
                 return None
@@ -822,10 +848,19 @@ class Event:
 
     ``count`` is a new share count: the shares held at the last close, divided
     by the count factor and rounded down. ``fraction`` is the cash for the old
-    shares that made no whole new one, at that close. ``factor`` is what the
-    shares were divided by and ``last_close`` the close they were held at, as
-    printed, so a row can be checked from itself. The company is named as its
-    session names it, never by its id, which is a store's own.
+    shares that made no whole new one, at that close. For both, ``factor`` is
+    what the shares were divided by and ``last_close`` the close they were
+    held at, as printed.
+
+    ``rights`` and ``scheme`` are cash on each share of the new count: what a
+    rights issue, or a demerger, took out of the price. Their ``factor`` is
+    what the price was multiplied by, and their ``last_close`` the close it
+    was taken on: the last close after the factors before it, the count
+    first and then the rights. The cash is the shares times that close times
+    what the factor left out, so a row can be checked from itself.
+
+    The company is named as its session names it, never by its id, which is
+    a store's own.
     """
 
     date: date
@@ -846,7 +881,9 @@ def carried(store: nse_history.Store, held: Mapping[int, int], day: date) -> dic
     a holding brings is right only when no action took effect after the holding's own last candle
     and before this session. A company's own action cannot, since it takes effect on a session the
     company trades on; one of the company a link joins it to can. The replay stops there, since it
-    cannot say how many shares the holding became. An action of this session is applied to the sum.
+    cannot say how many shares the holding became, or what cash it was due: the action may be a split
+    or a bonus, a rights issue, or a scheme that is paid for. An action of this session is applied
+    to the sum.
     """
     now: dict[int, int] = {}
     for company, qty in held.items():
@@ -858,7 +895,7 @@ def carried(store: nse_history.Store, held: Mapping[int, int], day: date) -> dic
             raise ValueError(
                 f"on {day} a link has made {listed_name(last.symbol, last.series)} one company with another, "
                 f"which has had an action on {missed[0]}, after the holding last traded on {last.day}: "
-                "the replay cannot say how many shares the holding became"
+                "the replay cannot say how many shares the holding became, or what cash it was due"
             )
         now[heir] = now.get(heir, 0) + qty
     return now
@@ -867,10 +904,13 @@ def carried(store: nse_history.Store, held: Mapping[int, int], day: date) -> dic
 def opened(store: nse_history.Store, held: Mapping[int, int], day: date) -> tuple[dict[int, int], list[Event]]:
     """The holdings at a session's open, and what the actions that take effect on it made of them.
 
-    The count of "What a holder receives" (ADR-039). The shares held at the last close before the
-    session are divided by the session's count factors and rounded down. The old shares that make
-    no whole new one are paid for in cash at that close. A holding that makes no whole share goes,
-    paid for in full. Nothing here reads the session's own candle but that the company trades on it.
+    "What a holder receives" (ADR-039). The count first: the shares held at the last close before
+    the session are divided by the session's count factors and rounded down, and the old shares
+    that make no whole new one are paid for in cash at that close. A holding that makes no whole
+    share goes, paid for in full. Then cash on each share of the new count, in the order the factors
+    are taken: what the rights factor leaves out of the close as the count left it, then what the
+    scheme factor leaves out of the rest. Nothing here reads the session's own candle but that the
+    company trades on it; a scheme's factor was read from its open when the store was built.
     """
     now = carried(store, held, day)
     events: list[Event] = []
@@ -878,17 +918,27 @@ def opened(store: nse_history.Store, held: Mapping[int, int], day: date) -> tupl
         last = store.printed(company, day, last=2)
         if len(last) < 2 or last[-1].day != day:
             continue  # an action takes effect on a session its company trades on, and on no other
-        factor = math.prod(
-            (made.count for made in store.applied(company, day) if made.session == day), start=Fraction(1)
-        )
-        if factor == 1:
+        made = [one for one in store.applied(company, day) if one.session == day]
+        if not made:
             continue
-        after = math.floor(qty / factor)
+        count = math.prod((one.count for one in made), start=Fraction(1))
         close, name = last[-2].close, listed_name(last[-1].symbol, last[-1].series)
-        events.append(Event(day, name, "count", qty, after, 0.0, close, str(factor)))
-        cash = round(float(qty - after * factor) * close, 2)  # the old shares left over, at the close they were held at
-        if cash > 0:
-            events.append(Event(day, name, "fraction", after, after, cash, close, str(factor)))
+        after = qty
+        if count != 1:
+            after = math.floor(qty / count)
+            events.append(Event(day, name, "count", qty, after, 0.0, close, str(count)))
+            cash = round(float(qty - after * count) * close, 2)  # the old shares left over, at the close held at
+            if cash > 0:
+                events.append(Event(day, name, "fraction", after, after, cash, close, str(count)))
+        basis = close * float(count)  # the last close on the new count's basis
+        for kind, factor in (
+            ("rights", math.prod(one.rights for one in made)),
+            ("scheme", math.prod(one.scheme for one in made)),
+        ):
+            cash = round(after * basis * (1 - factor), 2)
+            if cash > 0:
+                events.append(Event(day, name, kind, after, after, cash, basis, str(factor)))
+            basis *= factor
         if after:
             now[company] = after
         else:
@@ -926,6 +976,8 @@ def account_fields(events: Sequence[Event], refusals: Sequence[dict[str, Any]]) 
     return {
         "count_changes": sum(1 for event in events if event.kind == "count"),
         "received_fractions": round(sum((event.cash for event in events if event.kind == "fraction"), 0.0), 2),
+        "received_rights": round(sum((event.cash for event in events if event.kind == "rights"), 0.0), 2),
+        "received_schemes": round(sum((event.cash for event in events if event.kind == "scheme"), 0.0), 2),
         "refused_unsettled": sum(1 for r in refusals if r["refusal"] == "unsettled"),
     }
 
@@ -1581,6 +1633,8 @@ OPTIONAL_FIELDS = [
     "refused_unsettled",
     "count_changes",
     "received_fractions",
+    "received_rights",
+    "received_schemes",
     "cagr_mean",
     "cagr_worst",
     "cagr_best",

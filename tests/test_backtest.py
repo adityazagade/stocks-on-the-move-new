@@ -380,6 +380,15 @@ def test_a_one_price_day_at_the_previous_close_fills_both_sides(make_context):
     assert [trade(ctx, intent("ONE", side, 5)) is not None for side in ("BUY", "SELL")] == [True, True]
 
 
+def test_a_one_price_day_with_no_close_before_it_fills_both_sides(make_context):
+    """A name's first candle: nothing says which way its one price moved, and the cache's close is no open's."""
+    ctx, broker = tiny_replay(make_context, {"NEW": candles_frame([(100.0, 100.0, 100.0, 100.0, 5_000)], end=RUN_DAY)})
+    ctx.portfolio.positions = {"NEW": 10}
+    ctx.portfolio.cash = 100_000.0
+    assert broker.prev_close("NEW") is None and not broker.from_open("NEW") and not broker.from_open("NOSUCH")
+    assert [trade(ctx, intent("NEW", side, 5)) is not None for side in ("BUY", "SELL")] == [True, True]
+
+
 def test_each_edge_of_the_slippage_table():
     crore, lakh = 1e7, 1e5
     assert [bt.slippage_rate(t) for t in (50 * crore, 10 * crore, 2 * crore, 50 * lakh)] == [
@@ -610,7 +619,8 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
     # and what it was made from (ADR-039): the cache, which has no store, no scheme fall and no calendar
     assert summary["source"] == "kite" and not summary.keys() & {"store", "store_to", "scheme_fall", "gaps", "gap_days"}
     # nor an account that changes between two runs: no count of its changes, and no file of them, not another's
-    assert not summary.keys() & {"count_changes", "received_fractions", "refused_unsettled"}
+    account = {"count_changes", "received_fractions", "received_rights", "received_schemes", "refused_unsettled"}
+    assert not summary.keys() & account
     assert not (tmp_path / "out" / "events.csv").exists()
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]

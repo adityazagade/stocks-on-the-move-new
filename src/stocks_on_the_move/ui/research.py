@@ -66,6 +66,8 @@ LATER_FIELDS = [  # ADR-038's, then a store's account (ADR-039), in this order w
     "refused_unsettled",
     "count_changes",
     "received_fractions",
+    "received_rights",
+    "received_schemes",
 ]
 
 
