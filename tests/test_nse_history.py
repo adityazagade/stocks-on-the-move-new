@@ -4899,6 +4899,12 @@ QUIET_LISTS = {
     "no-isin": "0 symbols stopped trading before 2011-06-22, the first day the files carry an ISIN: 0 of a company "
     "that traded on from that day under another symbol, and 0 of one that did not",
     "first-sessions": "1 companies, each with its first session: 1 on the store's first session",
+    "unexplained": "0 opens with no action that lie further from the last close than the widest daily band and a "
+    "tick allow, 20% and Rs 0.05: 0 fell and 0 rose, 0 on the session after that close and 0 after a break. The "
+    "Kite cache holds both candles for 0 of them, and in 0 its move is within the band: Kite has adjusted there "
+    "what the store has no record of",
+    "wordings": "0 wordings with a ratio or a pair of values that say nothing of a share's capital, in the bundles "
+    "of 7 of the store's 7 sessions",
 }
 
 
@@ -4973,11 +4979,11 @@ def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kit
         "to the paisa, and the cache holds no candle of the index on another day of the store."
     )
     # a list has a count and no verdict, and does not move the status
-    assert lines[2:10] == [f"to read  {name}: {said}." for name, said in QUIET_LISTS.items()]
-    assert (
-        lines[10] == f"2 checks: passed 2, differs 0, not run 0. Lists to read: 8. Each is in {checked.files / 'check'}"
+    assert lines[2:12] == [f"to read  {name}: {said}." for name, said in QUIET_LISTS.items()]
+    assert lines[12] == (
+        f"2 checks: passed 2, differs 0, not run 0. Lists to read: 10. Each is in {checked.files / 'check'}"
     )
-    assert len(lines) == 11 and "has not passed" not in out
+    assert len(lines) == 13 and "has not passed" not in out and "not made" not in out
 
     assert report(checked.files, "checks.csv").splitlines() == [
         "kind,name,outcome,found,said",
@@ -5001,7 +5007,11 @@ def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kit
         "link-notes": "date,what,symbol,other\n",
         "no-isin": "symbol,company,series,first,last,company_last\n",
     }
-    assert len(list((checked.files / "check").iterdir())) == 11  # checks.csv, and a file for each check and list
+    assert report(checked.files, "unexplained.csv") == (
+        "session,symbol,company,last_session,sessions_since,last_close,open,move,notes,kite_move\n"
+    )
+    assert report(checked.files, "wordings.csv") == "first_in,symbol,ex_date,purpose\n"
+    assert len(list((checked.files / "check").iterdir())) == 13  # checks.csv, and a file for each check and list
     assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
     assert report(checked.files, "calendar.csv") == "day,what,found\n"
     # it reads the store and the cache, and writes into neither
@@ -5047,9 +5057,9 @@ def test_a_kite_cache_that_cannot_be_compared_with_is_never_a_check_that_passed(
     assert lines[0].startswith("passed   calendar: ")  # the store's own check needs nothing of Kite, and stands
     assert lines[1].startswith("not run  index-kite: " + why.format(cache=checked.cache))
     assert lines[1].endswith(". Nothing was compared.") and "passed   index-kite" not in out
-    assert lines[-2].startswith("2 checks: passed 1, differs 0, not run 1. Lists to read: 8.")
+    assert lines[-2].startswith("2 checks: passed 1, differs 0, not run 1. Lists to read: 10.")
     assert lines[-1] == "A check that was not run has not passed: what it compares with is missing."
-    assert len(lines) == 12  # the lists of the store are made all the same: none of them needs the cache
+    assert len(lines) == 14  # the lists are made all the same: none of them needs the cache
     assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,not_run,0,")
     assert not checked.cache.exists() or sorted(p.name for p in checked.cache.iterdir()) == sorted(
         name for name, body in (("instruments-nse.csv", listed), ("256265.csv", candles)) if body is not None
@@ -5644,3 +5654,261 @@ def test_a_symbol_whose_company_a_link_took_into_another_went_on_if_that_other_d
         "that traded on from that day under another symbol, and 1 of one that did not"
     )
     assert set(asked) == {date(2011, 7, 8)}  # as the store ends, when every link it holds is in force
+
+
+# ── check: the lists that read more than the store (step 8) ──────────────────
+
+KITE_SHARES = KITE_HEAD + (
+    "256265,NIFTY 50,NSE,INDICES,EQ\n"
+    "99,DROP,BSE,BSE,EQ\n"  # a share of that name on another exchange
+    "11,DROP,NSE,NSE,EQ\n"
+    "12,REAL,NSE,NSE,EQ\n"
+    "13,OLDN,NSE,NSE,EQ\n"  # the name another company went by, which Kite's list may give to anyone
+    "14,BESYM-BE,NSE,NSE,EQ\n"
+)
+
+
+def kite_candles(cache: Path, token: int, *candles: tuple[date, float, float]) -> None:
+    """A candle file as ``backtest warm`` writes one: (day, open, close) for each candle."""
+    rows = [f"{day} 00:00:00+05:30,{open_},{open_},{close},{close},1000\n" for day, open_, close in candles]
+    (cache / f"{token}.csv").write_text("date,open,high,low,close,volume\n" + "".join(rows))
+
+
+@pytest.fixture
+def moved(tmp_path, archive, sleeps):
+    """Five sessions of March 2022, and a holiday, with every kind of open the list of unexplained moves tells apart."""
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(6)]
+    old, be = "INE999Z01010", priced("BESYM", 80, 80, "INE666F01018")
+    infy = priced("INFY", 1500, 1500, "INE009A01021")
+    first = [
+        infy,
+        be,
+        priced("DROP", 100, 100, OTHER),
+        priced("EDGE", 25.85, 25.85, "INE444D01013"),
+        priced("FAIL", 100, 100, "INE777G01016"),
+        priced("PENNY", 0.15, 0.15, "INE555E01011"),
+        priced("REAL", 100, 100, THIRD),
+        priced("SPLIT", 100, 100, ACME),
+    ]
+    third = [
+        infy,
+        priced("BESYM", 50, 50, "INE666F01018"),  # down 37.5%, in the series it then traded in
+        priced("DROP", 49, 50, OTHER),  # down 51%, which Kite's candles do not show
+        priced("EDGE", 31.05, 25.85, "INE444D01013"),  # up 20% and a paisa under a tick: the edge of its band
+        priced("FAIL", 70, 70, "INE777G01016"),  # down 30% beside a bonus of one for one: its action failed
+        priced("PENNY", 0.2, 0.15, "INE555E01011"),  # up a third, and one tick
+        priced("REAL", 70, 70, THIRD),  # down 30%, in Kite's candles too
+        priced("SPLIT", 20, 20, ACME_SPLIT),  # down 80% with its record
+        priced("NEWN", 60, 60, old),
+    ]
+    fourth = [
+        infy,
+        third[1],
+        priced("DROP", 50, 50, OTHER),
+        priced("EDGE", 31.1, 31.1, "INE444D01013"),  # five paise more: past the band and a tick
+        third[4],
+        priced("PENNY", 0.25, 0.25, "INE555E01011"),  # two ticks
+        third[6],
+        third[7],
+        third[8],
+    ]
+    records = record_file(
+        ("SPLIT", d[2], "FV SPLT FRM RS 10 TO RS 2"),
+        ("FAIL", d[2], "BONUS 1:1"),
+        ("HALT", None, "CAPITAL REDUCTION", "EQ", d[1]),  # a record with no ex-date
+    )
+    days = serve_market(
+        archive,
+        tmp_path,
+        d[0],
+        ([*first, priced("HALT", 40, 40, "INE121L01017"), priced("OLDN", 100, 100, old)], records, None),
+        ([*first, priced("OLDN", 60, 60, old)], "", None),  # down 40% under the symbol it then gave up
+        (third, "", None),
+        (fourth, "", None),
+        None,
+        # HALT is down a half, four sessions and five days on; BESYM has moved to the series Kite names it by
+        ([*fourth[:1], ("BESYM", "BE", *fourth[1][2:]), *fourth[2:], priced("HALT", 20, 20, "INE121L01017")], "", None),
+    )
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    assert nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS).written
+    cache = tmp_path / "kite"
+    cache.mkdir()
+    (cache / "instruments-nse.csv").write_text(KITE_SHARES)
+    kite_candles(cache, 11, (d[1], 50, 50), (d[2], 49, 50))  # adjusted: Kite halved the close before
+    kite_candles(cache, 12, (d[1], 100, 100), (d[2], 70, 70))
+    kite_candles(cache, 13, (d[0], 100, 100), (d[1], 100, 100))
+    kite_candles(cache, 14, (d[1], 80, 80), (d[2], 50, 50))
+    kite_candles(cache, 99, (d[1], 100, 100), (d[2], 100, 100))
+    return tmp_path, cache
+
+
+UNEXPLAINED = (
+    "7 opens with no action that lie further from the last close than the widest daily band and a tick allow, "
+    "20% and Rs 0.05: 5 fell and 2 rose, 6 on the session after that close and 1 after a break. "
+)
+
+
+def test_check_lists_each_open_past_the_widest_band_that_no_action_explains_beside_kites_move(moved):
+    """ADR-039, "Adjustments need a record": a large move with no record stays in the price, and is listed."""
+    files_dir, cache = moved
+
+    listed = {one.name: one for one in nh.check(files_dir, cache).lists}["unexplained"]
+
+    assert listed.said == UNEXPLAINED + (
+        "The Kite cache holds both candles for 3 of them, and in 1 its move is within the band: "
+        "Kite has adjusted there what the store has no record of"
+    )
+    assert listed.columns == (
+        "session",
+        "symbol",
+        "company",
+        "last_session",
+        "sessions_since",
+        "last_close",
+        "open",
+        "move",
+        "notes",
+        "kite_move",
+    )
+    assert listed.rows == (
+        # under a symbol it no longer carries Kite's candles are not asked: they may be another company's
+        ("2022-03-02", "OLDN", "7", "2022-03-01", "1", "100", "60", "0.6", "", ""),
+        # Kite names a share by the series it trades in today, which is not the one it moved in
+        ("2022-03-03", "BESYM", "1", "2022-03-02", "1", "80", "50", "0.625", "", "0.625"),
+        ("2022-03-03", "DROP", "2", "2022-03-02", "1", "100", "49", "0.49", "", "0.98"),  # the NSE's DROP, not 99
+        ("2022-03-03", "REAL", "9", "2022-03-02", "1", "100", "70", "0.7", "", "0.7"),
+        ("2022-03-04", "EDGE", "3", "2022-03-03", "1", "25.85", "31.1", "1.20309", "", ""),
+        ("2022-03-04", "PENNY", "8", "2022-03-03", "1", "0.15", "0.25", "1.66667", "", ""),
+        # after a break, counted in sessions and not in days, with the store's note of a record under its symbol
+        (
+            "2022-03-06",
+            "HALT",
+            "5",
+            "2022-03-01",
+            "4",
+            "40",
+            "20",
+            "0.5",
+            "2022-03-01 no_ex_date CAPITAL REDUCTION [2022-03-02]",
+            "",
+        ),
+    )
+    # the split is among the factors and the bonus that failed among the unresolved: each has its own move there
+    others = {one.name: [row[1] for row in one.rows] for one in nh.check(files_dir, cache).lists}
+    assert others["factors"] == ["SPLIT"] and others["unresolved"] == ["FAIL"]
+    assert not {"SPLIT", "FAIL", "NEWN", "INFY"} & set(others["unexplained"])
+
+
+@pytest.mark.parametrize(
+    ("listed", "why"),
+    [
+        (None, "the Kite cache holds no instrument list: {cache}/instruments-nse.csv is not there"),
+        ("a,b\n1,2\n", "{cache}/instruments-nse.csv does not read as an instrument list (KeyError: 'exchange')"),
+        (KITE_HEAD + "256265,NIFTY 50,NSE,INDICES,EQ\n", "{cache}/instruments-nse.csv names no share of the NSE"),
+    ],
+    ids=["no list", "a list that does not read", "no share"],
+)
+def test_the_unexplained_moves_are_listed_without_kite_and_the_line_says_why_none_of_its_moves_is_there(
+    moved, listed, why
+):
+    files_dir, cache = moved
+    (cache / "instruments-nse.csv").unlink()
+    if listed is not None:
+        (cache / "instruments-nse.csv").write_text(listed)
+
+    found = {one.name: one for one in nh.check(files_dir, cache).lists}["unexplained"]
+
+    assert found.said == UNEXPLAINED + "No move of Kite's is beside them: " + why.format(cache=cache)
+    assert found.made and len(found.rows) == 7 and {row[-1] for row in found.rows} == {""}
+
+
+def test_a_candle_file_that_lacks_a_day_or_does_not_read_gives_no_move_and_the_line_counts_what_it_has(moved):
+    files_dir, cache = moved
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(5)]
+    kite_candles(cache, 11, (d[2], 49, 50))  # no candle of the day before
+    (cache / "12.csv").write_text("date,close\n2022-03-02,100\n2022-03-03,70\n")  # no open
+    kite_candles(cache, 14, (d[1], 80, 0), (d[2], 50, 50))  # a close of nothing
+
+    found = {one.name: one for one in nh.check(files_dir, cache).lists}["unexplained"]
+
+    assert {row[-1] for row in found.rows} == {""}
+    assert found.said.endswith("The Kite cache holds both candles for 0 of them, and in 0 its move is within " + BAND)
+    (cache / "14.csv").unlink()
+    assert {row[-1] for row in {one.name: one for one in nh.check(files_dir, cache).lists}["unexplained"].rows} == {""}
+
+
+BAND = "the band: Kite has adjusted there what the store has no record of"
+
+
+def test_check_lists_each_wording_with_a_ratio_or_a_pair_of_values_that_says_nothing_of_capital(
+    tmp_path, archive, sleeps
+):
+    """What the builder passes over as it does a dividend leaves no trace in the store: the bundles show it."""
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(3)]
+    shares = [priced("INFY", 1500, 1500, "INE009A01021"), priced("ACME", 100, 100, ACME), priced("BETA", 50, 50, OTHER)]
+    odd = ("ICICIMOM30", d[2], "ADD  ISSUANCE 9:1")
+    first = record_file(
+        odd,
+        ("ACME", d[2], "CHANGE RS.10 TO RS.2"),  # a pair of values, under no word that reads
+        ("ACME", d[1], "DIVIDEND RS 2.50 PER SHARE"),  # neither a ratio nor a pair
+        ("NHAI", d[2], "REDEMPTION 1:1", "N1"),  # not a series the store keeps
+        ("BETA", d[2], "BONUS 1:1"),  # it reads
+        ("BETA", None, "FV RS 10 TO RS 5", "EQ", d[1]),  # it looks like a change of capital: among the notes
+        ("BETA", None, "AGM 10:30", "EQ", d[1]),  # no ex-date
+    )
+    days = serve_market(
+        archive, tmp_path, d[0], (shares, first, None), (shares, record_file(odd), None), (shares, "", None)
+    )
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    assert nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS).written
+
+    listed = lists_of(tmp_path)["wordings"]
+
+    assert listed.made and listed.columns == ("first_in", "symbol", "ex_date", "purpose")
+    assert listed.said == (
+        "3 wordings with a ratio or a pair of values that say nothing of a share's capital, "
+        "in the bundles of 3 of the store's 3 sessions"
+    )
+    assert listed.rows == (
+        ("2022-03-01", "ACME", "2022-03-03", "CHANGE RS.10 TO RS.2"),
+        ("2022-03-01", "BETA", "", "AGM 10:30"),
+        ("2022-03-01", "ICICIMOM30", "2022-03-03", "ADD ISSUANCE 9:1"),  # once, by the first bundle that had it
+    )
+    # the wording that looks like a change of capital is among the store's notes, and so not in this list
+    assert any("FV RS 10 TO RS 5" in row for row in store_rows(tmp_path, "record-notes.csv"))
+
+    # a bundle that is not there, or is another day's, says nothing of its records, and the line counts it
+    bundles = sorted((tmp_path / "bundles").iterdir())
+    bundles[2].unlink()
+    assert lists_of(tmp_path)["wordings"].said.endswith(
+        "in the bundles of 2 of the store's 3 sessions. "
+        "Bundles that are not there or do not read, of whose records nothing is said: 1"
+    )
+    bundles[0].write_bytes(named_for(bundles[1].read_bytes(), d[2]))
+    partly = lists_of(tmp_path)["wordings"]
+    assert partly.rows == (("2022-03-02", "ICICIMOM30", "2022-03-03", "ADD ISSUANCE 9:1"),)
+    assert partly.said.endswith("of whose records nothing is said: 2") and partly.made
+
+
+def test_a_list_whose_source_is_missing_is_not_made_and_is_never_an_empty_list(checked):
+    """ADR-039, step 8: what could not be read is said as not made, on its line, in the count and in the report."""
+    checked.store(FORTNIGHT)
+    checked.kite(dict(FORTNIGHT))
+    status, out = checked.run()
+    assert status == 0 and "to read  wordings: 0 wordings" in out and "not made" not in out
+    assert report(checked.files, "wordings.csv") == "first_in,symbol,ex_date,purpose\n"
+
+    shutil.rmtree(checked.files / "bundles")
+    status, out = checked.run()
+
+    why = f"none of the store's 7 sessions has a bundle in {checked.files / 'bundles'}"
+    lines = out.splitlines()
+    assert lines[11] == f"not made wordings: {why}." and "to read  wordings" not in out
+    assert lines[12] == (
+        "2 checks: passed 2, differs 0, not run 0. Lists to read: 9, and 1 not made. "
+        f"Each is in {checked.files / 'check'}"
+    )
+    assert status == 0 and len(lines) == 13  # a list has no verdict, made or not: the checks set the status
+    assert report(checked.files, "checks.csv").splitlines()[-1] == f"list,wordings,not_made,,{why}"
+    assert not (checked.files / "check" / "wordings.csv").exists()  # the file of the run before is not left to be read
+    assert (checked.files / "check" / "unexplained.csv").exists()

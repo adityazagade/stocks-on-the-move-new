@@ -545,7 +545,7 @@ later day** (ADR-039). Four things hold it together:
 | `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A replay of a store adds `events.csv`, what a holding received or was left with at a corporate action, and `closures.csv`, the holdings written down and written off (ADR-039). A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
 | `.cache_nse/prices/`, `.cache_nse/bundles/` | `nse_history fetch` | `nse_history build` | NSE's daily price files and PR bundles, each zip kept whole as the archive served it (ADR-039). Beside them `fetch_log.csv`, what the archive answered for each file, and `symbol-changes.csv`, NSE's list of renames. `NSE_FILES_DIR`; git-ignored, about 2 GB, safe to delete at the price of fetching again |
 | `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
-| `.cache_nse/check/` | `nse_history check` | the owner | What the last `check` came to (ADR-039): `checks.csv`, one row for each check, with its outcome, and for each list; and a file for each with what it found. Written again on each run. Beside the store and never in it, so the store's manifest stays a build's. Git-ignored |
+| `.cache_nse/check/` | `nse_history check` | the owner | What the last `check` came to (ADR-039): `checks.csv`, one row for each check, with its outcome, and for each list; and a file for each with what it found, but for a list that was not made. Written again on each run. Beside the store and never in it, so the store's manifest stays a build's. Git-ignored |
 | `docs/nse-overrides.csv`, `docs/nse-funds-before-isin.csv` | the owner, each row with its source | `nse_history build` | In git. What NSE's records do not settle, as `link`, `no_link`, `index`, `paid` and `record` rows, and the 32 symbols that are funds before the files carry an ISIN (ADR-039). A changed row changes the store's digest |
 
 The gap between step 12 and the next run's step 2 is deliberate: promoting
@@ -775,6 +775,19 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
     - `no-isin`: the symbols that stopped trading before the files
       carried an ISIN, each with its company's last session;
     - `first-sessions`: each company with its first session.
+  - Two more lists read beyond the store:
+    - `unexplained`: every open with no action that lies further from
+      the last close than the widest daily band and a tick allow, 20%
+      and Rs 0.05. Beside each are the store's notes of records under
+      the symbol and Kite's move from the cache's candles, where it
+      holds them. A move Kite does not show is one Kite has adjusted
+      and the store has no record of;
+    - `wordings`: every wording in a bundle's record file that carries
+      a ratio or a pair of values and says nothing of a share's
+      capital. It reads the bundles in `NSE_FILES_DIR/bundles/`.
+  - A list whose source is missing is `not made`: its line and
+    `checks.csv` say why, the closing line counts it, and it has no
+    file. It is never given as an empty list.
   - The reports are written again on each run in `NSE_FILES_DIR/check/`:
     `checks.csv`, and a file for each check and each list with what it
     found.

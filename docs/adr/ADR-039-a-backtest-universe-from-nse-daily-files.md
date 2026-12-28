@@ -873,10 +873,10 @@ after that morning's orders.
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
 eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Of step 8 three parts are
-built: `check`, with the calendar, the index and the lists of the
-store's own tables, and `warm --index-only`, with which the owner
-brought Kite's index into the cache. The owner's check of the index
+from writing over a result of the other. Of step 8 four parts are
+built: `check`, with the calendar, the index and ten lists to read,
+and `warm --index-only`, with which the owner brought Kite's index
+into the cache. The owner's check of the index
 ran in full on 2026-12-28 and differs on 168 closes. Four follow-ups
 are open: two of step 6, which *What step 6 leaves open now* names,
 and two of the longer index, which *Two things a longer index
@@ -3821,6 +3821,109 @@ unresolved action among the factors; the scheme left out
 of what is applied; the price paid without the face value;
 the owner's price paid read as a record; a link not
 followed; and a table read without its columns.
+
+**Step 8, fourth part: the moves no action explains, and the
+wordings.** `check` makes two more lists, which read more
+than the store: one the Kite cache, one the bundles.
+
+- **`unexplained`**: every open that lies further from the
+  last close than the widest daily band and one tick allow,
+  20% and Rs 0.05, on a session with no action. Beside it:
+  the last session and how many sessions lie between, the
+  store's notes of records under the symbol, and Kite's
+  move, which is the same open over the same close in the
+  cache's candles.
+- **`wordings`**: every wording in a bundle's record file
+  that carries a ratio or a pair of values and says nothing
+  of a share's capital. The builder passes such a row over
+  as it does a dividend, so the store holds no trace of it.
+  The list reads the bundle of each session. It is what
+  *What this does not mend* asked of step 8.
+- **A list can be `not made`.** Where none of the bundles
+  is there, `wordings` says so on its line, in `checks.csv`
+  and in the closing count, and has no file. An empty list
+  and a list that could not be made are two answers.
+
+**Readings beyond the Decision, and this build's**:
+
+- **"Large" is my reading.** The Decision says a large move
+  with no record "stays in the price, whatever its size",
+  and names no size. Past the band alone the store holds
+  4,682 such opens. 4,316 are on the session after the last
+  close: 4,100 of those are of shares that closed below
+  Re 1, where a tick or two is more than 20%, and 175 more
+  lie within a tick of the band's edge. A tick's allowance
+  leaves 143 in all. The research build's cut was a gap of
+  20% with a day's return below -25% or above +30%.
+- **Kite's move is its open over its close of the store's
+  last session.** The plan says "Kite's return for the
+  day". An open over a close stands beside the store's own
+  move, which a close over a close would not.
+- **Kite is asked by the company's last symbol and
+  series**, as its list names a share today. Under a symbol
+  the company gave up, Kite's list may name another
+  company, and no move is given.
+- **A session with an action is not listed here**, whatever
+  the action's status. It is among the factors or the
+  unresolved, with its own move.
+- **Without the cache's instrument list** the list is made
+  all the same, with no move of Kite's, and its line says
+  why. The moves are the store's.
+- **A list not made leaves the status alone**, as a list
+  does.
+- **A record file's rows have one reader now**, which the
+  builder and `wordings` both call. The store built again
+  in scratch from the owner's files is `b750fa22`, byte for
+  byte.
+
+**What the two lists say of store `b750fa22`**, beside the
+owner's cache:
+
+- **143 opens**: 81 fell and 62 rose. 41 are on the session
+  after the last close. 102 follow a break: 3 of two to
+  five sessions, 53 of six to sixty, 10 of 61 to 250, and
+  36 of more than 250.
+- **Of the 41, forty fell**, and 23 opened at 0.52 of the
+  close or less. MAJESCO on 2020-12-23 opened at 0.012.
+  DAVANGERE, WEL, MOTISONS and SBGLP opened near 0.10.
+  SYMPHONY, KSCL, SHRIRAMFIN, PDSL, KAMOPAINTS and KRITIKA
+  opened near 0.20, and INFY, CONCOR, HAL, KILITCH, RPEL
+  and AGIIL near 0.50. Those are the sizes of a split, a
+  bonus or a payout. The store has no record that
+  established any of them, and a replay reads each as a
+  loss.
+- **Eleven rows carry a note.** SYMPHONY, KSCL, INFY,
+  CONCOR, HAL and AURUM each have the record that was
+  withdrawn, unread or late. DCMSRIND has a demerger that
+  was repeated. BURNPUR, MBECL and MELSTAR have a capital
+  reduction after a halt. A note is its symbol's, of any
+  date: WINSOME's is of 2026, three years after its move.
+- **Kite's move is beside 11 rows**: the cache holds few
+  shares before 2024-12-23. In 7 it is within the band
+  where the store's is not: 360ONE on 2023-03-02, HAL,
+  SHRIRAMFIN, AGIIL, NAVKARURB twice, and SETCO. Kite has
+  adjusted those. In 4 Kite moves as the store does:
+  FORCEMOT, ASTERDM, BCG and DCMSRIND.
+- **The two sessions kept for this step.** BURNPUR on
+  2026-08-11 is here: 6.60 to 20.20 after 378 sessions,
+  beside its capital reduction with no ex-date. DSKULKARNI
+  on 2026-08-03 is among the factors. Its record of
+  2023-09-21 waited for the company's next trade, and a
+  replay pays for the fall from 13.55 to 8.60.
+- **One wording**: `ADD ISSUANCE 9:1` under ICICIMOM30, a
+  fund's symbol, with an ex-date of 2022-08-12. 4,212 of
+  the 4,213 bundles were read. The one that was not is
+  2018-01-02's, which holds NSE's file of 2019-01-02, as
+  the build found.
+
+**The suite**: 1,359 tests pass, 7 of them new, with `ruff`,
+`ty` and the hooks. 43 faults planted by hand each fail a
+test. Among them: the band without its tick; a session with
+an action listed; Kite asked under a symbol the company
+gave up, or by the series of the move; a wording that
+reads, listed; a bundle of another day read; no bundle at
+all given as an empty list; and an earlier run's file left
+for a list that was not made.
 
 ## Notes
 

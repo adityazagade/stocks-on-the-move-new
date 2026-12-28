@@ -127,6 +127,7 @@ HOLIDAY_RUN = 3
 # Rupees. A rights issue whose face value no bundle gives is listed with its factor at each of these.
 FACE_VALUES = (1, 10)
 MOST_FIRST = 3  # the days on which the most companies first trade that ``check`` names
+TICK = 0.05  # rupees: the step of a price, by which an open at the edge of its band may lie past it
 FACTOR_COLUMNS = (
     "session",
     "ex_date",
@@ -1418,6 +1419,20 @@ def _record_date(text: str) -> date | None:
     return None
 
 
+def kept_records(rows: Sequence[Sequence[str]], where: str) -> Iterator[tuple[Sequence[str], str, Terms]]:
+    """Each row of a corporate-action file under a kept series: the row, its wording, and what the wording says."""
+    header = [cell.strip().upper() for cell in rows[0]] if rows else []
+    if header[:2] != ["SERIES", "SYMBOL"] or header[-7:] != RECORD_TAIL:
+        raise Unreadable(f"{where}: the header of its corporate-action file is not one")
+    for row in rows[1:]:
+        if len(row) < len(header):
+            if any(cell.strip() for cell in row):
+                raise Unreadable(f"{where}: a row of {len(row)} cells in its corporate-action file")
+            continue
+        if row[0].strip() in KEPT_SERIES:
+            yield row, " ".join(row[-1].upper().split()), parse_purpose(row[-1])
+
+
 def read_record_rows(rows: Sequence[Sequence[str]], where: str) -> list[RecordRow]:
     """The rows of a corporate-action file that say something of a share's capital, each wording once.
 
@@ -1426,19 +1441,8 @@ def read_record_rows(rows: Sequence[Sequence[str]], where: str) -> list[RecordRo
     another. A row with more fields than the header has a comma in its name;
     the date and the wording are counted from the end.
     """
-    header = [cell.strip().upper() for cell in rows[0]] if rows else []
-    if header[:2] != ["SERIES", "SYMBOL"] or header[-7:] != RECORD_TAIL:
-        raise Unreadable(f"{where}: the header of its corporate-action file is not one")
     out: dict[tuple[str, date | None, str], RecordRow] = {}
-    for row in rows[1:]:
-        if len(row) < len(header):
-            if any(cell.strip() for cell in row):
-                raise Unreadable(f"{where}: a row of {len(row)} cells in its corporate-action file")
-            continue
-        if row[0].strip() not in KEPT_SERIES:
-            continue
-        purpose = " ".join(row[-1].upper().split())
-        terms = parse_purpose(row[-1])
+    for row, purpose, terms in kept_records(rows, where):
         if terms.capital or terms.unread:
             symbol, ex = row[1].strip(), _record_date(row[-4])
             record_date = None if ex else _record_date(row[-7])
@@ -3111,12 +3115,17 @@ class Check:
 
 @dataclass(frozen=True)
 class ToRead:
-    """A list for the owner to read, with a count and no verdict: nothing says what it should hold."""
+    """A list for the owner to read, with a count and no verdict: nothing says what it should hold.
+
+    ``made`` is false where what the list is read from is missing, and ``said`` then says what:
+    a list that could not be made is never an empty one.
+    """
 
     name: str
     said: str
     columns: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
+    made: bool = True
 
 
 @dataclass(frozen=True)
@@ -3615,6 +3624,163 @@ def list_first_sessions(store: Store) -> ToRead:
     return ToRead("first-sessions", said, ("first", "company", "symbol", "series"), rows)
 
 
+def kite_shares(cache_dir: Path) -> tuple[dict[str, int], str]:
+    """The Kite cache's token for each share of the NSE, by the name Kite trades it under; or none, and why."""
+    listed = cache_dir / KITE_INSTRUMENTS_FILE
+    if not listed.is_file():
+        return {}, f"the Kite cache holds no instrument list: {listed} is not there"
+    try:
+        with listed.open(newline="") as handle:
+            tokens = {
+                raw["tradingsymbol"]: int(raw["instrument_token"])
+                for raw in csv.DictReader(handle)
+                if raw["exchange"] == "NSE" and raw["segment"] == "NSE" and raw["instrument_type"] == "EQ"
+            }
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {}, f"{listed} does not read as an instrument list ({brief(exc)})"
+    return tokens, "" if tokens else f"{listed} names no share of the NSE"
+
+
+def kite_move(cache_dir: Path, token: int, day: date, before: date) -> float | None:
+    """A day's open over the close of an earlier day in the cache's candles of a token; ``None`` without both."""
+    try:
+        with (cache_dir / f"{token}.csv").open(newline="") as handle:
+            held = {raw["date"][:10]: raw for raw in csv.DictReader(handle)}
+        opened, closed = float(held[day.isoformat()]["open"]), float(held[before.isoformat()]["close"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return opened / closed if opened > 0 and closed > 0 and math.isfinite(opened / closed) else None
+
+
+def list_unexplained(store: Store, cache_dir: Path) -> ToRead:
+    """Every open that no action explains and that lies past the widest daily band from the last close (ADR-039).
+
+    "A large move with no record stays in the price, whatever its size." Large is read here as
+    further from the last close than the band of 20% and one tick allow: the edge of a band is
+    rounded to the tick, and a share of a few paise moves a tick or not at all. A session with
+    an action, established or not, is in the list of factors or of the unresolved, and not here.
+
+    ``sessions_since`` is 1 for the session after the last close, and more after a break.
+    ``notes`` are the store's notes of records under the symbol: one that came late, did not
+    read or had no ex-date may be what moved the price. ``kite_move`` is the same open over the
+    same close in the Kite cache's candles, where it holds both under the company's last
+    symbol and series, which is how Kite's list names a share. Kite adjusts its candles for a
+    split or a bonus, so a move it does not show is one it has adjusted away, and the store
+    has no record of.
+    """
+    last = store.last
+    acted = {(store.heir(factor.company, last), factor.session) for factor in store.factors}
+    place = {day: n for n, day in enumerate(store.sessions(last))}
+    notes: dict[str, list[str]] = {}
+    for note in store.notes:
+        if note.symbol:
+            other = f" [{note.other}]" if note.other else ""
+            notes.setdefault(note.symbol, []).append(f"{note.day} {note.what} {note.purpose}{other}")
+    tokens, why = kite_shares(cache_dir)
+    rows: list[tuple[str, ...]] = []
+    counts: Counter[str] = Counter()
+    for company, listing in sorted(store.companies(last).items()):
+        held = store._rows(company, last)
+        for (earlier, at), (printed, row) in itertools.pairwise(held):
+            close, opened = earlier.close[at], printed.open[row]
+            if close <= 0 or opened <= 0 or abs(opened - close) <= COUNT_BAND * close + TICK + 1e-9:
+                continue
+            session, before = date.fromordinal(printed.days[row]), date.fromordinal(earlier.days[at])
+            if (company, session) in acted:
+                continue
+            symbol = printed.named(row)[0]
+            since = place[session] - place[before]
+            theirs = None
+            if symbol == listing.symbol:  # under another symbol Kite's list may name another company
+                token = tokens.get(symbol, tokens.get(f"{symbol}-{listing.series}"))  # as it is named today
+                theirs = None if token is None else kite_move(cache_dir, token, session, before)
+            counts["fell" if opened < close else "rose"] += 1
+            counts["next" if since == 1 else "later"] += 1
+            if theirs is not None:
+                counts["kite"] += 1
+                counts["kite_within"] += abs(theirs - 1) <= COUNT_BAND
+            rows.append(
+                (
+                    session.isoformat(),
+                    symbol,
+                    str(company),
+                    before.isoformat(),
+                    str(since),
+                    _decimal(close),
+                    _decimal(opened),
+                    _ratio(opened / close),
+                    " | ".join(notes.get(symbol, ())),
+                    "" if theirs is None else _ratio(theirs),
+                )
+            )
+    said = (
+        f"{len(rows)} opens with no action that lie further from the last close than the widest daily band "
+        f"and a tick allow, {COUNT_BAND:.0%} and Rs {TICK}: {counts['fell']} fell and {counts['rose']} rose, "
+        f"{counts['next']} on the session after that close and {counts['later']} after a break. "
+    )
+    if tokens:
+        said += (
+            f"The Kite cache holds both candles for {counts['kite']} of them, and in {counts['kite_within']} "
+            "its move is within the band: Kite has adjusted there what the store has no record of"
+        )
+    else:
+        said += f"No move of Kite's is beside them: {why}"
+    columns = (
+        "session",
+        "symbol",
+        "company",
+        "last_session",
+        "sessions_since",
+        "last_close",
+        "open",
+        "move",
+        "notes",
+        "kite_move",
+    )
+    return ToRead("unexplained", said, columns, tuple(sorted(rows)))
+
+
+_A_RATIO = re.compile(r"\d\s?:\s?\d")
+_A_PAIR = re.compile(r"\d[^0-9]*\bTO\b[^0-9]*\d")
+
+
+def list_wordings(store: Store, files_dir: Path) -> ToRead:
+    """Each wording that carries a ratio or a pair of values and says nothing of a share's capital (ADR-039).
+
+    A spelling NSE has not used before reads as a dividend does, and its record leaves no trace
+    in the store: only the bundles show it. So this list reads the bundle of each session of
+    the store, and where none of them is there it is not made.
+    """
+    sessions = store.sessions(store.last)
+    found: dict[tuple[str, str, str], date] = {}
+    read = 0
+    for day in sessions:
+        path = next(want.path for want in wanted(files_dir, day) if want.kind == "bundle")
+        try:
+            rows = _member(path, "bc", day) if path.is_file() else None
+            for row, purpose, terms in kept_records(rows, path.name) if rows else ():
+                if not terms.capital and not terms.unread and (_A_RATIO.search(purpose) or _A_PAIR.search(purpose)):
+                    ex = _record_date(row[-4])
+                    found.setdefault((row[1].strip(), "" if ex is None else ex.isoformat(), purpose), day)
+        except Unreadable:
+            continue
+        read += rows is not None
+    columns = ("first_in", "symbol", "ex_date", "purpose")
+    if not read:
+        where = files_dir / "bundles"
+        return ToRead(
+            "wordings", f"none of the store's {len(sessions)} sessions has a bundle in {where}", columns, (), False
+        )
+    said = (
+        f"{len(found)} wordings with a ratio or a pair of values that say nothing of a share's capital, "
+        f"in the bundles of {read} of the store's {len(sessions)} sessions"
+    )
+    if read < len(sessions):
+        said += f". Bundles that are not there or do not read, of whose records nothing is said: {len(sessions) - read}"
+    rows_out = sorted((day.isoformat(), symbol, ex, purpose) for (symbol, ex, purpose), day in found.items())
+    return ToRead("wordings", said, columns, tuple(rows_out))
+
+
 def check(files_dir: Path, cache_dir: Path) -> Checked:
     """The checks of a store that are built so far, and the lists beside them. It reads, and writes nothing."""
     store = Store(files_dir / STORE_DIR)
@@ -3628,6 +3794,8 @@ def check(files_dir: Path, cache_dir: Path) -> Checked:
         list_link_notes(store),
         list_no_isin(store),
         list_first_sessions(store),
+        list_unexplained(store, cache_dir),
+        list_wordings(store, files_dir),
     )
     return Checked(store.name, store.first, store.last, checks, lists)
 
@@ -3637,11 +3805,17 @@ def write_checks(out_dir: Path, found: Checked) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     said: list[tuple[str, ...]] = [("store", found.store, "", "", f"{found.first} to {found.last}")]
     said += [("check", one.name, one.outcome, str(len(one.rows)), one.said) for one in found.checks]
-    said += [("list", one.name, "", str(len(one.rows)), one.said) for one in found.lists]
-    for name, columns, rows in (
-        (CHECKS_FILE, CHECK_COLUMNS, said),
-        *((f"{one.name}.csv", one.columns, one.rows) for one in (*found.checks, *found.lists)),
-    ):
+    said += [
+        ("list", one.name, "" if one.made else "not_made", str(len(one.rows)) if one.made else "", one.said)
+        for one in found.lists
+    ]
+    reports: list[tuple[str, Sequence[str], Sequence[tuple[str, ...]]]] = [(CHECKS_FILE, CHECK_COLUMNS, said)]
+    for one in (*found.checks, *found.lists):
+        if isinstance(one, ToRead) and not one.made:
+            (out_dir / f"{one.name}.csv").unlink(missing_ok=True)  # an earlier run's would read as this one's
+        else:
+            reports.append((f"{one.name}.csv", one.columns, one.rows))
+    for name, columns, rows in reports:
         with (out_dir / name).open("w", newline="") as handle:
             writer = csv.writer(handle, lineterminator="\n")
             writer.writerow(columns)
@@ -3662,11 +3836,13 @@ def _check_command(files_dir: Path, cache_dir: Path) -> int:
     for one in checks:
         print(f"{OUTCOME_SAID[one.outcome]:<8} {one.name}: {one.said}.")
     for listed in lists:
-        print(f"{'to read':<8} {listed.name}: {listed.said}.")
+        print(f"{'to read' if listed.made else 'not made':<8} {listed.name}: {listed.said}.")
     counts = Counter(one.outcome for one in checks)
+    made = sum(listed.made for listed in lists)
     print(
         f"{len(checks)} checks: passed {counts['passed']}, differs {counts['differs']}, not run {counts['not_run']}. "
-        f"Lists to read: {len(lists)}. Each is in {out_dir}"
+        f"Lists to read: {made}{f', and {len(lists) - made} not made' if made < len(lists) else ''}. "
+        f"Each is in {out_dir}"
     )
     if counts["not_run"]:
         print("A check that was not run has not passed: what it compares with is missing.")
