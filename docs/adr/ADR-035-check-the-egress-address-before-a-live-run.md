@@ -1,8 +1,8 @@
 # ADR-035: Check the egress address before a live run
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-20
-- **Last Updated**: 2026-12-20
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
@@ -352,9 +352,22 @@ Ask `checkip.amazonaws.com`, `api.ipify.org` or similar.
 Accepted by the owner on 2026-12-20, as written: the three questions in
 Notes stand as the Decision answers them.
 
-The code and its tests are written (2026-12-20) and the status stays
-Accepted until the by-hand validation in step 4 of the plan is done, which
-needs the tunnel switched and a trading day.
+The code and its tests were written on 2026-12-20. Implemented on
+2026-12-29, on the owner's word: an ADR whose code changes are done is
+marked Implemented. That sets aside the condition of step 4 of the plan,
+the by-hand validation. Of its three runs, the owner's run records in
+`runs/` show this on 2026-12-29:
+
+- **`mismatch`, and the run completes**: seen. Five plan runs from
+  2026-12-21 to 2026-12-27 each recorded `mismatch` and completed.
+- **`match` with the tunnel active**: no run on record.
+- **A live run with the tunnel off that aborts as `aborted:egress_ip`**:
+  no run on record. No live run has been made since the check was built.
+
+The plan puts those runs in a scratch `RUNS_DIR`, so one made there is
+not in these records. The two that are not on record are still worth
+making before the first live run: the abort is what this ADR is for, and
+it has been seen in the tests alone.
 
 - **The setting** (`settings.py`): `KITE_REGISTERED_IPS` is a string,
   validated and kept in canonical spelling, with the parsed addresses on

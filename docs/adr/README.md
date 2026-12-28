@@ -39,7 +39,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-032](ADR-032-an-mprocs-cockpit-over-the-console-and-the-command.md) | An mprocs cockpit over the console and the command | Implemented | 2026-09-14 |
 | [ADR-033](ADR-033-rank-the-whole-universe-and-qualify-for-entry.md) | Rank the whole universe and qualify names for entry | Implemented | 2026-09-14 |
 | [ADR-034](ADR-034-tradability-at-entry.md) | Tradability at entry: the price band, the BZ series, and the limit price | Implemented | 2026-09-14 |
-| [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Accepted | 2026-12-20 |
+| [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Implemented | 2026-12-20 |
 | [ADR-036](ADR-036-pace-kite-calls-by-endpoint.md) | Pace Kite calls by endpoint | Implemented | 2026-12-21 |
 | [ADR-037](ADR-037-decide-on-candles-through-the-day-before-the-run.md) | Decide on candles through the day before the run | Accepted | 2026-12-21 |
 | [ADR-038](ADR-038-backtest-fills-at-the-open-locked-days-and-daily-marks.md) | A backtest that fills at the open, refuses locked days and reports daily marks | Implemented | 2026-12-24 |
