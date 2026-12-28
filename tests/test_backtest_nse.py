@@ -3399,11 +3399,12 @@ def test_check_reads_the_index_of_a_cache_that_warm_wrote(trends, make_settings,
     assert by_name["index-kite"].outcome == "passed" and by_name["calendar"].outcome == "passed"
     assert f"all {len(store.sessions(store.last))} sessions" in by_name["index-kite"].said
 
-    # and a close that Kite gives otherwise is found in the file warm wrote
-    broker.candles[256265][3]["close"] += 0.05
-    bt.warm_cache(broker, settings, set(), history_days=400, today=store.last + timedelta(days=1), index_only=True)
-    found = {one.name: one for one in nh.check(files_dir, Path(settings.cache_dir)).checks}["index-kite"]
-    assert found.outcome == "differs" and [row[:2] for row in found.rows] == [(T(3).isoformat(), "close")]
+    # and a close that Kite gives otherwise is found in the file warm wrote: five paise are allowed, ten are not
+    for outcome, what in (("passed", "close_allowed"), ("differs", "close")):
+        broker.candles[256265][3]["close"] += 0.05
+        bt.warm_cache(broker, settings, set(), history_days=400, today=store.last + timedelta(days=1), index_only=True)
+        found = {one.name: one for one in nh.check(files_dir, Path(settings.cache_dir)).checks}["index-kite"]
+        assert found.outcome == outcome and [row[:2] for row in found.rows] == [(T(3).isoformat(), what)]
 
 
 # ── the engine, on the same candles (ADR-039, step 8) ────────────────────────

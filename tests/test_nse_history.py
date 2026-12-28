@@ -4883,6 +4883,9 @@ KITE_LISTED = KITE_HEAD + "408065,INFY,NSE,NSE,EQ\n256265,NIFTY 50,NSE,INDICES,E
 # Seven sessions of a fortnight: a week, a Monday and a Friday, with three weekday holidays between those two.
 FORTNIGHT = {MONDAY + timedelta(days=n): f"{18000 + 10 * n}.{5 * n:02d}" for n in (0, 1, 2, 3, 4, 7, 11)}
 GAP = "a price file and no bundle"
+INDEX_KITE_HEAD = "day,what,store_close,kite_close,difference,store_average,kite_average\n"
+# a store of fewer sessions than the regime's average is taken over: the line says so, and nothing was read
+NO_REGIME = "No session ends 200 closes, so the regime was read on none."
 
 
 # What each list says of a store that holds one company, no action, no record and no link.
@@ -4976,7 +4979,7 @@ def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kit
     )
     assert lines[1] == (
         "passed   index-kite: all 7 sessions from 2022-01-10 to 2022-01-21 are in the Kite cache with the same close "
-        "to the paisa, and the cache holds no candle of the index on another day of the store."
+        f"to the paisa, and the cache holds no candle of the index on another day of the store. {NO_REGIME}"
     )
     # a list has a count and no verdict, and does not move the status
     assert lines[2:12] == [f"to read  {name}: {said}." for name, said in QUIET_LISTS.items()]
@@ -5012,7 +5015,7 @@ def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kit
     )
     assert report(checked.files, "wordings.csv") == "first_in,symbol,ex_date,purpose\n"
     assert len(list((checked.files / "check").iterdir())) == 13  # checks.csv, and a file for each check and list
-    assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
+    assert report(checked.files, "index-kite.csv") == INDEX_KITE_HEAD
     assert report(checked.files, "calendar.csv") == "day,what,found\n"
     # it reads the store and the cache, and writes into neither
     assert (every_file(checked.files / "store"), every_file(checked.cache)) == before
@@ -5088,10 +5091,10 @@ def test_a_cache_that_holds_a_part_of_the_range_has_not_passed_however_well_that
     assert out.splitlines()[1] == (
         f"not run  index-kite: not in full. Sessions of the store that the cache's NIFTY 50, {min(kept)} to "
         f"{max(kept)}, does not reach, and so not compared: {left_out}. Sessions compared, all of which agree: "
-        f"{compared}."
+        f"{compared}. {NO_REGIME}"
     )
     assert "2 checks: passed 1, differs 0, not run 1." in out and "has not passed" in out
-    assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
+    assert report(checked.files, "index-kite.csv") == INDEX_KITE_HEAD
 
 
 @pytest.mark.parametrize("days", [(-20, -10), (20, 30)], ids=["before the store", "after it"])
@@ -5110,7 +5113,8 @@ def test_a_cache_with_no_day_of_the_store_compares_nothing_and_has_not_passed(ch
     assert "passed   index-kite" not in out and "2 checks: passed 1, differs 0, not run 1." in out
 
 
-def test_check_lists_a_session_one_of_the_two_lacks_and_a_close_that_differs_at_the_paisa(checked):
+def test_check_lists_a_session_one_of_the_two_lacks_and_a_close_that_differs_at_the_paisa(checked, monkeypatch):
+    monkeypatch.setattr(nh, "REGIME_SESSIONS", 3)  # a regime could be read, were the two calendars one
     checked.store(FORTNIGHT)
     theirs = dict(FORTNIGHT)
     theirs[MONDAY + timedelta(days=1)] = "18010.10"  # five paise above the store's 18010.05
@@ -5125,15 +5129,16 @@ def test_check_lists_a_session_one_of_the_two_lacks_and_a_close_that_differs_at_
     assert status == 1
     assert out.splitlines()[1] == (
         "differs  index-kite: of 7 sessions from 2022-01-10 to 2022-01-21: 1 not in the Kite cache, 1 of its candles "
-        "on a day that is no session, 2 closes that differ, by 0.05 at most."
+        "on a day that is no session, 0 closes further apart than the 0.06 allowed and 2 within it, by 0.05 at most. "
+        "The regime was not compared: the two calendars differ."
     )
     assert "2 checks: passed 1, differs 1, not run 0." in out and "has not passed" not in out
     assert report(checked.files, "index-kite.csv").splitlines() == [
-        "day,what,store_close,kite_close,difference",
-        "2022-01-11,close,18010.05,18010.1,0.05",
-        "2022-01-12,store_only,18020.1,,",
-        "2022-01-14,close,18040.2,18040.19,-0.01",
-        "2022-01-19,kite_only,,18090.45,",
+        INDEX_KITE_HEAD.strip(),
+        "2022-01-11,close_allowed,18010.05,18010.1,0.05,,",
+        "2022-01-12,store_only,18020.1,,,,",
+        "2022-01-14,close_allowed,18040.2,18040.19,-0.01,,",
+        "2022-01-19,kite_only,,18090.45,,,",
     ]
     assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,differs,4,")
 
@@ -5149,9 +5154,220 @@ def test_a_difference_in_the_part_compared_is_said_with_the_sessions_that_were_n
     assert status == 1
     assert out.splitlines()[1] == (
         "differs  index-kite: of 5 sessions from 2022-01-12 to 2022-01-21: 1 not in the Kite cache, 0 of its candles "
-        "on a day that is no session, 0 closes that differ. Sessions of the store that the cache's NIFTY 50, "
-        "2022-01-12 to 2022-01-21, does not reach, and so not compared: 2, 2022-01-10 to 2022-01-11."
+        "on a day that is no session, 0 closes further apart than the 0.06 allowed and 0 within it. The regime was "
+        "not compared: the two calendars differ. Sessions of the store that the cache's NIFTY 50, 2022-01-12 to "
+        "2022-01-21, does not reach, and so not compared: 2, 2022-01-10 to 2022-01-11."
     )
+
+
+def test_a_close_within_six_paise_of_kites_passes_and_is_listed_all_the_same(checked):
+    """ADR-039, as amended on 2026-12-28: the owner allows six paise, and what is allowed is still listed."""
+    checked.store(FORTNIGHT)
+    theirs = dict(FORTNIGHT)
+    theirs[MONDAY + timedelta(days=1)] = "18010.11"  # six paise above the store's 18010.05
+    theirs[MONDAY + timedelta(days=3)] = "18030.09"  # six below its 18030.15
+    theirs[MONDAY + timedelta(days=4)] = "18040.19"  # a paisa below
+    checked.kite(theirs)
+
+    status, out = checked.run()
+
+    assert status == 0
+    assert out.splitlines()[1] == (
+        "passed   index-kite: all 7 sessions from 2022-01-10 to 2022-01-21 are in the Kite cache, and the cache holds "
+        "no candle of the index on another day of the store. 3 closes differ, by 0.06 at most, which the 0.06 "
+        f"allowed covers: each is listed. {NO_REGIME}"
+    )
+    assert "2 checks: passed 2, differs 0, not run 0." in out and "has not passed" not in out
+    assert report(checked.files, "index-kite.csv").splitlines() == [
+        INDEX_KITE_HEAD.strip(),
+        "2022-01-11,close_allowed,18010.05,18010.11,0.06,,",
+        "2022-01-13,close_allowed,18030.15,18030.09,-0.06,,",
+        "2022-01-14,close_allowed,18040.2,18040.19,-0.01,,",
+    ]
+    assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,passed,3,")
+
+
+@pytest.mark.parametrize(("close", "apart"), [("18010.12", "0.07"), ("18009.98", "-0.07")], ids=["above", "below"])
+def test_a_close_seven_paise_from_kites_differs_beside_one_that_is_allowed(checked, close, apart):
+    checked.store(FORTNIGHT)
+    checked.kite({**FORTNIGHT, MONDAY + timedelta(days=1): close, MONDAY + timedelta(days=4): "18040.14"})
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        "differs  index-kite: of 7 sessions from 2022-01-10 to 2022-01-21: 0 not in the Kite cache, 0 of its candles "
+        "on a day that is no session, 1 closes further apart than the 0.06 allowed and 1 within it, by 0.07 at most, "
+        "and on 0 of the 0 sessions that end 200 closes the close is above their average in one and not in the other."
+    )
+    assert report(checked.files, "index-kite.csv").splitlines() == [
+        INDEX_KITE_HEAD.strip(),
+        f"2022-01-11,close,18010.05,{close},{apart},,",
+        "2022-01-14,close_allowed,18040.2,18040.14,-0.06,,",
+    ]
+    assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,differs,2,")
+
+
+def test_a_part_of_the_range_with_only_allowed_differences_is_not_run_and_lists_them(checked):
+    checked.store(FORTNIGHT)
+    kept = dict(list(FORTNIGHT.items())[3:])
+    checked.kite({**kept, MONDAY + timedelta(days=4): "18040.15"})
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        "not run  index-kite: not in full. Sessions of the store that the cache's NIFTY 50, 2022-01-13 to 2022-01-21, "
+        "does not reach, and so not compared: 3, 2022-01-10 to 2022-01-12. Sessions compared, none further apart "
+        "than the 0.06 allowed: 4, 2022-01-13 to 2022-01-21. 1 closes differ, by 0.05 at most, which the 0.06 "
+        f"allowed covers: each is listed. {NO_REGIME}"
+    )
+    assert "2 checks: passed 1, differs 0, not run 1." in out and "has not passed" in out
+    assert report(checked.files, "index-kite.csv").splitlines()[1:] == [
+        "2022-01-14,close_allowed,18040.2,18040.15,-0.05,,"
+    ]
+    assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,not_run,1,")
+
+
+def over_the_fortnight(*closes: str) -> dict[date, str]:
+    return dict(zip(FORTNIGHT, closes, strict=True))
+
+
+RISING = ("100.50", "100.60", "100.70", "100.80")  # each above the average of the three closes that end with it
+
+
+@pytest.mark.parametrize(
+    ("ours", "kites", "listed", "within", "by"),
+    [
+        (
+            # Tuesday is six paise up in Kite's, and Wednesday, the same in both, is on its average there
+            ("100.00", "100.00", "100.03", *RISING),
+            ("100.00", "100.06", "100.03", *RISING[:3], "100.81"),
+            [
+                "2022-01-11,close_allowed,100,100.06,0.06,,",
+                "2022-01-12,regime,100.03,100.03,0,100.0100,100.0300",
+                "2022-01-21,close_allowed,100.8,100.81,0.01,,",  # a later close, after the regime's row
+            ],
+            2,
+            "0.06",
+        ),
+        (
+            # the store's close is on its average, to the paisa: above it in Kite's alone, five paise lower before
+            ("18000.00", "18000.12", "18000.06", *RISING),
+            ("17999.95", "18000.12", "18000.06", *RISING),
+            [
+                "2022-01-10,close_allowed,18000,17999.95,-0.05,,",
+                "2022-01-12,regime,18000.06,18000.06,0,18000.0600,18000.0433",
+            ],
+            1,
+            "0.05",
+        ),
+        (
+            # the day's own close is the one that differs: listed as a close, and then as a regime
+            ("100.00", "100.00", "100.02", *RISING),
+            ("100.00", "100.00", "100.00", *RISING),
+            ["2022-01-12,close_allowed,100.02,100,-0.02,,", "2022-01-12,regime,100.02,100,-0.02,100.0067,100.0000"],
+            1,
+            "0.02",
+        ),
+    ],
+    ids=["a day whose own close agrees", "a close on its average", "the day's own close"],
+)
+def test_a_regime_that_reads_otherwise_fails_the_check_within_the_six_paise(
+    checked, monkeypatch, ours, kites, listed, within, by
+):
+    """ADR-039, as amended: no close is further apart than is allowed, and the check differs all the same."""
+    monkeypatch.setattr(nh, "REGIME_SESSIONS", 3)
+    checked.store(over_the_fortnight(*ours))
+    checked.kite(over_the_fortnight(*kites))
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        "differs  index-kite: of 7 sessions from 2022-01-10 to 2022-01-21: 0 not in the Kite cache, 0 of its candles "
+        f"on a day that is no session, 0 closes further apart than the 0.06 allowed and {within} within it, by {by} "
+        "at most, and on 1 of the 5 sessions that end 3 closes the close is above their average in one and not in "
+        "the other."
+    )
+    assert report(checked.files, "index-kite.csv").splitlines() == [INDEX_KITE_HEAD.strip(), *listed]
+    assert "2 checks: passed 1, differs 1, not run 0." in out
+
+
+def test_a_regime_that_reads_the_same_passes_with_the_sessions_it_was_read_on(checked, monkeypatch):
+    monkeypatch.setattr(nh, "REGIME_SESSIONS", 3)
+    checked.store(over_the_fortnight("100.00", "100.00", "100.03", *RISING))
+    checked.kite(over_the_fortnight("100.00", "100.01", "100.03", *RISING))  # a paisa up, and Wednesday still above
+
+    status, out = checked.run()
+
+    assert status == 0
+    assert out.splitlines()[1] == (
+        "passed   index-kite: all 7 sessions from 2022-01-10 to 2022-01-21 are in the Kite cache, and the cache holds "
+        "no candle of the index on another day of the store. 1 closes differ, by 0.01 at most, which the 0.06 "
+        "allowed covers: each is listed. On each of the 5 sessions that end 3 closes, the close is above their "
+        "average in both or in neither."
+    )
+    assert report(checked.files, "index-kite.csv").splitlines()[1:] == ["2022-01-11,close_allowed,100,100.01,0.01,,"]
+
+
+@pytest.mark.parametrize("sessions", [199, 200], ids=["a session short of the average", "the first with one"])
+def test_the_regime_is_read_from_the_two_hundredth_session_on(checked, sessions):
+    """The period as the strategy has it: 34 closes six paise up move Kite's average past a close a paisa up."""
+    weekdays = [day for n in range(300) if (day := MONDAY + timedelta(days=n)).weekday() < 5][:sessions]
+    ours = {**dict.fromkeys(weekdays, "18000.00"), weekdays[-1]: "18000.01"}
+    checked.store(ours)
+    checked.kite({**ours, **dict.fromkeys(weekdays[1:35], "18000.06")})
+
+    status, out = checked.run()
+
+    line = out.splitlines()[1]
+    rows = report(checked.files, "index-kite.csv").splitlines()[1:]
+    assert [row.split(",")[1] for row in rows[:34]] == ["close_allowed"] * 34
+    if sessions < nh.REGIME_SESSIONS:
+        assert status == 0 and len(rows) == 34
+        assert line.startswith("passed   index-kite: all 199 sessions from 2022-01-10 to ")
+        assert line.endswith(
+            f"34 closes differ, by 0.06 at most, which the 0.06 allowed covers: each is listed. {NO_REGIME}"
+        )
+    else:
+        assert status == 1 and len(rows) == 35
+        assert line.startswith("differs  index-kite: of 200 sessions from 2022-01-10 to ")
+        assert line.endswith(
+            "0 closes further apart than the 0.06 allowed and 34 within it, by 0.06 at most, and on 1 of the 1 "
+            "sessions that end 200 closes the close is above their average in one and not in the other."
+        )
+        assert rows[34].startswith(f"{weekdays[-1]},regime,18000.01,18000.01,0,18000.000")
+
+
+def test_the_regime_the_check_reads_is_the_strategys_rule_over_the_strategys_period():
+    """ADR-039, as amended: the module imports nothing of a run, so its copy of the rule is held to it here."""
+    import pandas as pd
+
+    from stocks_on_the_move.indicators import Snapshot
+    from stocks_on_the_move.params import StrategyParams
+    from stocks_on_the_move.rules import regime
+
+    params = StrategyParams()
+    assert params.regime_ma_period == nh.REGIME_SESSIONS and nh.INDEX_TOLERANCE_PAISE == 6
+
+    def the_strategys(closes: list[float]) -> bool:
+        frame = pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes, "volume": 0})
+        return regime(Snapshot.from_candles("NIFTY 50", 256265, frame, params), params).bull
+
+    level = [18000.5] * 199
+    for closes, bull in (
+        ([*level, 18000.5], False),  # on its average is not above it
+        ([*level, 18000.75], True),
+        ([*level, 18000.25], False),
+        ([30000.0] * 50 + [*level, 18000.75], True),  # only the last two hundred are in the average
+        ([10000.0] * 50 + [*level, 18000.25], False),
+    ):
+        paise = [round(close * 100) for close in closes]
+        assert nh.regime_reads(paise, nh.REGIME_SESSIONS)[-1][0] is bull
+        assert the_strategys(closes) is bull
+    assert nh.regime_reads([100, 103], 3) == []  # fewer closes than the average is taken over
+    assert nh.regime_reads([100, 100, 103, 400], 3) == [(True, 1.01), (True, 2.01)]
 
 
 def test_a_store_built_over_a_day_that_is_neither_a_session_nor_a_holiday_does_not_pass_its_calendar(checked):
@@ -5173,7 +5389,7 @@ def test_a_store_built_over_a_day_that_is_neither_a_session_nor_a_holiday_does_n
         '2022-01-12,missing,"price kept, bundle absent"',
     ]
     assert lines[1].startswith("differs  index-kite: of 6 sessions from 2022-01-10 to 2022-01-21: 0 not in the Kite")
-    assert report(checked.files, "index-kite.csv").splitlines()[1:] == ["2022-01-12,kite_only,,18020.1,"]
+    assert report(checked.files, "index-kite.csv").splitlines()[1:] == ["2022-01-12,kite_only,,18020.1,,,"]
     assert "2 checks: passed 0, differs 2, not run 0." in out
 
 

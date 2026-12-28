@@ -128,6 +128,11 @@ HOLIDAY_RUN = 3
 FACE_VALUES = (1, 10)
 MOST_FIRST = 3  # the days on which the most companies first trade that ``check`` names
 TICK = 0.05  # rupees: the step of a price, by which an open at the edge of its band may lie past it
+# What ``check`` allows between the store's index and Kite's, by the owner's ruling of 2026-12-28 (ADR-039): the
+# furthest a close of Kite's may lie from the store's, and the closes of the average the regime is read from. The
+# second is the strategy's ``regime_ma_period``, named here and not imported: a test holds it, and the rule, to it.
+INDEX_TOLERANCE_PAISE = 6
+REGIME_SESSIONS = 200
 FACTOR_COLUMNS = (
     "session",
     "ex_date",
@@ -3100,10 +3105,13 @@ OUTCOME_SAID: dict[Outcome, str] = {"passed": "passed", "differs": "differs", "n
 class Check:
     """What one check came to: one of three outcomes, and a reference that is missing is never the first.
 
-    ``passed``: everything the check asks for was compared, and all of it agrees.
+    ``passed``: everything the check asks for was compared, and all of it agrees, or differs by no more
+    than the check allows.
     ``differs``: what was compared holds something that does not, and ``rows`` lists it.
     ``not_run``: what the check compares with is missing, in whole or in part, and ``said`` says what.
     A check that compared a part of what it asks for and found nothing has not passed: it is not run.
+    ``rows`` lists every difference under any outcome, what the check allows among them: a difference
+    that is allowed is never one that is left out.
     """
 
     name: str
@@ -3214,16 +3222,40 @@ def kite_index(cache_dir: Path) -> tuple[dict[date, float], str]:
     return closes, ""
 
 
+def _paise(close: float) -> int:
+    return round(close * 100)
+
+
+def regime_reads(closes: Sequence[int], period: int) -> list[tuple[bool, float]]:
+    """On each session that ends ``period`` closes: whether its close is above their average, and that average.
+
+    The strategy's regime (ADR-024), which this module cannot import: bull when the last close is above the
+    simple average of exactly that many closes, the last one among them. The closes come in whole paise and
+    are compared as such, so one that equals its average is above it in neither source.
+    """
+    reads: list[tuple[bool, float]] = []
+    total = 0
+    for n, close in enumerate(closes):
+        total += close - (closes[n - period] if n >= period else 0)
+        if n >= period - 1:
+            reads.append((close * period > total, total / (100 * period)))
+    return reads
+
+
 def check_index(store: Store, cache_dir: Path) -> Check:
     """The store's sessions and index closes beside the Kite cache's candles of the index (ADR-039).
 
     Kite's index is the independent witness. From the cache's first candle to its last, as far
     as the store reaches, a session one of the two lacks is listed, and a close that differs at
-    the paisa. It passes only when every session of the store was compared: sessions outside what
-    the cache holds were not, and then it is not run in full, however well the rest agrees.
+    the paisa: as ``close_allowed`` within the six paise the owner allows, as ``close`` beyond
+    them. Where the two calendars agree, the regime is read on both, and a session on which it
+    reads otherwise is listed as ``regime``, however near the two closes are. Only a
+    ``close_allowed`` row leaves the check standing. It passes only when every session of the
+    store was compared: sessions outside what the cache holds were not, and then it is not run
+    in full, however well the rest agrees.
     """
     name = "index-kite"
-    columns = ("day", "what", "store_close", "kite_close", "difference")
+    columns = ("day", "what", "store_close", "kite_close", "difference", "store_average", "kite_average")
     ours = {day: row.close for day, row in store.index(store.last)}
     theirs, why = kite_index(cache_dir)
     if not theirs:
@@ -3238,16 +3270,42 @@ def check_index(store: Store, cache_dir: Path) -> Check:
             columns,
         )
     rows: list[tuple[str, ...]] = []
-    furthest = 0.0
-    for day in sorted({day for day in (*ours, *theirs) if first <= day <= last}):
+    furthest = 0
+    days = sorted({day for day in (*ours, *theirs) if first <= day <= last})
+    for day in days:
         if day not in theirs:
-            rows.append((day.isoformat(), "store_only", _decimal(ours[day]), "", ""))
+            rows.append((day.isoformat(), "store_only", _decimal(ours[day]), "", "", "", ""))
         elif day not in ours:
-            rows.append((day.isoformat(), "kite_only", "", _decimal(theirs[day]), ""))
-        elif round(ours[day], 2) != round(theirs[day], 2):
-            apart = round(theirs[day] - ours[day], 2)
+            rows.append((day.isoformat(), "kite_only", "", _decimal(theirs[day]), "", "", ""))
+        elif apart := _paise(theirs[day]) - _paise(ours[day]):
             furthest = max(furthest, abs(apart))
-            rows.append((day.isoformat(), "close", _decimal(ours[day]), _decimal(theirs[day]), _decimal(apart)))
+            what = "close_allowed" if abs(apart) <= INDEX_TOLERANCE_PAISE else "close"
+            rows.append(
+                (day.isoformat(), what, _decimal(ours[day]), _decimal(theirs[day]), _decimal(apart / 100), "", "")
+            )
+    kinds = Counter(row[1] for row in rows)
+    # the regime is of one calendar: where a session is in one source alone, the two averages are of other days
+    same_days = not kinds["store_only"] and not kinds["kite_only"]
+    eligible = 0
+    if same_days:
+        mine = regime_reads([_paise(ours[day]) for day in days], REGIME_SESSIONS)
+        kites = regime_reads([_paise(theirs[day]) for day in days], REGIME_SESSIONS)
+        eligible = len(mine)
+        ending = days[REGIME_SESSIONS - 1 :]
+        for day, (above, average), (kite_above, kite_average) in zip(ending, mine, kites, strict=True):
+            if above != kite_above:
+                gap = _decimal((_paise(theirs[day]) - _paise(ours[day])) / 100)
+                found = (_decimal(ours[day]), _decimal(theirs[day]), gap, f"{average:.4f}", f"{kite_average:.4f}")
+                rows.append((day.isoformat(), "regime", *found))
+        rows.sort(key=lambda row: (row[0], row[1] == "regime"))
+        kinds = Counter(row[1] for row in rows)
+    allowed = _decimal(INDEX_TOLERANCE_PAISE / 100)
+    by_most = f"by {_decimal(furthest / 100)} at most"
+    of_regime = f"sessions that end {REGIME_SESSIONS} closes"
+    if eligible:
+        regime_said = f"On each of the {eligible} {of_regime}, the close is above their average in both or in neither"
+    else:
+        regime_said = f"No session ends {REGIME_SESSIONS} closes, so the regime was read on none"
     compared = [day for day in ours if first <= day <= last]
     outside = sorted(day for day in ours if not first <= day <= last)
     left_out = ""
@@ -3256,28 +3314,37 @@ def check_index(store: Store, cache_dir: Path) -> Check:
             f"Sessions of the store that the cache's {KITE_INDEX}, {min(theirs)} to {max(theirs)}, does not reach, "
             f"and so not compared: {len(outside)}, {_span(outside)}"
         )
-    if rows:
-        kinds = Counter(row[1] for row in rows)
+    if len(rows) > kinds["close_allowed"]:
         said = (
             f"of {len(compared)} sessions from {first} to {last}: {kinds['store_only']} not in the Kite cache, "
-            f"{kinds['kite_only']} of its candles on a day that is no session, {kinds['close']} closes that differ"
-            + (f", by {_decimal(furthest)} at most" if kinds["close"] else "")
+            f"{kinds['kite_only']} of its candles on a day that is no session, {kinds['close']} closes further apart "
+            f"than the {allowed} allowed and {kinds['close_allowed']} within it" + (f", {by_most}" if furthest else "")
         )
+        if same_days:
+            said += (
+                f", and on {kinds['regime']} of the {eligible} {of_regime} the close is above their average in one "
+                "and not in the other"
+            )
+        else:
+            said += ". The regime was not compared: the two calendars differ"
         return Check(name, "differs", f"{said}. {left_out}" if outside else said, columns, tuple(rows))
+    differing = f"{len(rows)} closes differ, {by_most}, which the {allowed} allowed covers: each is listed"
     if outside:
-        return Check(
-            name,
-            "not_run",
-            f"not in full. {left_out}. Sessions compared, all of which agree: {len(compared)}, {_span(compared)}",
-            columns,
+        agreed = (
+            f"Sessions compared, none further apart than the {allowed} allowed: {len(compared)}, {_span(compared)}. "
+            f"{differing}"
+            if rows
+            else f"Sessions compared, all of which agree: {len(compared)}, {_span(compared)}"
         )
-    return Check(
-        name,
-        "passed",
-        f"all {len(ours)} sessions from {first} to {last} are in the Kite cache with the same close to the paisa, "
-        "and the cache holds no candle of the index on another day of the store",
-        columns,
+        return Check(name, "not_run", f"not in full. {left_out}. {agreed}. {regime_said}", columns, tuple(rows))
+    covered = (
+        f"all {len(ours)} sessions from {first} to {last} are in the Kite cache, and the cache holds no candle of "
+        f"the index on another day of the store. {differing}"
+        if rows
+        else f"all {len(ours)} sessions from {first} to {last} are in the Kite cache with the same close to the "
+        "paisa, and the cache holds no candle of the index on another day of the store"
     )
+    return Check(name, "passed", f"{covered}. {regime_said}", columns, tuple(rows))
 
 
 def holiday_runs(store: Store) -> ToRead:

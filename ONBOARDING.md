@@ -745,14 +745,14 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
   though nothing is asked of Kite: that is what `--env-file .env` is for.
   Without them a command stops at once with `Configuration error in the
   environment` and the names of the fields it lacks.
-- **`check`** is what to read before trusting a store, and is built in
-  part (the ADR's step 8). `python -m stocks_on_the_move.nse_history
-  check` holds two checks so far: the store's calendar, and its NIFTY 50
-  beside the candles of the index in the Kite cache, `CACHE_DIR`. It
-  reads the cache's files and asks Kite for nothing. It is the one
-  command here that reads the candle cache, and it loads the settings as
-  the others do, so the two Kite fields must be set. Its first line
-  names the store it read, by the digest of its manifest.
+- **`check`** is what to read before trusting a store (the ADR's step
+  8). `python -m stocks_on_the_move.nse_history check` holds two
+  checks: the store's calendar, and its NIFTY 50 beside the candles of
+  the index in the Kite cache, `CACHE_DIR`. It reads the cache's files
+  and asks Kite for nothing. It is the one command here that reads the
+  candle cache, and it loads the settings as the others do, so the two
+  Kite fields must be set. Its first line names the store it read, by
+  the digest of its manifest.
   - Each check ends as `passed`, `differs` or `not run`, and the last
     line counts each. The command ends with status 0 only when every
     check ran and passed.
@@ -760,7 +760,14 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
     that could compare only a part of the store's range. Neither has
     passed. A cache that holds the index for some of the store's years
     validates none of it.
-  - Closes are compared at the paisa, with no tolerance.
+  - A close of Kite's within six paise of the store's passes, and is
+    listed all the same, as `close_allowed`. Further apart it is a
+    `close`, and the check differs.
+  - The regime is read on both. A session on which the close is above
+    the average of the 200 closes that end with it in one and not in
+    the other is listed as `regime`, and the check differs, however
+    near the two closes are. Where a session is in one of the two
+    alone, the regime is not compared, and the line says so.
   - A list to read has a count and no verdict, and does not move the
     status. Eight are made of the store's own tables:
     - `holiday-runs`: the runs of three or more weekday holidays;

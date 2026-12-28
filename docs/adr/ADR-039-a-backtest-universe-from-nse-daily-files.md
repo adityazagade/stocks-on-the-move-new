@@ -887,15 +887,15 @@ from writing over a result of the other. Of step 8 all that was to
 be built is built: `check`, with the calendar, the index and ten
 lists to read, and `warm --index-only`, with which the owner brought
 Kite's index into the cache. Its five checks have run, and *Where
-step 8 stands* gives each. One has not passed: the owner's check of
-the index ran in full on 2026-12-28 and differs from Kite's on 168
-closes, by one to six paise. The plan asks for equal closes, and it
-gives the owner the reading of the unresolved and the unexplained.
-The ADR stays Accepted until the owner has ruled on the one and
-read the other. Four follow-ups are open: two of step 6, which
-*What step 6 leaves open now* names, and two of the longer index,
-which *Two things a longer index changes* names. *What step 8
-turned up* lists what the checks found for the owner to read.
+step 8 stands* gives each. The index differs from Kite's on 168
+closes, by one to six paise. The owner allowed six paise on
+2026-12-28, with the regime read on both, and under that rule the
+index passes. The plan gives the owner the reading of the unresolved
+and the unexplained, and the ADR stays Accepted until that is done.
+Four follow-ups are open: two of step 6, which *What step 6 leaves
+open now* names, and two of the longer index, which *Two things a
+longer index changes* names. *What step 8 turned up* lists what the
+checks found for the owner to read.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -4290,15 +4290,16 @@ the broker's charges as read on 2026-12-25, on every date."
 
 - **The index**: the calendar passes. 168 of the 4,213
   closes differ from Kite's, by one to six paise, and
-  Kite's is the lower each time. The plan asks for equal
-  closes, and the owner keeps the comparison exact. So
-  this check has not passed, and the ADR stays Accepted
-  until the owner rules on it.
+  Kite's is the lower each time. The plan asked for equal
+  closes. The owner has since allowed six paise, with the
+  regime read on both, and under that rule the check
+  passes: the ninth part.
 - **The data**: the lists of the third and fourth parts are
   made, and the comparison of the sixth is recorded. The
   plan ends this check with the owner reading the
   unresolved and the unexplained, 245 and 143 rows. That
-  reading is the owner's, and none is recorded here.
+  reading is the owner's, and none is recorded here. It is
+  what the ADR waits for.
 - **The engine**: passed, in the suite and on the owner's
   candles.
 - **The differences and the assumptions**: recorded, in the
@@ -4330,6 +4331,67 @@ it is acted on here.
 
 **The suite** is as it was, 1,361 tests: the sixth, seventh
 and eighth parts change no code.
+
+**Step 8, ninth part: six paise for the index.** The owner's
+ruling of 2026-12-28, as the Decision now has it.
+
+- **Counted in whole paise.** A close of Kite's up to six
+  paise from the store's is listed as `close_allowed`.
+  Further apart it is a `close`, as before, and the check
+  differs. Every row is listed under any outcome: a check
+  that passes lists what it allowed, and `checks.csv`
+  counts it.
+- **The regime, on both.** On each session that ends 200
+  closes of the range compared, the close is set against
+  their average, in the store's index and in Kite's. A
+  session on which it is above in one and not in the other
+  is listed as `regime`, with the two averages, and the
+  check differs. Every such session is read, and not only
+  one whose close differs: a difference moves the average
+  of the 199 sessions after it.
+- **Coverage is as it was.** A session one of the two lacks
+  is a difference, and a part of the range is `not run`.
+- **`index-kite.csv` has two more columns**, `store_average`
+  and `kite_average`, filled on a `regime` row.
+
+**Readings beyond the owner's words, and this build's**:
+
+- **A part of the range with only allowed differences is
+  `not run`**, and lists them.
+- **Where the two calendars differ, the regime is not
+  compared**, and the line says so: the two averages would
+  be of different days.
+- **A store of fewer than 200 sessions** has no regime to
+  read. It can pass, and its line says that none was read.
+- **A close that equals its average is above it in
+  neither.** The rule is the strategy's, a close above the
+  average, which the module cannot import. Here it is
+  counted in whole paise. The strategy reads it in floats,
+  where a tie to the paisa could fall either way. A test
+  holds the period and the rule to the strategy's.
+- **Six paise is a constant**, and not a setting.
+
+**On the owner's files, in scratch.** A copy of store
+`b750fa22` beside the owner's cache of the index, which was
+read and not written. `index-kite` passed over all 4,213
+sessions. It lists 168 closes as `close_allowed`: 115 a
+paisa apart, 45 five and 8 six, Kite's the lower each time.
+The regime reads the same on each of the 4,014 sessions
+that end 200 closes. Both checks passed, and the command
+ended with status 0. Those are the owner's own figures.
+The run is mine; the owner's own is `check`, on their
+files.
+
+**The suite**: 1,372 tests pass, 11 of them new, with
+`ruff`, `ty` and the hooks. 29 faults planted by hand each
+fail a test. Among them: six paise refused, or seven
+allowed; a difference allowed whatever its sign; an allowed
+difference left out of the list, or failing the check; a
+regime that reads otherwise and passes; the regime read
+only where a close differs; a close on its average counted
+as above it; the average taken in floats; an average of
+199 or of 201 closes; and the regime read where the two
+calendars differ.
 
 ## Notes
 
