@@ -24,9 +24,10 @@ import pandas as pd
 import pytest
 
 import test_nse_history as files
+from fakes import FakeBroker
 from stocks_on_the_move import backtest as bt
 from stocks_on_the_move import nse_history as nh
-from stocks_on_the_move.broker import Instrument
+from stocks_on_the_move.broker import Candle, Instrument
 from stocks_on_the_move.candles import last_day, window
 from stocks_on_the_move.context import RunContext, TradeIntent
 from stocks_on_the_move.execution import live_value, trade
@@ -3364,3 +3365,39 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
         f"old: {bt.SUMMARY_NOTE}",
     ]
     assert kite["note"].startswith(bt.SUMMARY_NOTE) and nse["note"].startswith(bt.STORE_NOTE)
+
+
+# ── check reads the Kite cache as the harness writes it (ADR-039, step 8) ────
+
+
+def test_check_reads_the_index_of_a_cache_that_warm_wrote(trends, make_settings, tmp_path):
+    """``nse_history`` imports nothing of a run, so it names the cache's files itself: held here to their writer."""
+    files_dir, store = trends
+    assert nh.KITE_INSTRUMENTS_FILE == bt.INSTRUMENTS_FILE and nh.KITE_INDEX == bt.STORE_INDEX
+    settings = make_settings(cache_dir=tmp_path / "kite")
+    broker = FakeBroker()
+    broker._instruments.append(Instrument(256265, "NIFTY 50", "NSE", "INDICES", "EQ"))
+    broker.candles[256265] = [
+        Candle(
+            date=datetime.combine(day, dtime.min, tzinfo=bt.IST),
+            open=row.open,
+            high=row.high,
+            low=row.low,
+            close=row.close,
+            volume=0,
+        )
+        for day, row in store.index(store.last)
+    ]
+    bt.warm_cache(broker, settings, set(), history_days=400, today=store.last + timedelta(days=1))
+
+    checked = nh.check(files_dir, Path(settings.cache_dir))
+    assert checked.store == store.name and (checked.first, checked.last) == (store.first, store.last)
+    by_name = {one.name: one for one in checked.checks}
+    assert by_name["index-kite"].outcome == "passed" and by_name["calendar"].outcome == "passed"
+    assert f"all {len(store.sessions(store.last))} sessions" in by_name["index-kite"].said
+
+    # and a close that Kite gives otherwise is found in the file warm wrote
+    broker.candles[256265][3]["close"] += 0.05
+    bt.warm_cache(broker, settings, set(), history_days=400, today=store.last + timedelta(days=1))
+    found = {one.name: one for one in nh.check(files_dir, Path(settings.cache_dir)).checks}["index-kite"]
+    assert found.outcome == "differs" and [row[:2] for row in found.rows] == [(T(3).isoformat(), "close")]

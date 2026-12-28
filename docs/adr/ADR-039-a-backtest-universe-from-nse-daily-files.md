@@ -868,9 +868,10 @@ after that morning's orders.
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
 eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Two follow-ups of step 6
-are open: *What step 6 leaves open now*, below, names them. The
-ADR stays Accepted until step 8.
+from writing over a result of the other. Of step 8 the first part
+is built: `check`, with the calendar and the index. Two follow-ups
+of step 6 are open: *What step 6 leaves open now*, below, names
+them. The ADR stays Accepted until step 8 is done.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -1458,9 +1459,13 @@ holds its first row.
   links, the actions and every company's spells are those of the
   build that left the day out; one `no_records` note is added.
 - **Against the research kit's Kite history**, which ends on
-  2026-12-23: the two calendars hold the same 4,212 sessions. 4,158
-  closes agree to the paisa. 53 differ by 5 or 6 paise, all in 2013
-  and 2015. The kit's last day differs by 66 points, and there the
+  2026-12-23: the two calendars hold the same 4,212 sessions. 4,043
+  closes agree to the paisa. 115 differ by one paisa, in 2010 to
+  2012, 2014, 2015 and 2020 to 2022. 53 differ by 5 or 6 paise, all
+  in 2013 and 2015. In each of the 168 Kite's close is the lower.
+  (Corrected on 2026-12-28. This said that 4,158 agree to the paisa:
+  that count took a difference of one paisa for agreement.) The
+  kit's last day differs by 66 points, and there the
   kit's candle is the stale one: NSE's index file of 2026-12-23 and
   the owner's Kite cache, fetched four days later, both give the
   bundle's four prices. `check` makes this comparison against the
@@ -3442,6 +3447,128 @@ built. The count of new shares sold too soon is too low where
 a second rise falls within seven sessions of a first. A
 holding that a link carried past a session whose record was
 first published after the link is not listed.
+
+**Accepted by the owner on 2026-12-28: the guard's three
+readings**, and the overwrite follow-up is closed. Step 8
+begins with `check`. The owner's rule for it: a check that
+passed, a check that found a difference, and a check that
+could not run because what it compares with is missing are
+three things, told apart. A Kite cache that is missing is
+never reported as a validation that succeeded. The warm of
+Kite's index waits until the command is ready. The two
+follow-ups of step 6 stay open, and so does the rule for
+quoting a figure.
+
+**Step 8, first part: `check`, the calendar and the index.**
+The module's third command. It reads the store and the Kite
+cache, and writes into neither.
+
+- **Three outcomes a check**: `passed`, `differs` and
+  `not run`. The last line counts each. The command ends
+  with status 0 only when every check ran and passed, and
+  with 1 otherwise.
+- **`calendar`**, of the store alone: every day from its
+  first to its last is a session or a holiday, and the
+  NIFTY 50 has its row under one of its three names. A day
+  that is neither is listed with what was found of its two
+  files.
+- **`index-kite`**, the store's index beside the Kite
+  cache's candles of the NIFTY 50. From the cache's first
+  candle to its last, as far as the store reaches, it lists
+  a session the cache has no candle of, a candle on a day
+  that is no session, and a close that differs at the paisa.
+- **What is missing is `not run`**: no instrument list in
+  `CACHE_DIR`; a list that does not read, or names no index
+  called NIFTY 50; no candle file under the index's token; a
+  file with no candle, or one that does not read. The line
+  names the file.
+- **The reports** are in `NSE_FILES_DIR/check/`, beside the
+  store and never in it: `checks.csv`, and a file a check
+  with what it found. Each run writes them again. The first
+  line printed and the first row of `checks.csv` name the
+  store that was read, by the digest of its manifest.
+- **It imports nothing of a run.** The module still brings
+  in only the settings and the logging, so it reads the
+  cache's two kinds of file as the CSV they are. A test
+  holds the names it reads to those `backtest warm` writes,
+  and runs the check on a cache that `warm` wrote.
+
+**Beyond the owner's words, seven readings**:
+
+- **A part of the range is `not run`**, however well it
+  agrees. `index-kite` passes only when every session of the
+  store was compared. Sessions that the cache's candles do
+  not reach were not, and the line counts them.
+- **A cache with no day of the store** compares nothing, and
+  is `not run`.
+- **A difference in the part compared is `differs`**, and
+  the same line counts the sessions that were not compared.
+- **A check has one outcome.** So on the owner's files the
+  last line says `not run 0` while 2,902 sessions were not
+  compared: `index-kite` differs, and its own line counts
+  them.
+- **No tolerance.** Closes are compared at the paisa. A
+  tolerance is the owner's to rule.
+- **A list is not a check.** The runs of three or more
+  weekday holidays are printed with a count and no verdict,
+  and do not move the status: nothing says how many there
+  should be. A weekend neither lengthens a run nor ends it.
+  A session ends it, and so does a day that is neither a
+  session nor a holiday.
+- **Only an index of the NSE is taken** from the instrument
+  list. The harness falls back on any instrument of the
+  name. A share that goes by it is no witness of the index.
+
+**What it says of the owner's files**, run on a scratch copy
+of store `b750fa22` beside the owner's Kite cache, which was
+only read. The command ended with status 1.
+
+- **`calendar` passed**: 6,202 days from 2010-01-01 to
+  2026-12-24, with 4,213 sessions and 1,989 holidays. The
+  index is S&P CNX Nifty on 794 sessions, CNX Nifty on 662
+  and Nifty 50 on 2,757.
+- **`index-kite` differs.** The cache holds the NIFTY 50
+  from 2021-09-14 to 2026-12-24. Each of the store's 1,311
+  sessions of that span has a candle, and no candle is on
+  another day. 1,294 closes agree. 17 differ, each Kite's
+  one paisa below NSE's, all from 2021-09-27 to 2022-02-07.
+- **2,902 sessions were not compared**, 2010-01-04 to
+  2021-09-13: the cache does not reach them. So the index is
+  not validated, and would not be if the 17 agreed.
+- **One run of weekday holidays**: 2014-10-02 to 2014-10-06.
+- **The 17 are Kite's, and not this cache's alone.** The
+  research kit's Kite history, fetched on 2026-12-23, gives
+  the same 17 closes. Against that history, which reaches
+  back to 2005, 168 closes of the store differ at the paisa:
+  115 by one paisa and 53 by 5 or 6 paise, each Kite's the
+  lower. So a warm back to 2010 is expected to end as
+  `differs`.
+- **`warm` replaces a candle it holds** with the one it
+  fetches for the same day. The 17 stay only if Kite still
+  gives them.
+- **An observation, and not a cause**: each of the 115 is
+  what NSE's close becomes when it is held as a 32-bit
+  number and cut at two decimals. 1,534 other closes would
+  be cut the same way, and agree.
+- **A correction above**: step 3's record of the index said
+  that 4,158 closes agree to the paisa with the kit's
+  history. 4,043 do. It is corrected where it stands.
+
+**The suite**: 1,325 tests pass, 20 of them new, with `ruff`,
+`ty` and the hooks. The new ones build a store and a cache to
+order and run the command. 30 faults planted by hand each
+fail a test. Among them: a cache that is missing passing; a
+part of the range passing; a paisa let through; a session or
+a candle that one side lacks not listed; a check not run
+ending the command well; and the reports written into the
+store.
+
+**What step 8 leaves to do**: the index back to 2010, once
+Kite's candles of it are in the cache; the lists of the data,
+which are the factors beside their moves, the unresolved
+records, the unexplained moves, the links and the comparisons
+with the research build; the engine on the same candles; the
+differences explained; and the six sensitivity runs.
 
 ## Notes
 

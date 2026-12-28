@@ -545,6 +545,7 @@ later day** (ADR-039). Four things hold it together:
 | `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A replay of a store adds `events.csv`, what a holding received or was left with at a corporate action, and `closures.csv`, the holdings written down and written off (ADR-039). A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
 | `.cache_nse/prices/`, `.cache_nse/bundles/` | `nse_history fetch` | `nse_history build` | NSE's daily price files and PR bundles, each zip kept whole as the archive served it (ADR-039). Beside them `fetch_log.csv`, what the archive answered for each file, and `symbol-changes.csv`, NSE's list of renames. `NSE_FILES_DIR`; git-ignored, about 2 GB, safe to delete at the price of fetching again |
 | `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
+| `.cache_nse/check/` | `nse_history check` | the owner | What the last `check` came to (ADR-039): `checks.csv`, one row a check with its outcome, and a file a check with what it found. Written again on each run. Beside the store and never in it, so the store's manifest stays a build's. Git-ignored |
 | `docs/nse-overrides.csv`, `docs/nse-funds-before-isin.csv` | the owner, each row with its source | `nse_history build` | In git. What NSE's records do not settle, as `link`, `no_link`, `index`, `paid` and `record` rows, and the 32 symbols that are funds before the files carry an ISIN (ADR-039). A changed row changes the store's digest |
 
 The gap between step 12 and the next run's step 2 is deliberate: promoting
@@ -732,9 +733,26 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
   though nothing is asked of Kite: that is what `--env-file .env` is for.
   Without them a command stops at once with `Configuration error in the
   environment` and the names of the fields it lacks.
-- **`check`** is not built. ADR-039 names it as a command of the module
-  beside `fetch` and `build`, for the reports the owner reads before
-  trusting a store. It belongs to the validation, the ADR's step 8.
+- **`check`** is what to read before trusting a store, and is built in
+  part (the ADR's step 8). `python -m stocks_on_the_move.nse_history
+  check` holds two checks so far: the store's calendar, and its NIFTY 50
+  beside the candles of the index in the Kite cache, `CACHE_DIR`. It
+  reads the cache's files and asks Kite for nothing. It is the one
+  command here that reads the candle cache, and it loads the settings as
+  the others do, so the two Kite fields must be set. Its first line
+  names the store it read, by the digest of its manifest.
+  - Each check ends as `passed`, `differs` or `not run`, and the last
+    line counts each. The command ends with status 0 only when every
+    check ran and passed.
+  - A check with nothing to compare with is `not run`, and so is one
+    that could compare only a part of the store's range. Neither has
+    passed. A cache that holds the index for some of the store's years
+    validates none of it.
+  - Closes are compared at the paisa, with no tolerance.
+  - A list to read, such as the runs of three or more weekday holidays,
+    has a count and no verdict.
+  - The reports are written again on each run in `NSE_FILES_DIR/check/`:
+    `checks.csv`, and a file a check with what it found.
 
 Between two run dates a store's replay walks every session, which the
 cache's does not:
@@ -800,8 +818,9 @@ the five places a position follows a fill (ADR-019); `tests/test_candles.py` the
 the run directory; `tests/test_backtest.py` the replay over the golden
 fixtures (ADR-023), its fills, costs and marks, and its pinned output under
 `tests/fixtures/backtest/` (ADR-038); `tests/test_nse_history.py` the fetch
-against a fake archive, the build over small files made in the test, and the
-store read back as of each of its dates, and `tests/test_backtest_nse.py` the
+against a fake archive, the build over small files made in the test, the
+store read back as of each of its dates, and `check` over a store and a
+Kite cache made to order, and `tests/test_backtest_nse.py` the
 replay of a store and its account between two runs (ADR-039), neither going
 to the network; `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`

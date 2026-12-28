@@ -21,6 +21,7 @@ from collections.abc import Iterable
 from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import get_args
 
 import pytest
@@ -4872,3 +4873,323 @@ def test_every_status_but_ok_applies_nothing_and_the_default_fall_is_the_decisio
             nh.applied(factor(scheme=0.5), bad)
         with pytest.raises(ValueError, match="a scheme fall is a percentage from 0 up to 100"):
             nh.Store(Path("no such store"), scheme_fall=bad)  # said before anything is read
+
+
+# ── check: what the owner reads before trusting a store (step 8) ─────────────
+
+MONDAY = date(2022, 1, 10)
+KITE_HEAD = "instrument_token,tradingsymbol,exchange,segment,instrument_type\n"
+KITE_LISTED = KITE_HEAD + "408065,INFY,NSE,NSE,EQ\n256265,NIFTY 50,NSE,INDICES,EQ\n"
+# Seven sessions of a fortnight: a week, a Monday and a Friday, with three weekday holidays between those two.
+FORTNIGHT = {MONDAY + timedelta(days=n): f"{18000 + 10 * n}.{5 * n:02d}" for n in (0, 1, 2, 3, 4, 7, 11)}
+GAP = "a price file and no bundle"
+
+
+def every_file(directory: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(directory)): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture
+def checked(command, archive, monkeypatch, tmp_path, capsys):
+    """A store and a Kite cache made to order, and ``check`` over them: its status and the lines it printed.
+
+    ``store(closes)`` builds one whose sessions are the days given, each with the NIFTY 50 at that
+    close, and ``GAP`` for a day with a price file and no bundle. ``kite(closes)`` writes the cache
+    as ``backtest warm`` does: the instrument list, and the candles of the index under its token.
+    """
+    cache = tmp_path / "kite"
+    monkeypatch.setenv("CACHE_DIR", str(cache))
+
+    def store(closes: dict[date, str], *options: str) -> None:
+        for day, close in closes.items():
+            prices = old_price_file(share("INFY", "INE009A01021"))
+            serve_day(archive, command, day, prices, None if close == GAP else bundle(("Nifty 50", *[close] * 4)))
+        assert nh.main(["fetch", "--from", min(closes).isoformat(), "--to", max(closes).isoformat()]) == 0
+        assert nh.main(["build", *options]) == 0
+
+    def kite(closes: dict[date, str] | None, listed: str | None = KITE_LISTED, candles: str | None = None) -> None:
+        cache.mkdir(exist_ok=True)
+        if listed is not None:
+            (cache / "instruments-nse.csv").write_text(listed)
+        if closes is not None:
+            rows = [f"{day} 00:00:00+05:30,{close},{close},{close},{close},0\n" for day, close in closes.items()]
+            candles = "date,open,high,low,close,volume\n" + "".join(rows)
+        if candles is not None:
+            (cache / "256265.csv").write_text(candles)
+
+    def run() -> tuple[int, str]:
+        """The status, and what was printed after the first line, which names the store that was read."""
+        capsys.readouterr()
+        status = nh.main(["check"])
+        named, _, rest = capsys.readouterr().out.partition("\n")
+        assert named.startswith(f"store    {sha((command / 'store' / nh.MANIFEST_FILE).read_bytes())}: 2022-01-")
+        return status, rest
+
+    return SimpleNamespace(files=command, cache=cache, store=store, kite=kite, run=run)
+
+
+def report(files_dir: Path, name: str) -> str:
+    return (files_dir / nh.CHECK_DIR / name).read_text()
+
+
+def manifest_digest(files_dir: Path) -> str:
+    return sha((files_dir / "store" / nh.MANIFEST_FILE).read_bytes())
+
+
+def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kite_caches(checked):
+    checked.store(FORTNIGHT)
+    # Kite's candles as a float is written, and one more on a day before the store's first and after its last
+    theirs = {day: f"{float(close)!r}0000001" for day, close in FORTNIGHT.items()}
+    checked.kite({date(2022, 1, 7): "17990.3", **theirs, date(2022, 1, 24): "18140.7"})
+    before = every_file(checked.files / "store"), every_file(checked.cache)
+
+    status, out = checked.run()
+
+    assert status == 0
+    lines = out.splitlines()
+    assert lines[0] == (
+        "passed   calendar: 12 days from 2022-01-10 to 2022-01-21: 7 sessions and 5 holidays. The NIFTY 50 has one "
+        "row a session: 7 as Nifty 50. No day is missing or unreadable."
+    )
+    assert lines[1] == (
+        "passed   index-kite: all 7 sessions from 2022-01-10 to 2022-01-21 are in the Kite cache with the same close "
+        "to the paisa, and the cache holds no candle of the index on another day of the store."
+    )
+    # a list has a count and no verdict, and does not move the status
+    assert lines[2] == "to read  holiday-runs: runs of 3 or more weekday holidays: 1."
+    assert (
+        lines[3] == f"2 checks: passed 2, differs 0, not run 0. Lists to read: 1. Each is in {checked.files / 'check'}"
+    )
+    assert len(lines) == 4 and "has not passed" not in out
+
+    assert report(checked.files, "checks.csv").splitlines() == [
+        "kind,name,outcome,found,said",
+        f"store,{manifest_digest(checked.files)},,,2022-01-10 to 2022-01-21",
+        f"check,calendar,passed,0,{lines[0][len('passed   calendar: ') : -1]}",
+        f'check,index-kite,passed,0,"{lines[1][len("passed   index-kite: ") : -1]}"',
+        "list,holiday-runs,,1,runs of 3 or more weekday holidays: 1",
+    ]
+    assert report(checked.files, "holiday-runs.csv") == "first,last,weekdays\n2022-01-18,2022-01-20,3\n"
+    assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
+    assert report(checked.files, "calendar.csv") == "day,what,found\n"
+    # it reads the store and the cache, and writes into neither
+    assert (every_file(checked.files / "store"), every_file(checked.cache)) == before
+    assert sorted(p.name for p in checked.files.iterdir() if p.is_dir()) == ["bundles", "check", "prices", "store"]
+
+
+# a share that goes by the name, and an index of that name on another exchange
+NOT_LISTED = KITE_HEAD + "408065,INFY,NSE,NSE,EQ\n256265,NIFTY 50,NSE,NSE,EQ\n256265,NIFTY 50,BSE,INDICES,EQ\n"
+
+
+@pytest.mark.parametrize(
+    ("listed", "candles", "why"),
+    [
+        (None, None, "the Kite cache holds no instrument list: {cache}/instruments-nse.csv is not there"),
+        ("a,b\n1,2\n", None, "{cache}/instruments-nse.csv does not read as an instrument list (KeyError: "),
+        (NOT_LISTED, None, "{cache}/instruments-nse.csv names no index called NIFTY 50"),
+        (KITE_LISTED, None, "the Kite cache holds no candle of the NIFTY 50: {cache}/256265.csv is not there"),
+        (KITE_LISTED, "date,open,high,low,close,volume\n", "{cache}/256265.csv holds no candle"),
+        (KITE_LISTED, "date,close\nnot a day,1\n", "{cache}/256265.csv does not read as candles (ValueError: "),
+        (KITE_LISTED, "date,close\n2022-01-10,nan\n", "{cache}/256265.csv holds a close that is no number"),
+    ],
+    ids=[
+        "no cache",
+        "a list that does not read",
+        "no index in the list",
+        "no candle file",
+        "no candle",
+        "unread",
+        "nan",
+    ],
+)
+def test_a_kite_cache_that_cannot_be_compared_with_is_never_a_check_that_passed(checked, listed, candles, why):
+    """ADR-039, step 8: what could not be checked is said as not run, and the command does not end well."""
+    checked.store(FORTNIGHT)
+    if listed is not None or candles is not None:
+        checked.kite(None, listed, candles)
+
+    status, out = checked.run()
+
+    assert status == 1
+    lines = out.splitlines()
+    assert lines[0].startswith("passed   calendar: ")  # the store's own check needs nothing of Kite, and stands
+    assert lines[1].startswith("not run  index-kite: " + why.format(cache=checked.cache))
+    assert lines[1].endswith(". Nothing was compared.") and "passed   index-kite" not in out
+    assert lines[3].startswith("2 checks: passed 1, differs 0, not run 1. Lists to read: 1.")
+    assert lines[4] == "A check that was not run has not passed: what it compares with is missing."
+    assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,not_run,0,")
+    assert not checked.cache.exists() or sorted(p.name for p in checked.cache.iterdir()) == sorted(
+        name for name, body in (("instruments-nse.csv", listed), ("256265.csv", candles)) if body is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("held", "left_out", "compared"),
+    [
+        (slice(3, None), "3, 2022-01-10 to 2022-01-12", "4, 2022-01-13 to 2022-01-21"),
+        (slice(0, 6), "1, 2022-01-21", "6, 2022-01-10 to 2022-01-17"),
+        (slice(2, 4), "5, 2022-01-10 to 2022-01-21", "2, 2022-01-12 to 2022-01-13"),
+    ],
+    ids=["the first sessions", "the last session", "both ends"],
+)
+def test_a_cache_that_holds_a_part_of_the_range_has_not_passed_however_well_that_part_agrees(
+    checked, held, left_out, compared
+):
+    checked.store(FORTNIGHT)
+    kept = dict(list(FORTNIGHT.items())[held])
+    checked.kite(kept)
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        f"not run  index-kite: not in full. Sessions of the store that the cache's NIFTY 50, {min(kept)} to "
+        f"{max(kept)}, does not reach, and so not compared: {left_out}. Sessions compared, all of which agree: "
+        f"{compared}."
+    )
+    assert "2 checks: passed 1, differs 0, not run 1." in out and "has not passed" in out
+    assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
+
+
+@pytest.mark.parametrize("days", [(-20, -10), (20, 30)], ids=["before the store", "after it"])
+def test_a_cache_with_no_day_of_the_store_compares_nothing_and_has_not_passed(checked, days):
+    checked.store(FORTNIGHT)
+    theirs = {MONDAY + timedelta(days=n): "17000.5" for n in range(*days)}
+    checked.kite(theirs)
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        f"not run  index-kite: the Kite cache holds the NIFTY 50 from {min(theirs)} to {max(theirs)} and the store "
+        "holds 2022-01-10 to 2022-01-21: no day is in both, and nothing was compared."
+    )
+    assert "passed   index-kite" not in out and "2 checks: passed 1, differs 0, not run 1." in out
+
+
+def test_check_lists_a_session_one_of_the_two_lacks_and_a_close_that_differs_at_the_paisa(checked):
+    checked.store(FORTNIGHT)
+    theirs = dict(FORTNIGHT)
+    theirs[MONDAY + timedelta(days=1)] = "18010.10"  # five paise above the store's 18010.05
+    theirs[MONDAY + timedelta(days=3)] = "18030.149"  # the same to the paisa
+    theirs[MONDAY + timedelta(days=4)] = "18040.19"  # a paisa below
+    del theirs[MONDAY + timedelta(days=2)]  # a session the cache has no candle of
+    theirs[MONDAY + timedelta(days=9)] = "18090.45"  # a candle on a day the store calls a holiday
+    checked.kite(dict(sorted(theirs.items())))
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        "differs  index-kite: of 7 sessions from 2022-01-10 to 2022-01-21: 1 not in the Kite cache, 1 of its candles "
+        "on a day that is no session, 2 closes that differ, by 0.05 at most."
+    )
+    assert "2 checks: passed 1, differs 1, not run 0." in out and "has not passed" not in out
+    assert report(checked.files, "index-kite.csv").splitlines() == [
+        "day,what,store_close,kite_close,difference",
+        "2022-01-11,close,18010.05,18010.1,0.05",
+        "2022-01-12,store_only,18020.1,,",
+        "2022-01-14,close,18040.2,18040.19,-0.01",
+        "2022-01-19,kite_only,,18090.45,",
+    ]
+    assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,differs,4,")
+
+
+def test_a_difference_in_the_part_compared_is_said_with_the_sessions_that_were_not(checked):
+    checked.store(FORTNIGHT)
+    theirs = dict(list(FORTNIGHT.items())[2:])
+    del theirs[MONDAY + timedelta(days=7)]
+    checked.kite(theirs)
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[1] == (
+        "differs  index-kite: of 5 sessions from 2022-01-12 to 2022-01-21: 1 not in the Kite cache, 0 of its candles "
+        "on a day that is no session, 0 closes that differ. Sessions of the store that the cache's NIFTY 50, "
+        "2022-01-12 to 2022-01-21, does not reach, and so not compared: 2, 2022-01-10 to 2022-01-11."
+    )
+
+
+def test_a_store_built_over_a_day_that_is_neither_a_session_nor_a_holiday_does_not_pass_its_calendar(checked):
+    wednesday = MONDAY + timedelta(days=2)
+    checked.store({**FORTNIGHT, wednesday: GAP}, "--allow-gaps")
+    checked.kite(FORTNIGHT)  # Kite has a candle of the day the store lacks a bundle for
+
+    status, out = checked.run()
+
+    assert status == 1
+    lines = out.splitlines()
+    assert lines[0] == (
+        "differs  calendar: 12 days from 2022-01-10 to 2022-01-21: 6 sessions and 5 holidays. The NIFTY 50 has one "
+        "row a session: 6 as Nifty 50. Days that are neither a session nor a holiday, or that name the index "
+        "otherwise: 1."
+    )
+    assert report(checked.files, "calendar.csv").splitlines() == [
+        "day,what,found",
+        '2022-01-12,missing,"price kept, bundle absent"',
+    ]
+    assert lines[1].startswith("differs  index-kite: of 6 sessions from 2022-01-10 to 2022-01-21: 0 not in the Kite")
+    assert report(checked.files, "index-kite.csv").splitlines()[1:] == ["2022-01-12,kite_only,,18020.1,"]
+    assert "2 checks: passed 0, differs 2, not run 0." in out
+
+
+def test_a_day_with_no_row_and_the_index_under_another_name_are_found_in_a_store_another_builder_made(checked):
+    checked.store(FORTNIGHT)
+    checked.kite(FORTNIGHT)
+    store_dir = checked.files / "store"
+
+    def lines(change):
+        return lambda text: "".join(change(line) for line in text.splitlines(keepends=True))
+
+    resigned(store_dir, nh.COVERAGE_FILE, lines(lambda line: "" if line.startswith("2022-01-19,") else line))
+    other = lines(lambda line: line.replace("Nifty 50", "Nifty 50 TR") if line.startswith("2022-01-14,") else line)
+    resigned(store_dir, nh.INDEX_FILE, other)
+
+    status, out = checked.run()
+
+    assert status == 1
+    assert out.splitlines()[0] == (
+        "differs  calendar: 11 days from 2022-01-10 to 2022-01-21: 7 sessions and 4 holidays. The NIFTY 50 has one "
+        "row a session: 6 as Nifty 50, 1 as Nifty 50 TR. Days that are neither a session nor a holiday, or that name "
+        "the index otherwise: 2."
+    )
+    assert report(checked.files, "calendar.csv").splitlines() == [
+        "day,what,found",
+        "2022-01-14,index_name,Nifty 50 TR",
+        "2022-01-19,no_row,",
+    ]
+    assert out.splitlines()[1].startswith("passed   index-kite: all 7 sessions")  # the closes are as they were
+
+
+def test_holiday_runs_count_weekdays_across_a_weekend_and_end_at_a_session_or_a_gap(checked):
+    start = date(2022, 1, 3)  # a Monday
+    sessions = {
+        **dict.fromkeys(
+            (0, 1, 2, 3), "18000.5"
+        ),  # Monday to Thursday; then Friday, the weekend, Monday and Tuesday off
+        9: "18000.5",  # Wednesday; then Thursday and Friday off
+        12: "18000.5",  # a session on a Saturday ends that run of two
+        15: "18000.5",  # Tuesday, after a Monday off; then Wednesday and Thursday off
+        18: GAP,  # a Friday that is neither a session nor a holiday ends that run of two, and Monday is off
+        22: "18000.5",  # Tuesday; then the store ends on Wednesday, Thursday and Friday off
+    }
+    checked.store({start + timedelta(days=n): close for n, close in sessions.items()}, "--allow-gaps")
+    # the fetch that reaches the last three days, which hold no file
+    assert nh.main(["fetch", "--from", start.isoformat(), "--to", "2022-01-28"]) == 0
+    assert nh.main(["build", "--allow-gaps"]) == 0
+
+    _, out = checked.run()
+
+    assert "to read  holiday-runs: runs of 3 or more weekday holidays: 2." in out
+    assert report(checked.files, "holiday-runs.csv").splitlines() == [
+        "first,last,weekdays",
+        "2022-01-07,2022-01-11,3",  # Friday, Monday and Tuesday: the weekend between neither adds nor ends
+        "2022-01-26,2022-01-28,3",  # the run the store ends in
+    ]
+
+
+def test_check_says_so_and_writes_nothing_where_there_is_no_store(command, caplog):
+    with caplog.at_level("ERROR"):
+        assert nh.main(["check"]) == 1
+    assert "manifest.json is not a store's manifest" in caplog.text and not (command / nh.CHECK_DIR).exists()

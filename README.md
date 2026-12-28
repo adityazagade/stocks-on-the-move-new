@@ -151,7 +151,7 @@ src/stocks_on_the_move/
   reporting.py    the artifact tables' columns and row builders
   context.py      RunContext, Portfolio, Fill, the token cache
   backtest.py     replay the pipeline over years of candles, from the Kite cache or a store of NSE's files; warm / run / compare (ADR-023, ADR-038, ADR-039)
-  nse_history.py  NSE's own daily files and the backtest store built from them; fetch / build (ADR-039)
+  nse_history.py  NSE's own daily files and the backtest store built from them; fetch / build / check (ADR-039)
   broker.py       Broker protocol, KiteBroker with pacing and backoff, PaperBroker (ADR-008, ADR-036)
   candles.py      per-instrument candle cache, read through the day before the run (ADR-008, ADR-037)
   artifacts.py    the per-run directory under runs/: tables, run.json, run.log (ADR-006)

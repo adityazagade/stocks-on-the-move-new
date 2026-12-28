@@ -12,14 +12,20 @@ the companies, their links and the factors of their corporate actions; and
 each company's candles, unadjusted; and ``manifest.json``, a digest of each of
 those files and of the tables the build was given. ``Store`` reads a store
 back as of a date: the companies, the sessions and each company's candles on
-that date's share basis, from nothing of a later day.
+that date's share basis, from nothing of a later day. ``check`` is what the
+owner reads before trusting a store: each check ends as passed, as differs,
+or as not run where what it compares with is missing, and a check that could
+not be made in full has not passed. So far it holds the calendar, and the
+index beside the Kite cache's own candles of it.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
-and writes a cache that can be fetched again.
+and writes a cache that can be fetched again. ``check`` reads the Kite
+cache's files as files, and writes its reports beside the store.
 
     python -m stocks_on_the_move.nse_history fetch --from 2010-01-01
     python -m stocks_on_the_move.nse_history build
+    python -m stocks_on_the_move.nse_history check
 """
 
 from __future__ import annotations
@@ -109,6 +115,15 @@ BUILDER_VERSION = 3
 CANDLE_COLUMNS = ("date", "open", "high", "low", "close", "volume", "symbol", "series")
 RECORD_NOTES_FILE = "record-notes.csv"
 WAITING_FILE = "records-waiting.csv"
+CHECK_DIR = "check"  # the reports of ``check``, beside the store and never in it: the manifest is of a build's files
+CHECKS_FILE = "checks.csv"
+CHECK_COLUMNS = ("kind", "name", "outcome", "found", "said")
+# The Kite cache's two kinds of file, as ``backtest warm`` and the weekly run write them, and the store's index as
+# Kite names it. Named here and not imported: this module brings in nothing of a run. A test holds each to its writer.
+KITE_INSTRUMENTS_FILE = "instruments-nse.csv"
+KITE_INDEX = "NIFTY 50"
+# Weekday holidays in a row that ``check`` lists: where a file that is missing would pass for a quiet day.
+HOLIDAY_RUN = 3
 FACTOR_COLUMNS = (
     "session",
     "ex_date",
@@ -2429,6 +2444,7 @@ class Store:
         if not calendar:
             raise Unreadable(f"{self._directory / COVERAGE_FILE} holds no day")
         self.first, self.last = calendar[0].day, calendar[-1].day
+        self._calendar = calendar
         self._sessions = [row.day for row in calendar if row.state == "session"]
         self._gaps = [row.day for row in gaps(calendar)]
         self._index = [
@@ -2582,6 +2598,11 @@ class Store:
         """
         self._within(as_of)
         return [day for day in self._gaps if day <= as_of and (since is None or day >= since)]
+
+    def calendar(self, as_of: date) -> list[CoverageRow]:
+        """Each day the store holds up to a date, with its state and what was found of its two files."""
+        self._within(as_of)
+        return [row for row in self._calendar if row.day <= as_of]
 
     def index(self, as_of: date) -> list[tuple[date, IndexRow]]:
         """The NIFTY 50 of each session up to a date, as the exchange printed it."""
@@ -2810,6 +2831,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     building.add_argument(
         "--allow-gaps", action="store_true", help="build over days that are neither a session nor a holiday"
     )
+    sub.add_parser(
+        "check",
+        help="what to read before trusting the store: each check passed, differs, or was not run; reads CACHE_DIR",
+    )
     args = parser.parse_args(argv)
 
     configure_logging("INFO")
@@ -2822,6 +2847,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     files_dir = Path(settings.nse_files_dir)
     if args.command == "build":
         return _build_command(files_dir, args.start, args.end, allow_gaps=args.allow_gaps)
+    if args.command == "check":
+        return _check_command(files_dir, Path(settings.cache_dir))
 
     today = datetime.now(IST).date()
     end = args.end or today - timedelta(days=1)
@@ -3023,6 +3050,259 @@ def _build_command(files_dir: Path, start: date | None, end: date | None, *, all
     logger.info("Built the store in %s", files_dir / STORE_DIR)
     logger.info("The digest of its %s, which names it: %s", MANIFEST_FILE, built.manifest)
     return 0
+
+
+# ── check: what the owner reads before trusting a store (ADR-039, step 8) ────
+
+Outcome = Literal["passed", "differs", "not_run"]
+OUTCOME_SAID: dict[Outcome, str] = {"passed": "passed", "differs": "differs", "not_run": "not run"}
+
+
+@dataclass(frozen=True)
+class Check:
+    """What one check came to: one of three outcomes, and a reference that is missing is never the first.
+
+    ``passed``: everything the check asks for was compared, and all of it agrees.
+    ``differs``: what was compared holds something that does not, and ``rows`` lists it.
+    ``not_run``: what the check compares with is missing, in whole or in part, and ``said`` says what.
+    A check that compared a part of what it asks for and found nothing has not passed: it is not run.
+    """
+
+    name: str
+    outcome: Outcome
+    said: str
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class ToRead:
+    """A list for the owner to read, with a count and no verdict: nothing says what it should hold."""
+
+    name: str
+    said: str
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What ``check`` came to for one store, which it names: a report is of the store it read and of no other."""
+
+    store: str  # the digest of the store's manifest
+    first: date
+    last: date
+    checks: tuple[Check, ...]
+    lists: tuple[ToRead, ...]
+
+
+def _span(days: Sequence[date]) -> str:
+    return f"{days[0]}" if len(days) == 1 else f"{days[0]} to {days[-1]}"
+
+
+def check_calendar(store: Store) -> Check:
+    """Every day of the store is a session or a holiday, and the NIFTY 50 has its row under a name of its own.
+
+    Of the store alone: it needs nothing to compare with. A store built over days that are neither
+    holds them, and each is listed with what was found of its two files. A day with no row at all,
+    and the index under another name, are what this builder does not write: they are looked for
+    all the same, since the check is of the store and not of the builder.
+    """
+    calendar = store.calendar(store.last)
+    held = {row.day for row in calendar}
+    rows = [(day.isoformat(), "no_row", "") for day in days_between(store.first, store.last) if day not in held]
+    rows += [
+        (row.day.isoformat(), row.state, f"price {row.price}, bundle {row.bundle}")
+        for row in calendar
+        if row.state not in ("session", "holiday")
+    ]
+    index = store.index(store.last)
+    rows += [(day.isoformat(), "index_name", row.name) for day, row in index if row.name.lower() not in INDEX_NAMES]
+    sessions = sum(1 for row in calendar if row.state == "session")
+    holidays = sum(1 for row in calendar if row.state == "holiday")
+    names = Counter(row.name for _, row in index)
+    said = (
+        f"{len(calendar)} days from {store.first} to {store.last}: {sessions} sessions and {holidays} holidays. "
+        f"The NIFTY 50 has one row a session: {', '.join(f'{n} as {name}' for name, n in names.items())}"
+    )
+    columns = ("day", "what", "found")
+    if rows:
+        return Check(
+            "calendar",
+            "differs",
+            f"{said}. Days that are neither a session nor a holiday, or that name the index otherwise: {len(rows)}",
+            columns,
+            tuple(sorted(rows)),
+        )
+    return Check("calendar", "passed", f"{said}. No day is missing or unreadable", columns)
+
+
+def kite_index(cache_dir: Path) -> tuple[dict[date, float], str]:
+    """The Kite cache's closes of the NIFTY 50 by day; or none, and why the cache has none to give.
+
+    Read as the files they are: the instrument list ``backtest warm`` saves, and the candle file
+    named by the index's token. Nothing is asked of Kite, and nothing is written. Only an index
+    of the NSE is taken: a share that goes by the name is no witness of the index.
+    """
+    listed = cache_dir / KITE_INSTRUMENTS_FILE
+    if not listed.is_file():
+        return {}, f"the Kite cache holds no instrument list: {listed} is not there"
+    try:
+        with listed.open(newline="") as handle:
+            tokens = [
+                int(raw["instrument_token"])
+                for raw in csv.DictReader(handle)
+                if raw["tradingsymbol"] == KITE_INDEX and raw["segment"] == "INDICES" and raw["exchange"] == "NSE"
+            ]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {}, f"{listed} does not read as an instrument list ({brief(exc)})"
+    if not tokens:
+        return {}, f"{listed} names no index called {KITE_INDEX}"
+    path = cache_dir / f"{tokens[0]}.csv"
+    if not path.is_file():
+        return {}, f"the Kite cache holds no candle of the {KITE_INDEX}: {path} is not there"
+    try:
+        with path.open(newline="") as handle:
+            closes = {date.fromisoformat(raw["date"][:10]): float(raw["close"]) for raw in csv.DictReader(handle)}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {}, f"{path} does not read as candles ({brief(exc)})"
+    if not closes or not all(math.isfinite(close) for close in closes.values()):
+        return {}, f"{path} holds no candle" if not closes else f"{path} holds a close that is no number"
+    return closes, ""
+
+
+def check_index(store: Store, cache_dir: Path) -> Check:
+    """The store's sessions and index closes beside the Kite cache's candles of the index (ADR-039).
+
+    Kite's index is the independent witness. From the cache's first candle to its last, as far
+    as the store reaches, a session one of the two lacks is listed, and a close that differs at
+    the paisa. It passes only when every session of the store was compared: sessions outside what
+    the cache holds were not, and then it is not run in full, however well the rest agrees.
+    """
+    name = "index-kite"
+    columns = ("day", "what", "store_close", "kite_close", "difference")
+    ours = {day: row.close for day, row in store.index(store.last)}
+    theirs, why = kite_index(cache_dir)
+    if not theirs:
+        return Check(name, "not_run", f"{why}. Nothing was compared", columns)
+    first, last = max(store.first, min(theirs)), min(store.last, max(theirs))
+    if first > last:
+        return Check(
+            name,
+            "not_run",
+            f"the Kite cache holds the {KITE_INDEX} from {min(theirs)} to {max(theirs)} and the store holds "
+            f"{store.first} to {store.last}: no day is in both, and nothing was compared",
+            columns,
+        )
+    rows: list[tuple[str, ...]] = []
+    furthest = 0.0
+    for day in sorted({day for day in (*ours, *theirs) if first <= day <= last}):
+        if day not in theirs:
+            rows.append((day.isoformat(), "store_only", _decimal(ours[day]), "", ""))
+        elif day not in ours:
+            rows.append((day.isoformat(), "kite_only", "", _decimal(theirs[day]), ""))
+        elif round(ours[day], 2) != round(theirs[day], 2):
+            apart = round(theirs[day] - ours[day], 2)
+            furthest = max(furthest, abs(apart))
+            rows.append((day.isoformat(), "close", _decimal(ours[day]), _decimal(theirs[day]), _decimal(apart)))
+    compared = [day for day in ours if first <= day <= last]
+    outside = sorted(day for day in ours if not first <= day <= last)
+    left_out = ""
+    if outside:
+        left_out = (
+            f"Sessions of the store that the cache's {KITE_INDEX}, {min(theirs)} to {max(theirs)}, does not reach, "
+            f"and so not compared: {len(outside)}, {_span(outside)}"
+        )
+    if rows:
+        kinds = Counter(row[1] for row in rows)
+        said = (
+            f"of {len(compared)} sessions from {first} to {last}: {kinds['store_only']} not in the Kite cache, "
+            f"{kinds['kite_only']} of its candles on a day that is no session, {kinds['close']} closes that differ"
+            + (f", by {_decimal(furthest)} at most" if kinds["close"] else "")
+        )
+        return Check(name, "differs", f"{said}. {left_out}" if outside else said, columns, tuple(rows))
+    if outside:
+        return Check(
+            name,
+            "not_run",
+            f"not in full. {left_out}. Sessions compared, all of which agree: {len(compared)}, {_span(compared)}",
+            columns,
+        )
+    return Check(
+        name,
+        "passed",
+        f"all {len(ours)} sessions from {first} to {last} are in the Kite cache with the same close to the paisa, "
+        "and the cache holds no candle of the index on another day of the store",
+        columns,
+    )
+
+
+def holiday_runs(store: Store) -> ToRead:
+    """Every run of three or more weekday holidays: where a file that is missing would pass for a quiet day.
+
+    A Saturday or a Sunday without a session neither lengthens a run nor ends it. A session ends
+    it, on any day of the week, and so does a day that is neither a session nor a holiday.
+    """
+    rows: list[tuple[str, ...]] = []
+    run: list[date] = []
+    for row in (*store.calendar(store.last), None):
+        if row is not None and row.state == "holiday":
+            if row.day.weekday() < 5:
+                run.append(row.day)
+            continue
+        if len(run) >= HOLIDAY_RUN:
+            rows.append((run[0].isoformat(), run[-1].isoformat(), str(len(run))))
+        run = []
+    said = f"runs of {HOLIDAY_RUN} or more weekday holidays: {len(rows)}"
+    return ToRead("holiday-runs", said, ("first", "last", "weekdays"), tuple(rows))
+
+
+def check(files_dir: Path, cache_dir: Path) -> Checked:
+    """The checks of a store that are built so far, and the lists beside them. It reads, and writes nothing."""
+    store = Store(files_dir / STORE_DIR)
+    checks = (check_calendar(store), check_index(store, cache_dir))
+    return Checked(store.name, store.first, store.last, checks, (holiday_runs(store),))
+
+
+def write_checks(out_dir: Path, found: Checked) -> None:
+    """The reports of one ``check``: what each came to in ``checks.csv``, and what each found in a file of its own."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    said: list[tuple[str, ...]] = [("store", found.store, "", "", f"{found.first} to {found.last}")]
+    said += [("check", one.name, one.outcome, str(len(one.rows)), one.said) for one in found.checks]
+    said += [("list", one.name, "", str(len(one.rows)), one.said) for one in found.lists]
+    for name, columns, rows in (
+        (CHECKS_FILE, CHECK_COLUMNS, said),
+        *((f"{one.name}.csv", one.columns, one.rows) for one in (*found.checks, *found.lists)),
+    ):
+        with (out_dir / name).open("w", newline="") as handle:
+            writer = csv.writer(handle, lineterminator="\n")
+            writer.writerow(columns)
+            writer.writerows(rows)
+
+
+def _check_command(files_dir: Path, cache_dir: Path) -> int:
+    """Run the checks, print what each came to, and end with status 0 only when each of them ran and passed."""
+    try:
+        found = check(files_dir, cache_dir)
+    except Unreadable as exc:
+        logger.error("%s", exc)
+        return 1
+    checks, lists = found.checks, found.lists
+    out_dir = files_dir / CHECK_DIR
+    write_checks(out_dir, found)
+    print(f"{'store':<8} {found.store}: {found.first} to {found.last}.")
+    for one in checks:
+        print(f"{OUTCOME_SAID[one.outcome]:<8} {one.name}: {one.said}.")
+    for listed in lists:
+        print(f"{'to read':<8} {listed.name}: {listed.said}.")
+    counts = Counter(one.outcome for one in checks)
+    print(
+        f"{len(checks)} checks: passed {counts['passed']}, differs {counts['differs']}, not run {counts['not_run']}. "
+        f"Lists to read: {len(lists)}. Each is in {out_dir}"
+    )
+    if counts["not_run"]:
+        print("A check that was not run has not passed: what it compares with is missing.")
+    return 0 if counts["passed"] == len(checks) else 1
 
 
 if __name__ == "__main__":
