@@ -866,10 +866,10 @@ after that morning's orders.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, after three reviews and the
-owner's answers to the twelve questions in Notes. Steps 1 to 6 of
-eight are built. Three follow-ups of step 6 are open, and the
-end of this section names them. The ADR stays Accepted until
-step 8.
+owner's answers to the twelve questions in Notes. Steps 1 to 7 of
+eight are built. Three follow-ups of step 6 are open: *What
+step 6 leaves open*, below, names them. The ADR stays Accepted
+until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -3331,6 +3331,49 @@ follow-ups stand, none of them built:
 
 The reporting of returns and the time a replay takes come
 next. The owner deferred both until step 6 was done.
+
+**Accepted by the owner on 2026-12-28: the note's three
+wordings, and step 6 as complete.** A figure of a store's
+replay may now be quoted, labelled as preliminary and
+unvalidated. Until step 8 is complete:
+
+- every reported figure goes with the summary's note;
+- a figure may be used for research and for comparisons;
+- none is presented as validated performance, or as evidence
+  that anything is ready to trade live.
+
+The three follow-ups above stay recorded, as the owner asked.
+
+**Step 7, docs.** Of the plan's three files, one needed
+writing.
+
+- **`.env.example` and `.gitignore` needed nothing.** Step 2
+  gave the first its setting, `NSE_FILES_DIR`, and the second
+  its rule for `.cache_nse/`. The example is still what the
+  settings generate, and git ignores a file of the store.
+- **`ONBOARDING.md` has the module in its table**, and among
+  the decisions not to undo: the import boundary, prices as
+  of the date, no adjustment without a record, a source for
+  every row of the overrides table, a result that names its
+  store, and the four cases that stop a replay, each of
+  which the owner accepted.
+- **Its table of files** has what `fetch` and `build` write,
+  the two tables in `docs/`, and `events.csv` and
+  `closures.csv` of a replay.
+- **Under Backtesting** it has the three commands, what each
+  refuses, and that each loads the settings, so that the two
+  Kite fields must be set though nothing is asked of Kite.
+  A `fetch` leaves the days of the last week unsettled, and
+  a `build` ends before them: the guide says so. Then the
+  account between two runs, the list that is not the weekly
+  run's, the owner's rule for quoting a figure, and the trap
+  of one label for two sources.
+- **It says that `check` is not built.** The Decision names
+  it as the module's third command. It belongs to step 8.
+- **Beyond the plan's three files**: the module list of
+  `README.md` gains the module, and the glossary two words.
+- **The docs hold no figure of a replay**, no time one takes
+  and no digest of a store.
 
 ## Notes
 

@@ -39,7 +39,8 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `ledger.py` | the portfolio snapshot and the two ledgers |
 | `reporting.py` | the artifact tables' columns and row builders |
 | `context.py` | `RunContext`, `Portfolio`, `Fill`, the token cache |
-| `backtest.py` | the replay of the pipeline over years of cached candles, with the live rules (ADR-023) and fills an order could get (ADR-038) |
+| `backtest.py` | the replay of the pipeline over years of candles, from the Kite cache or from a store of NSE's daily files, with the live rules (ADR-023), fills an order could get (ADR-038) and, over a store, the account between two runs (ADR-039) |
+| `nse_history.py` | NSE's own daily files: `fetch` keeps them whole, `build` reads them into the store a replay uses, and `Store` reads that back as of a date; never part of a run (ADR-039) |
 | `broker.py`, `candles.py` | the broker boundary and the candle cache (ADR-008) |
 | `artifacts.py`, `settings.py`, `kite_auth.py`, `logging_setup.py` | the run directory (ADR-006), every knob (ADR-007), the Kite login (ADR-005), logging (ADR-015) |
 | `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
@@ -500,6 +501,33 @@ sold this run; `ctx.tokens` the instrument tokens. `run(ctx)` can be called
 as often as you like with fresh contexts, which is how the pipeline tests
 work.
 
+**The store of NSE's files belongs to the backtest, and knows nothing of a
+later day** (ADR-039). Four things hold it together:
+
+- **The import boundary.** `nse_history.py` imports the settings and the
+  logging and nothing else of the package. Only `backtest.py` imports it.
+  Nothing the weekly run or the console imports brings in either of the
+  two, and `tests/test_nse_history.py` holds each of these.
+- **Prices as of the date.** A replay asks the store for a run date and is
+  given the companies, their names and their candles as that date had
+  them, on that date's share basis. A split of a later day is not in an
+  earlier price. Do not carry a factor back over a whole candle file: a
+  decision of the past would then know of a later action.
+- **Nothing is adjusted without a record.** A fall with no record of NSE's
+  stays in the price, as a real loss does. What NSE's records miss or give
+  late goes into `docs/nse-overrides.csv`, one row a fact, and every row
+  names a source the owner has checked. Add no row without one.
+- **A result names its store.** `manifest.json` digests every file of a
+  build, and a summary carries that digest. A store that has changed
+  since it was built stops a replay: build again, and edit no file in it.
+- **A replay stops where it cannot say what is held.** Four cases end it:
+  two companies of one date under one symbol; a symbol that ends as a
+  series does, such as `ACME-BE`; a holding that no instrument of its run
+  date names; and a link that joins a holding to a company which has had
+  an action since the holding last traded, so that its share count or the
+  cash it was due is uncertain. The owner chose each stop over a holding
+  misvalued in silence. Do not soften one into a warning.
+
 ## 5. Files and their lifecycle
 
 | File | Written by | Read by | Notes |
@@ -514,7 +542,10 @@ work.
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
 | `.cache_candles/price-bands.csv` | `NsePriceBands`, on every successful fetch, plan runs included | `NsePriceBands`, when NSE is unreachable | The last-good price-band list, dated with the file's own date on its first line (ADR-034); git-ignored, safe to delete |
 | `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
-| `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
+| `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A replay of a store adds `events.csv`, what a holding received or was left with at a corporate action, and `closures.csv`, the holdings written down and written off (ADR-039). A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
+| `.cache_nse/prices/`, `.cache_nse/bundles/` | `nse_history fetch` | `nse_history build` | NSE's daily price files and PR bundles, each zip kept whole as the archive served it (ADR-039). Beside them `fetch_log.csv`, what the archive answered for each file, and `symbol-changes.csv`, NSE's list of renames. `NSE_FILES_DIR`; git-ignored, about 2 GB, safe to delete at the price of fetching again |
+| `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
+| `docs/nse-overrides.csv`, `docs/nse-funds-before-isin.csv` | the owner, each row with its source | `nse_history build` | In git. What NSE's records do not settle, as `link`, `no_link`, `index`, `paid` and `record` rows, and the 32 symbols that are funds before the files carry an ISIN (ADR-039). A changed row changes the store's digest |
 
 The gap between step 12 and the next run's step 2 is deliberate: promoting
 the snapshot is a human act. Since ADR-019 the snapshot records what the
@@ -646,10 +677,110 @@ made with.
 made, and says so in a line of its own when they were not made the same way.
 Read those rows before the numbers. The five weekdays differed by 1.5 to 5
 points a year under the same rules when ADR-038 measured them, so judge a
-variant on all five. The universe is today's constituents over the whole
-range, the slippage table is a guess with no live fill behind it, and a daily
-candle cannot say when a lock held: the harness compares variants; it does
-not predict live returns.
+variant on all five. Over the cache the universe is today's constituents
+over the whole range. On either source the slippage table is a guess with no
+live fill behind it, and a daily candle cannot say when a lock held: the
+harness compares variants; it does not predict live returns.
+
+**Backtesting on NSE's own files** (ADR-039). The cache knows today's
+constituents and no company that has since left the exchange. A store built
+from the files NSE published each day holds every share of the main board
+on the days it traded, in the `EQ`, `BE` and `BZ` series, under the name it
+had that day. Funds and ETFs, the SME platform, debt and rights
+entitlements are left out. It takes three commands, none of which logs in
+to Kite or reads the candle cache:
+
+```sh
+uv run --env-file .env python -m stocks_on_the_move.nse_history fetch --from 2010-01-01
+uv run --env-file .env python -m stocks_on_the_move.nse_history build
+uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
+    --from 2011-01-05 --to 2026-12-23 --label nse-baseline --cash 1000000
+```
+
+- **`fetch`** asks NSE's archive for every calendar day of the range, one
+  request at a time, and keeps each zip whole under `NSE_FILES_DIR`. It
+  asks for nothing it holds, so the same command picks up where it
+  stopped. Run it by hand, never on the morning of a run, and with the
+  tunnel of ADR-035 off. `--again` asks once more for the files of a
+  range that are not in hand. It ends with status 1 while a request of
+  its range has failed or was not made: run it again. A "no such file"
+  for a day of the last seven does not stand yet, since a file can be
+  published late. `fetch` warns of those days, and a fetch a week later
+  settles them.
+- **`build`** reads the files into `NSE_FILES_DIR/store/` and logs the
+  digest of its manifest, which names the store. Left to itself it ends
+  before the first day that no fetch has settled yet, and says when one
+  will. It refuses a range that holds a day that is neither a session nor
+  a holiday: the store stays as it was, the calendar it read is left in
+  `coverage-refused.csv` beside it, and the message names the `--to` up
+  to which the range is whole. `--allow-gaps` builds over such days.
+- **`run --source nse`** replays the store, with no `warm` before it. Each
+  run date ranks the companies that traded in the five sessions before
+  it, and the regime is judged on NSE's own NIFTY 50. A range starts once
+  the index has 200 candles before a run date: in October 2010 for a
+  store that begins in January 2010.
+- **What `run` refuses**: a range with a day that is neither a session nor
+  a holiday, unless `--allow-gaps` says to go ahead; an `INDEX_SYMBOL`
+  other than `NIFTY 50`; a `--benchmark` other than the store's own
+  index; and, under `--source kite`, each of a store's five options,
+  `--scheme-fall`, `--allow-gaps`, `--stopped-recovery`,
+  `--write-down-after` and `--write-off-after`. A store that is missing,
+  built by another version of the builder, or changed since it was built
+  ends the command with status 1.
+- **All three load the settings**, so the two Kite fields must be set
+  though nothing is asked of Kite: that is what `--env-file .env` is for.
+  Without them a command stops at once with `Configuration error in the
+  environment` and the names of the fields it lacks.
+- **`check`** is not built. ADR-039 names it as a command of the module
+  beside `fetch` and `build`, for the reports the owner reads before
+  trusting a store. It belongs to the validation, the ADR's step 8.
+
+Between two run dates a store's replay walks every session, which the
+cache's does not:
+
+- **A split, a consolidation and a bonus** change a holding's share count
+  at the open of the session they take effect, and the part of a new
+  share is paid in cash.
+- **A rights issue and a demerger** are paid in cash, for what each took
+  out of the price. That cash counts in the equity of its session and can
+  be spent from the next: a purchase that needs it sooner is refused as
+  `unsettled`. `--scheme-fall` (default 10, or `off`) says how far an open
+  must fall for a scheme to be paid for.
+- **A holding whose company stops trading** is written down at the close
+  of its 60th session without a trade, to its last close times
+  `--stopped-recovery` (default 0.5), and written off at the close of the
+  250th, when that value enters cash. `--write-down-after` and
+  `--write-off-after` move the two. The recovery is an assumption, which
+  0 and 1 bound. A holding that trades again on or before the 250th
+  session is marked at the market from that open.
+- **`events.csv`** lists each change of count and each payment, and
+  `closures.csv` each write-down, return and write-off.
+- **The summary counts what the records left in a price**: the holdings
+  held through an action that NSE's records did not establish
+  (`held_through_unresolved`, `held_through_late`, `held_through_unread`),
+  which `events.csv` lists too, and the sales that sold the new shares of
+  a split or a bonus within seven sessions of it (`sold_before_credit`).
+- **The replay's list is not the weekly run's.** A company that traded in
+  none of the five sessions before a run date is not bought and, if held,
+  is asked to leave as `unranked`. The weekly run has no such rule. A
+  sale as `unranked:history` is not that rule's mark: the weekly run
+  makes it too.
+
+**Quoting a figure of a store's replay.** Its summary's note begins "Not
+validated yet", and the owner's rule holds until ADR-039's step 8 is done:
+
+- every reported figure goes with the summary's note, and is labelled
+  preliminary and unvalidated;
+- a figure may be used for research and for comparing variants;
+- none is presented as validated performance, or as evidence that anything
+  is ready to trade live.
+
+**One label a source.** A result's directory is named by its range and its
+label, and by nothing of its source. A replay of the cache and one of a
+store, under one label over the same dates, write into one directory, and
+the later replaces the earlier. Nothing guards that yet; ADR-039 records it
+as to be closed before step 8. Until then give a store's replay a label of
+its own.
 
 **Tests.** `tests/test_settings.py` covers parsing, ranges and the generated
 `.env.example`. `tests/test_kite_auth.py` covers the login module against a
@@ -663,7 +794,11 @@ paper wrapper; `tests/test_fills.py` the wait for a fill, the booking rules and
 the five places a position follows a fill (ADR-019); `tests/test_candles.py` the cache paths, the day-before rule and the once-a-day check (ADR-037); `tests/test_artifacts.py`
 the run directory; `tests/test_backtest.py` the replay over the golden
 fixtures (ADR-023), its fills, costs and marks, and its pinned output under
-`tests/fixtures/backtest/` (ADR-038); `tests/test_golden.py` is the golden-file regression test
+`tests/fixtures/backtest/` (ADR-038); `tests/test_nse_history.py` the fetch
+against a fake archive, the build over small files made in the test, and the
+store read back as of each of its dates, and `tests/test_backtest_nse.py` the
+replay of a store and its account between two runs (ADR-039), neither going
+to the network; `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`
 everything above the helpers, including whole `run(ctx)` calls in bull, bear
 and kill-switch markets; `tests/test_ui.py` the console (ADR-031): its import
@@ -741,3 +876,5 @@ ADR-019's broker-confirmed fills.
 - **Series** The NSE suffix on a tradingsymbol (`-BE`, `-BZ`). `EQ` is the normal rolling-settlement series and has no suffix.
 - **tradingsymbol / instrument_token** Kite's human-readable name and numeric id for an instrument. Candles are keyed by token, orders by tradingsymbol.
 - **CNC** Kite's cash-and-carry (delivery) product type. All orders here are CNC.
+- **Session** A day the exchange traded, as the store's `coverage.csv` has it (ADR-039). Some fall on a weekend.
+- **Store** What `nse_history build` makes of NSE's daily files under `NSE_FILES_DIR/store/`, and what `backtest run --source nse` replays (ADR-039).
