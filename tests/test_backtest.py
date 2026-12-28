@@ -601,7 +601,8 @@ def test_a_holding_without_a_candle_keeps_its_value_and_its_refused_exit_is_on_f
 def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(replay, tmp_path):
     day = date(2026, 7, 8)
     (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "events.csv").write_text("left by a replay of a store under the same label and dates\n")
+    for name in ("events.csv", "closures.csv"):
+        (tmp_path / "out" / name).write_text("left by a replay of a store under the same label and dates\n")
     summary = bt.simulate(build(replay, day, day, cash=250_000.0), tmp_path / "out")
 
     made = {
@@ -622,6 +623,10 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
     account = {"count_changes", "received_fractions", "received_rights", "received_schemes", "refused_unsettled"}
     assert not summary.keys() & account
     assert not (tmp_path / "out" / "events.csv").exists()
+    # nor a share that stops trading: nothing is written down, the summary says no recovery, and no file lists one
+    stopped = {"stopped_recovery", "write_down_after", "write_off_after", "received_recoveries", "write_downs"}
+    stopped |= {"write_downs_ended", "write_offs", "written_off", "written_down_at_end", "written_down_at_end_value"}
+    assert not summary.keys() & stopped and not (tmp_path / "out" / "closures.csv").exists()
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
     assert f"the broker's charges as read on {SCHEDULE.read_on.isoformat()}, on every date" in summary["note"]
@@ -938,7 +943,7 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
 def test_a_combined_summary_stands_alone_in_its_directory(tmp_path):
     out = tmp_path / "2026-07-06_2026-07-24-five"
     out.mkdir()
-    for name in ("equity.csv", "trades.csv", "events.csv", "params.json"):
+    for name in ("equity.csv", "trades.csv", "events.csv", "closures.csv", "params.json"):
         (out / name).write_text("left by a plain replay of the same label\n")
     (out / "state").mkdir()
 

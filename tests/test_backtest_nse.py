@@ -29,7 +29,7 @@ from stocks_on_the_move import nse_history as nh
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.candles import last_day, window
 from stocks_on_the_move.context import RunContext, TradeIntent
-from stocks_on_the_move.execution import trade
+from stocks_on_the_move.execution import live_value, trade
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.universe import SERIES_CODES, base_symbol, series_of
 
@@ -628,18 +628,20 @@ def serve_trends(
     lines: Lines | None = None,
     records: dict[int, list[tuple]] | None = None,
     faces: dict[int, dict[str, str]] | None = None,
+    days: list[date] = TRENDS_DAYS,
 ) -> None:
     """Thirty-five weekdays of 2022: a rising index, shares that trend, and every way a holding changes its name.
 
     The archive has no bundle for the sessions of ``no_bundle``, nor for ``early``, a day long before the
     first with a price file of its own: each is a day that is neither a session nor a holiday. Other
-    ``lines``, ``records`` and ``faces`` serve other companies over the same days and the same index.
+    ``lines``, ``records`` and ``faces`` serve other companies over the same days and the same index, or
+    over the other ``days`` given.
     """
     records, faces = TRENDS_RECORDS if records is None else records, TRENDS_FACES if faces is None else faces
     archive = files.FakeArchive()
     if early is not None:
         files.serve_day(archive, files_dir, early, files.old_price_file(*trend_rows(0, lines)), None)
-    for n, day in enumerate(TRENDS_DAYS):
+    for n, day in enumerate(days):
         level = round(5000 * 1.003**n, 2)
         index = ("Nifty 50", *map(str, (level, level + 20, level - 20, round(level * 1.003, 2))))
         bc = files.record_file(
@@ -649,7 +651,7 @@ def serve_trends(
         price = files.old_price_file(*(edit(n, row) for row in trend_rows(n, lines)))
         pr = None if n in no_bundle else files.bundle(index, bc=bc, mcap=mcap)
         files.serve_day(archive, files_dir, day, price, pr)
-    files.run(files_dir, archive, [], early or TRENDS_DAYS[0], TRENDS_DAYS[-1])
+    files.run(files_dir, archive, [], early or days[0], days[-1])
 
 
 def trends_store(
@@ -659,10 +661,9 @@ def trends_store(
     start: date = TRENDS_DAYS[0],
     allow_gaps: bool = False,
     scheme_fall: float | None = nh.SCHEME_FALL,
+    changes: list[nh.SymbolChange] = TRENDS_CHANGES,
 ) -> nh.Store:
-    built = nh.build(
-        files_dir, start, end, funds_before_isin=files.FUNDS, changes=TRENDS_CHANGES, allow_gaps=allow_gaps
-    )
+    built = nh.build(files_dir, start, end, funds_before_isin=files.FUNDS, changes=changes, allow_gaps=allow_gaps)
     assert built.written
     return nh.Store(files_dir / "store", scheme_fall=scheme_fall)
 
@@ -672,11 +673,13 @@ def read_table(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
-def replayed(store: nh.Store, settings, dates: list[date], out: Path) -> dict[str, list[dict[str, str]]]:
+def replayed(
+    store: nh.Store, settings, dates: list[date], out: Path, stopped: bt.Stopped = bt.DEFAULT_STOPPED
+) -> dict[str, list[dict[str, str]]]:
     """A replay of the dates over a store, with the short windows: its tables, and the portfolio it ends with."""
     params = dataclasses.replace(StrategyParams.from_settings(settings), **SHORT)
-    bt.simulate(bt.over_store(store, settings, params, dates, "trends", cash=1_000_000.0), out)
-    names = ("trades", "refusals", "equity_daily", "weekly", "events")
+    bt.simulate(bt.over_store(store, settings, params, dates, "trends", cash=1_000_000.0, stopped=stopped), out)
+    names = ("trades", "refusals", "equity_daily", "weekly", "events", "closures")
     tables = {name: read_table(out / f"{name}.csv") for name in names}
     with (out / "state" / "portfolio.csv").open(newline="") as f:
         tables["portfolio"] = [{"symbol": symbol, "qty": qty} for symbol, qty in csv.reader(f)]
@@ -858,18 +861,22 @@ def test_what_a_replay_over_a_store_writes_says_it_is_no_result_yet(trends, make
     replayed(store, make_settings(cut_off_pct=0.9), [T(FIRST_RUN), T(17), T(18)], tmp_path)
     note = json.loads((tmp_path / "summary.json").read_text())["note"]
 
-    # SPLITCO is held through its split with five times the count, and a holding is paid for a rights issue
-    # and a demerger. What a share that stops trading does to an account is not built yet, and the note says so
+    # SPLITCO is held through its split with five times the count, a holding is paid for a rights issue and a
+    # demerger, and one that stops trading is written down and then off. What the summary counts of the actions
+    # NSE's records did not establish is not built yet, and the note says so
     assert note.startswith("Not a result yet: NSE's daily files") and "Quote no figure of this summary." in note
     assert "share count follows a split, a consolidation and a bonus" in note and "keeps its share count" not in note
     assert "paid in cash what a rights issue or a demerger took out of its price" in note
-    assert "paid nothing" not in note and "still held at its last close for good" in note
+    assert "paid nothing" not in note and "still held at its last close for good" not in note
+    assert "written down and then written off at a recovery that is an assumption, not a measurement" in note
+    assert "an action that NSE's records did not establish are not counted yet" in note
     assert "today's constituents" not in note and note.endswith("on every date.")  # the conventions, as ever
     assert bt.summary_note(bt.DEFAULT_CONVENTIONS).startswith(bt.SUMMARY_NOTE)  # a replay of the cache says its own
     assert json.loads((tmp_path / "params.json").read_text())["universe_size"] is None  # each date has its own
 
 
 CUTS = range(FIRST_RUN, len(TRENDS_DAYS))
+SOON = bt.Stopped(0.5, 3, 8)  # a share that stops is written down after three sessions, and off after eight
 THROUGH = (16, 17, 20, 21)  # the sessions about the split and about the link, replayed on every session as well
 
 
@@ -901,6 +908,13 @@ def test_a_store_cut_at_any_session_replays_as_the_whole_store_does_up_to_it(tre
             # AWAY's bonus goes ex on session 24 and takes effect on session 27, the first it trades on: a store
             # that ends in between holds the record and applies nothing, and neither does the whole store by then
             assert bool([e for e in ours["events"] if e["symbol"] == "AWAY"]) == (n >= 27), n
+            assert ours["closures"] == []  # at the thresholds a replay has, no share of these stops for long enough
+        # and where a share that stops is written down after three sessions and off after eight: a write-down,
+        # a write-off and a return owe nothing to a later day either, nor do the marks between them
+        dates = TRENDS_DAYS[n : FIRST_RUN - 1 : -3][::-1]
+        ours = replayed(cut, settings, dates, tmp_path / f"cut-{n}-soon", SOON)
+        assert ours == replayed(whole, settings, dates, tmp_path / f"whole-{n}-soon", SOON), n
+        seen.update((row["symbol"], row["kind"], str(sessions_of([row])[0])) for row in ours["closures"])
     # what the replays compared hold: a buy and a sale under each name, an exit that fills, exits that cannot
     assert {
         ("PHILIPCARB", "BUY", "new_position"),
@@ -924,6 +938,11 @@ def test_a_store_cut_at_any_session_replays_as_the_whole_store_does_up_to_it(tre
         ("STEADY", "rights", "20"),
         ("PCBL", "scheme", "26"),
         ("ALOKTEXT-BE", "scheme", "30"),
+        # and, at the short thresholds, what a close booked for a share that had stopped, and a return
+        ("LATEOLD", "write_down", "12"),
+        ("LATEOLD", "write_off", "17"),
+        ("AWAY", "write_down", "22"),
+        ("AWAY", "return", "27"),
     } <= seen
     # with the count it had, a share that split looked to have fallen four fifths, and the resize bought more of it
     assert ("SPLITCO", "BUY", "resize") not in seen
@@ -1170,17 +1189,46 @@ def test_a_stores_summary_counts_what_the_walk_did_to_its_account():
         bt.Event(day, "EIGHT", "scheme", 8, 8, 16.0, 10.0, "0.8"),
     ]
     refusals = [{"refusal": name} for name in ("unsettled", "no_cash", "no_cash", "locked", "unsettled", "no_cash")]
-    assert bt.account_fields(events, refusals) == {
+    # three shares stop. One is back and its write-down ends, one is written off for a quarter of its last
+    # close, and one is still written down when the replay ends. A fourth was written off for nothing
+    stopped, last = bt.Stopped(0.25, 60, 250), T(1)
+    closures = [
+        bt.Closure(T(10), "BACK", "write_down", 10, last, 50.0, 60, 12.5, 0.0),
+        bt.Closure(T(11), "GONE", "write_down", 8, last, 100.0, 60, 25.0, 0.0),
+        bt.Closure(T(12), "LEFT", "write_down", 3, last, 20.0, 60, 5.0, 0.0),
+        bt.Closure(T(15), "BACK", "return", 10, last, 50.0, 64, 70.0, 0.0),
+        bt.Closure(T(20), "GONE", "write_off", 8, last, 100.0, 250, 25.0, 200.0),
+        bt.Closure(T(20), "NIL", "write_off", 7, last, 0.03, 250, 0.0075, 0.05),
+    ]
+    booked = bt.closure_events(closures, stopped)
+    assert [(e.symbol, e.kind, e.shares_before, e.shares_after, e.cash, e.last_close, e.factor) for e in booked] == [
+        ("BACK", "write_down", 10, 10, 0.0, 50.0, "0.25"),
+        ("GONE", "write_down", 8, 8, 0.0, 100.0, "0.25"),
+        ("LEFT", "write_down", 3, 3, 0.0, 20.0, "0.25"),
+        ("GONE", "write_off", 8, 0, 200.0, 100.0, "0.25"),  # a return is no event of the account: it moves nothing
+        ("NIL", "write_off", 7, 0, 0.05, 0.03, "0.25"),
+    ]
+    assert bt.account_fields([*events, *booked], refusals, closures, [(3, 20.0)]) == {
         "count_changes": 3,
         "received_fractions": 62.76,
         "received_rights": 2.05,
         "received_schemes": 42.75,
+        "received_recoveries": 200.05,
         "refused_unsettled": 2,
+        "write_downs": 3,
+        "write_downs_ended": 1,
+        "write_offs": 2,
+        # at the last close, of what was written off alone: a write-down that ended in a return is in neither
+        "written_off": 800.21,
+        "written_down_at_end": 1,
+        "written_down_at_end_value": 60.0,
     }
     nothing = bt.account_fields([], [])
-    received = ("received_fractions", "received_rights", "received_schemes")
-    assert nothing == {"count_changes": 0, **dict.fromkeys(received, 0.0), "refused_unsettled": 0}
-    assert all(isinstance(nothing[name], float) for name in received)  # a summary's field keeps its kind
+    received = ("received_fractions", "received_rights", "received_schemes", "received_recoveries")
+    values = (*received, "written_off", "written_down_at_end_value")
+    counts = ("count_changes", "refused_unsettled", "write_downs", "write_downs_ended", "write_offs")
+    assert nothing == {**dict.fromkeys(values, 0.0), **dict.fromkeys((*counts, "written_down_at_end"), 0)}
+    assert all(isinstance(nothing[name], float) for name in values)  # a summary's field keeps its kind
 
 
 def test_a_change_between_two_weekly_runs_is_in_the_marks_of_its_session_and_in_the_next_runs_cash(
@@ -1573,7 +1621,12 @@ def order(symbol: str, side: str, qty: int) -> TradeIntent:
 
 
 def at_open(
-    make_context, store: nh.Store, session: int, shares: dict[str, int], conventions=bt.DEFAULT_CONVENTIONS
+    make_context,
+    store: nh.Store,
+    session: int,
+    shares: dict[str, int],
+    conventions=bt.DEFAULT_CONVENTIONS,
+    stopped: bt.Stopped = bt.DEFAULT_STOPPED,
 ) -> tuple[RunContext, bt.ReplayBroker]:
     """A run's context on a session over a store, as ``simulate`` builds it: the holdings as its open leaves them."""
     day = T(session)
@@ -1582,7 +1635,7 @@ def at_open(
     ctx = make_context(now=lambda: datetime.combine(day, dtime(10), tzinfo=bt.IST), plan_only=True)
     held, _ = bt.opened(store, {files.named(store, symbol, day): qty for symbol, qty in shares.items()}, day)
     listed = bt.listed_on(store, ctx.settings, day, held)
-    broker = bt.ReplayBroker(listed.instruments, candles, conventions.fill)
+    broker = bt.ReplayBroker(listed.instruments, candles, conventions.fill, bt.written_down(store, held, day, stopped))
     broker.as_of = day
     ctx.broker, ctx.candles = broker, candles
     ctx.executor = bt.ReplayExecutor(ctx, broker, conventions)
@@ -1721,6 +1774,521 @@ def test_the_cash_of_a_demerger_is_in_its_sessions_equity_and_can_be_spent_the_s
     assert not [t for t in tables["trades"] if t["symbol"] == "DEMCO" and t["reason"].startswith("exit")]  # and paid
 
 
+# ── a share that stops trading (ADR-039, step 6, third part) ─────────────────
+
+LONG_DAYS = [day for day in (TRENDS_START + timedelta(days=n) for n in range(380)) if day.weekday() < 5]
+STOP = 10  # the last session BACK and GONE trade on before they stop
+LONG: Lines = {
+    "INFY": Line(1500, ((0, 271, 0.0),), ((0, "INFY", "EQ", "INE009A01021"),)),  # on every session, and never bought
+    # both trend, are bought and stop. BACK trades again on the 250th session after its last, GONE on the 251st
+    "BACK": Line(200, ((0, STOP, 0.012), (STOP + 250, 271, 0.012)), ((0, "BACK", "EQ", "INE041T01010"),)),
+    "GONE": Line(120, ((0, STOP, 0.011), (STOP + 251, 271, 0.011)), ((0, "GONE", "EQ", "INE042T01018"),)),
+}
+WEEKLY = [FIRST_RUN, STOP, *range(15, 256, 5)]
+RUNS = {  # the run dates about the 250th session: it and the 251st are two of them, or neither is
+    "on run dates": [*WEEKLY, 260, 261, 265, 270],
+    "between two runs": [*WEEKLY, 258, 263, 268],
+}
+# the fixture's companies without the pair a link joins: AWAY alone stops, for the seven sessions from 20 to 26
+SOLO: Lines = {name: line for name, line in TRENDS.items() if name != "LATE"}
+EVERY = TRENDS_DAYS[FIRST_RUN:]  # a run on every session
+
+
+@pytest.fixture(scope="module")
+def halts(tmp_path_factory) -> nh.Store:
+    """272 weekdays on which two shares stop, for 249 sessions and for 250. No test changes it."""
+    files_dir = tmp_path_factory.mktemp("halts")
+    serve_trends(files_dir, lines=LONG, records={}, faces={}, days=LONG_DAYS)
+    return trends_store(files_dir, LONG_DAYS[-1], changes=[])
+
+
+@pytest.fixture(scope="module")
+def solo(tmp_path_factory) -> nh.Store:
+    """The fixture's store without LATEOLD and LATENEW. No test changes it."""
+    files_dir = tmp_path_factory.mktemp("solo")
+    serve_trends(files_dir, lines=SOLO)
+    return trends_store(files_dir, changes=[])
+
+
+def printed_on(session: int, symbol: str, lines: Lines | None = None) -> tuple[float, float]:
+    """A share's open and close on a session, as the fixture's price file prints them."""
+    (row,) = [row for row in trend_rows(session, lines) if row[0] == symbol]
+    return float(row[2]), float(row[5])
+
+
+def closure(
+    day: date, symbol: str, kind: str, shares: int, last: date, close: float, sessions: int, price: float, cash: float
+) -> dict[str, str]:
+    """A row of ``closures.csv``, as the file holds it."""
+    return {
+        "date": day.isoformat(),
+        "symbol": symbol,
+        "kind": kind,
+        "shares": str(shares),
+        "last_session": last.isoformat(),
+        "last_close": f"{close:.6f}",
+        "sessions": str(sessions),
+        "price": f"{price:.6f}",
+        "cash": f"{cash:.6f}",
+    }
+
+
+def marks(tables: dict[str, list[dict[str, str]]], days: list[date] = TRENDS_DAYS) -> dict[str, dict[int, float]]:
+    """The daily marks of a replay, each column by session."""
+    rows = {days.index(date.fromisoformat(row["date"])): row for row in tables["equity_daily"]}
+    columns = ("cash", "market_value", "equity", "positions")
+    return {name: {n: float(row[name]) for n, row in rows.items()} for name in columns}
+
+
+def held_of(tables: dict[str, list[dict[str, str]]], symbol: str, before: int) -> int:
+    """The shares of a name a replay's trades left it with before a session."""
+    mine = [t for t in tables["trades"] if t["symbol"] == symbol and sessions_of([t])[0] < before]
+    return sum(int(t["qty"]) * (1 if t["side"] == "BUY" else -1) for t in mine)
+
+
+def said(out: Path, *names: str) -> list:
+    summary = json.loads((out / "summary.json").read_text())
+    return [summary[name] for name in names]
+
+
+COUNTED = ("write_downs", "write_downs_ended", "write_offs", "written_off", "received_recoveries")
+AT_END = ("written_down_at_end", "written_down_at_end_value")
+
+
+@pytest.mark.parametrize("runs", RUNS)
+def test_trading_that_resumes_on_the_250th_session_ends_a_write_down_and_the_251st_finds_a_write_off(
+    halts, make_settings, tmp_path, runs
+):
+    """The plan's test, at the thresholds a replay has unless it is told others: 60 sessions and 250.
+
+    BACK and GONE are bought on session 6 and last trade on session 10. BACK trades again on session 260, the
+    250th after it, and GONE on session 261. The 250th is a run date, or falls between two.
+    """
+    assert len(LONG_DAYS) == 272
+    tables = replayed(halts, make_settings(cut_off_pct=0.9), [LONG_DAYS[n] for n in RUNS[runs]], tmp_path)
+    trades = [(LONG_DAYS.index(date.fromisoformat(t["date"])), t) for t in tables["trades"]]
+    refused = {(LONG_DAYS.index(date.fromisoformat(r["date"])), r["symbol"]): r for r in tables["refusals"]}
+    held = {t["symbol"]: int(t["qty"]) for n, t in trades if n == FIRST_RUN}
+    assert set(held) == {"BACK", "GONE"} and not [n for n, _ in trades if FIRST_RUN < n < STOP + 250]
+    back, gone = held["BACK"], held["GONE"]
+    back_close, gone_close = printed_on(STOP, "BACK", LONG)[1], printed_on(STOP, "GONE", LONG)[1]
+    whole, recovery = back * back_close + gone * gone_close, round(gone * gone_close * 0.5, 2)
+    stop, down, last = LONG_DAYS[STOP], LONG_DAYS[STOP + 60], LONG_DAYS[STOP + 250]
+
+    # closures.csv. Both are written down at the close of the 60th session without a trade. On the 250th BACK
+    # trades: its write-down is over at that open, where it is quoted at the market. GONE does not trade, and
+    # is written off at that close for half its last close
+    back_open, back_now = printed_on(STOP + 250, "BACK", LONG)
+    assert tables["closures"] == [
+        closure(down, "BACK", "write_down", back, stop, back_close, 60, back_close / 2, 0.0),
+        closure(down, "GONE", "write_down", gone, stop, gone_close, 60, gone_close / 2, 0.0),
+        closure(last, "BACK", "return", back, stop, back_close, 249, back_open, 0.0),
+        closure(last, "GONE", "write_off", gone, stop, gone_close, 250, gone_close / 2, recovery),
+    ]
+
+    # the marks. At the last close up to the 59th session, at half of it from the close of the 60th: no cash
+    # moves, both are still held, and the account is lower by the other half
+    daily = marks(tables, LONG_DAYS)
+    cash, value, equity, positions = (daily[name] for name in ("cash", "market_value", "equity", "positions"))
+    assert all(value[n] == pytest.approx(whole, abs=0.011) for n in range(STOP, STOP + 60))
+    assert all(value[n] == pytest.approx(whole / 2, abs=0.011) for n in range(STOP + 60, STOP + 250))
+    assert all(cash[n] == pytest.approx(cash[STOP], abs=0.011) for n in range(STOP, STOP + 250))
+    assert {positions[n] for n in range(STOP, STOP + 250)} == {2}
+    assert equity[STOP + 60] == pytest.approx(equity[STOP + 59] - whole / 2, abs=0.011)
+    # the run of the 60th session still read the last close whole, and the next one reads the half
+    assert float(refused[(STOP + 60, "BACK")]["price"]) == back_close
+    assert float(refused[(STOP + 60, "GONE")]["price"]) == gone_close
+    assert float(refused[(STOP + 65, "BACK")]["price"]) == back_close / 2
+    assert float(refused[(STOP + 65, "GONE")]["price"]) == gone_close / 2
+    assert {r["refusal"] for r in refused.values()} == {"no_price"}  # no order in a share that has stopped fills
+
+    # the 250th session. GONE's written-down value leaves the holdings and enters cash, so the write-off moves
+    # no equity; BACK is at the market again, whatever the rules then do with it
+    sold = [t for n, t in trades if n == STOP + 250]
+    left = back - sum(int(t["qty"]) for t in sold)
+    assert {(t["symbol"], t["side"]) for t in sold} <= {("BACK", "SELL")}
+    proceeds = sum(float(t["cash_delta"]) for t in sold)
+    assert cash[STOP + 250] == pytest.approx(cash[STOP + 249] + recovery + proceeds, abs=0.011)
+    assert value[STOP + 250] == pytest.approx(left * back_now, abs=0.011)
+    assert positions[STOP + 250] == (1 if left else 0)
+    if runs == "on run dates":
+        # the run of the 250th session still held GONE, written down, and could not sell it. The run of the
+        # 251st holds none, and forms no order in it
+        still = refused[(STOP + 250, "GONE")]
+        assert (still["side"], still["refusal"], float(still["price"])) == ("SELL", "no_price", gone_close / 2)
+        assert not [t for n, t in trades if n == STOP + 251]
+    assert not [key for key in refused if key[0] > STOP + 250 and key[1] == "GONE"]
+    # a write-off stands. GONE trades again on the 251st session and is a candidate like any other: the replay
+    # buys it anew once it ranks, and never sold it
+    again = [(n, t["side"], t["reason"]) for n, t in trades if t["symbol"] == "GONE" and n > FIRST_RUN]
+    assert len(again) == 1 and again[0][0] > STOP + 251 and again[0][1:] == ("BUY", "new_position")
+
+    # neither is a trade. The cash is in the replay's cash ledger under its own note, and events.csv has each
+    assert said(tmp_path, "trades") == [len(trades)]
+    assert said(tmp_path, *COUNTED) == [2, 1, 1, round(gone * gone_close, 2), recovery]
+    assert said(tmp_path, *AT_END) == [0, 0.0] and said(tmp_path, *OF_STOPPED) == [0.5, 60, 250]
+    assert read_table(tmp_path / "state" / "cash_ledger.csv") == [
+        {"date": last.isoformat(), "amount": f"{recovery:.2f}", "note": "write_off:GONE"}
+    ]
+    assert as_events(tables["events"]) == [
+        bt.Event(down, "BACK", "write_down", back, back, 0.0, back_close, "0.5"),
+        bt.Event(down, "GONE", "write_down", gone, gone, 0.0, gone_close, "0.5"),
+        bt.Event(last, "GONE", "write_off", gone, 0, recovery, gone_close, "0.5"),
+    ]
+
+
+@pytest.mark.parametrize("dates", [EVERY, MONDAYS], ids=["on run dates", "between two runs"])
+@pytest.mark.parametrize("down", [1, 3, 6])
+def test_at_other_thresholds_too_the_session_a_write_off_falls_on_is_the_last_a_share_can_be_back_on(
+    solo, make_settings, tmp_path, down, dates
+):
+    """AWAY last trades on session 19 and is back on session 27, the eighth after it. Its bonus went ex on 24.
+
+    Written off after eight sessions, it is back in time: the write-down ends, and the bonus reaches the
+    holding. Written off after seven, it is not: the holding went at the close of session 26, and the record
+    never reaches it.
+    """
+    settings = make_settings(cut_off_pct=0.9)
+    back = replayed(solo, settings, dates, tmp_path / "eight", bt.Stopped(0.5, down, 8))
+    gone = replayed(solo, settings, dates, tmp_path / "seven", bt.Stopped(0.5, down, 7))
+    shares, (_, close), (open_, _) = held_of(back, "AWAY", 20), printed_on(19, "AWAY"), printed_on(27, "AWAY")
+    assert shares > 0 and open_ == round(close * 0.6, 2)  # the open after the bonus is no price of the old count
+    recovery = round(shares * close * 0.5, 2)
+    written_down = closure(T(19 + down), "AWAY", "write_down", shares, T(19), close, down, close / 2, 0.0)
+    assert back["closures"] == [written_down, closure(T(27), "AWAY", "return", shares, T(19), close, 7, open_, 0.0)]
+    assert gone["closures"] == [
+        written_down,
+        closure(T(26), "AWAY", "write_off", shares, T(19), close, 7, close / 2, recovery),
+    ]
+
+    # up to the write-off the two replays are one, and it moves no equity: what the holding was marked at
+    # leaves the holdings and enters cash
+    ours, theirs = marks(gone), marks(back)
+    assert all(ours[name][n] == theirs[name][n] for name in ours for n in ours[name] if n < 26)
+    assert ours["equity"][26] == pytest.approx(theirs["equity"][26], abs=0.011)
+    assert ours["cash"][26] == pytest.approx(theirs["cash"][26] + recovery, abs=0.011)
+    assert ours["market_value"][26] == pytest.approx(theirs["market_value"][26] - recovery, abs=0.011)
+    assert ours["positions"][26] == theirs["positions"][26] - 1
+
+    # back in time, the bonus that went ex inside the halt takes effect at the open the share trades again on
+    kinds = [[e["kind"] for e in tables["events"] if e["symbol"] == "AWAY"] for tables in (back, gone)]
+    assert kinds[0][:2] == ["write_down", "count"] and set(kinds[0][2:]) <= {"fraction"}
+    (count,) = [e for e in back["events"] if (e["symbol"], e["kind"]) == ("AWAY", "count")]
+    assert (sessions_of([count]), int(count["shares_before"]), int(count["shares_after"])) == (
+        [27],
+        shares,
+        shares * 5 // 3,
+    )
+    # written off first, the record never reaches the holding: the replay has none to count, and none to sell
+    assert kinds[1] == ["write_down", "write_off"]
+    assert held_of(gone, "AWAY", 27) == shares
+    assert said(tmp_path / "eight", *COUNTED) == [1, 1, 0, 0.0, 0.0]
+    assert said(tmp_path / "seven", *COUNTED) == [1, 0, 1, round(shares * close, 2), recovery]
+    # the write-off stands. AWAY trades again on session 27 and is a candidate like any other: what the replay
+    # holds of it at the end, it bought after that
+    later = [t for t in gone["trades"] if t["symbol"] == "AWAY" and sessions_of([t])[0] >= 27]
+    assert later and (later[0]["side"], later[0]["reason"]) == ("BUY", "new_position")
+    ends = {row["symbol"]: int(row["qty"]) for row in gone["portfolio"]}.get("AWAY", 0)
+    assert ends == sum(int(t["qty"]) * (1 if t["side"] == "BUY" else -1) for t in later)
+
+
+def test_a_share_written_down_at_one_close_and_back_at_the_next_open_has_both_rows(solo, make_settings, tmp_path):
+    """AWAY is back on the eighth session: written down after seven, the write-down lasts one night."""
+    tables = replayed(solo, make_settings(cut_off_pct=0.9), EVERY, tmp_path, bt.Stopped(0.5, 7, 8))
+    shares, (_, close), (open_, _) = held_of(tables, "AWAY", 20), printed_on(19, "AWAY"), printed_on(27, "AWAY")
+    assert tables["closures"] == [
+        closure(T(26), "AWAY", "write_down", shares, T(19), close, 7, close / 2, 0.0),
+        closure(T(27), "AWAY", "return", shares, T(19), close, 7, open_, 0.0),
+    ]
+    assert said(tmp_path, *COUNTED, *AT_END) == [1, 1, 0, 0.0, 0.0, 0, 0.0]
+
+
+class Halted:
+    """A store as the close of a session asks it: the sessions each company trades on, and one link.
+
+    On session n a company opens at Rs 10.25 + n and closes a rupee and a half higher, under the symbol C
+    and its number. From the link's session the first company of the link is the second.
+    """
+
+    def __init__(self, traded: dict[int, tuple[int, ...]], link: tuple[int, int, int] | None = None) -> None:
+        self.traded, self.link = traded, link
+
+    def _linked(self, day: date) -> bool:
+        return self.link is not None and day >= LONG_DAYS[self.link[0]]
+
+    def sessions(self, day: date) -> list[date]:
+        return [one for one in LONG_DAYS if one <= day]
+
+    def heir(self, company: int, day: date) -> int:
+        return self.link[2] if self.link is not None and self._linked(day) and company == self.link[1] else company
+
+    def printed(self, company: int, day: date, *, last: int | None = None) -> list[nh.Candle]:
+        members = [company]
+        if self.link is not None and self._linked(day) and company == self.link[2]:
+            members.append(self.link[1])
+        rows = sorted((n, member) for member in members for n in self.traded[member] if LONG_DAYS[n] <= day)
+        candles = [
+            nh.Candle(LONG_DAYS[n], 10.25 + n, 11.75 + n, 10.25 + n, 11.75 + n, 5000.0, f"C{member}", "EQ")
+            for n, member in rows
+        ]
+        return candles if last is None else candles[-last:]
+
+
+def test_a_link_ends_a_write_down_whether_or_not_the_company_it_joins_trades_that_day():
+    stopped, day, held = bt.Stopped(0.5, 3, 20), LONG_DAYS[10], {1: 7}
+    # company 1 last trades on session 2 and is written down. On session 10 a link makes it company 2, which
+    # last traded on session 9: the write-down is over, at the last close of the company it has become
+    store = Halted({1: (0, 1, 2), 2: (5, 9)}, link=(10, 1, 2))
+    assert bt.returned(store, held, day, stopped) == [  # ty: ignore[invalid-argument-type]
+        bt.Closure(day, "C2", "return", 7, LONG_DAYS[2], 13.75, 7, 20.75, 0.0)
+    ]
+    # had company 2 traded on the link's session, at its open
+    store = Halted({1: (0, 1, 2), 2: (5, 9, 10)}, link=(10, 1, 2))
+    assert bt.returned(store, held, day, stopped) == [  # ty: ignore[invalid-argument-type]
+        bt.Closure(day, "C2", "return", 7, LONG_DAYS[2], 13.75, 7, 20.25, 0.0)
+    ]
+    # a company that has itself stopped for as long ends nothing: the holding is still written down, and at
+    # the close of the link's session it is marked at that company's last close
+    store = Halted({1: (0, 1, 2), 2: (5,)}, link=(10, 1, 2))
+    assert bt.returned(store, held, day, stopped) == []  # ty: ignore[invalid-argument-type]
+    mark = bt.account_mark(store, {2: 7}, 0.0, day, stopped)  # ty: ignore[invalid-argument-type]
+    assert mark.market_value == pytest.approx(7 * 16.75 / 2)
+    # and before the link's session nothing of company 2 is company 1's
+    assert bt.returned(store, held, LONG_DAYS[9], stopped) == []  # ty: ignore[invalid-argument-type]
+
+
+def test_what_a_write_off_pays_is_rounded_to_the_paisa():
+    store = Halted({1: (0, 1, 2)})  # last close Rs 13.75, written down to Rs 6.875: seven shares are Rs 48.125
+    stopped = bt.Stopped(0.5, 3, 20)
+    held, (row,) = bt.closed(store, {1: 7}, LONG_DAYS[22], stopped)  # ty: ignore[invalid-argument-type]
+    paid = round(7 * 6.875, 2)
+    assert held == {} and row == bt.Closure(LONG_DAYS[22], "C1", "write_off", 7, LONG_DAYS[2], 13.75, 20, 6.875, paid)
+    assert paid != 7 * 6.875 and abs(paid - 48.125) < 0.0051
+    # on the sessions between, one row at the close of the third, and nothing before it or after
+    rows = {n: bt.closed(store, {1: 7}, LONG_DAYS[n], stopped)[1] for n in range(3, 22)}  # ty: ignore[invalid-argument-type]
+    assert [n for n, made in rows.items() if made] == [5]
+    assert rows[5] == [bt.Closure(LONG_DAYS[5], "C1", "write_down", 7, LONG_DAYS[2], 13.75, 3, 6.875, 0.0)]
+
+
+def test_a_link_ends_a_write_down_as_a_trade_does_and_a_holding_written_off_before_it_is_not_carried(
+    trends, make_settings, tmp_path
+):
+    """LATEOLD last trades on session 9. On session 21, the twelfth after it, NSE's list makes it LATENEW."""
+    _, store = trends
+    settings = make_settings(cut_off_pct=0.9)
+    back = replayed(store, settings, EVERY, tmp_path / "twelve", bt.Stopped(0.5, 3, 12))
+    gone = replayed(store, settings, EVERY, tmp_path / "eleven", bt.Stopped(0.5, 3, 11))
+    shares, (_, close) = held_of(back, "LATEOLD", 10), printed_on(9, "LATEOLD")
+    assert shares > 0
+
+    def late(tables):
+        return [row for row in tables["closures"] if row["symbol"].startswith("LATE")]
+
+    down = closure(T(12), "LATEOLD", "write_down", shares, T(9), close, 3, close / 2, 0.0)
+    # on the link's session the holding is LATENEW's, which trades: the write-down is over, under the new name
+    new_open = printed_on(21, "LATENEW")[0]
+    assert late(back) == [down, closure(T(21), "LATENEW", "return", shares, T(9), close, 11, new_open, 0.0)]
+    written_off = closure(
+        T(20), "LATEOLD", "write_off", shares, T(9), close, 11, close / 2, round(shares * close / 2, 2)
+    )
+    assert late(gone) == [down, written_off]
+
+    def new(tables):  # LATENEW bought less LATENEW sold, and what the replay ends with
+        flow = [int(t["qty"]) * (1 if t["side"] == "BUY" else -1) for t in tables["trades"] if t["symbol"] == "LATENEW"]
+        return sum(flow), {row["symbol"]: int(row["qty"]) for row in tables["portfolio"]}.get("LATENEW", 0)
+
+    # the shares of the old name are LATENEW's from the link, unless the write-off took them first
+    flow, ends = new(back)
+    assert ends == flow + shares
+    flow, ends = new(gone)
+    assert ends == flow and flow > 0
+
+
+def test_a_holding_written_off_before_a_link_is_not_what_stops_the_replay_at_it(make_settings, tmp_path, monkeypatch):
+    """LATENEW has a bonus on session 17, and the link of session 21 cannot say what LATEOLD's shares became."""
+    store = linked(tmp_path / "files", monkeypatch, "a bonus", 17)
+    settings = make_settings(cut_off_pct=0.9)
+    with pytest.raises(ValueError) as stopped:  # still held on the link's session, written down
+        replayed(store, settings, TRENDS_DAYS[FIRST_RUN:24], tmp_path / "held", bt.Stopped(0.5, 3, 12))
+    assert str(stopped.value) == STOPPED
+    # written off at the close of session 20, it is not there to be carried, and the record never reaches it
+    tables = replayed(store, settings, TRENDS_DAYS[FIRST_RUN:24], tmp_path / "gone", bt.Stopped(0.5, 3, 11))
+    old = [(sessions_of([row]), row["kind"]) for row in tables["closures"] if row["symbol"] == "LATEOLD"]
+    assert old == [([12], "write_down"), ([20], "write_off")]
+    assert not [e for e in tables["events"] if e["symbol"].startswith("LATE") and e["kind"] == "count"]
+
+
+@pytest.mark.parametrize("recovery", [0.0, 0.5, 1.0])
+def test_a_stopped_holding_is_written_down_to_nothing_to_a_half_or_not_at_all(solo, make_settings, tmp_path, recovery):
+    """The plan's test: a recovery of 0, of a half and of 1. AWAY is written down after three sessions, off after 7."""
+    settings = make_settings(cut_off_pct=0.9)
+    plain = replayed(solo, settings, EVERY, tmp_path / "plain")  # at 60 sessions and 250 nothing here stops long enough
+    tables = replayed(solo, settings, EVERY, tmp_path / "soon", bt.Stopped(recovery, 3, 7))
+    shares, (_, close) = held_of(tables, "AWAY", 20), printed_on(19, "AWAY")
+    price, cash, lost = close * recovery, round(shares * close * recovery, 2), shares * close * (1 - recovery)
+    assert plain["closures"] == [] and said(tmp_path / "plain", *COUNTED, *AT_END) == [0, 0, 0, 0.0, 0.0, 0, 0.0]
+    assert tables["closures"] == [
+        closure(T(22), "AWAY", "write_down", shares, T(19), close, 3, price, 0.0),
+        closure(T(26), "AWAY", "write_off", shares, T(19), close, 7, price, cash),
+    ]
+
+    # the write-down takes the rest out of the account at the close of session 22, and moves no cash
+    ours, theirs = marks(tables), marks(plain)
+    assert all(ours[name][n] == theirs[name][n] for name in ours for n in ours[name] if n < 22)
+    assert ours["equity"][22] == pytest.approx(theirs["equity"][22] - lost, abs=0.011)
+    assert (ours["cash"][22], ours["positions"][22]) == (theirs["cash"][22], theirs["positions"][22])
+    # every step of the daily cash is a trade, a credit at an open or a write-off: the write-off's is its row
+    for n in range(FIRST_RUN + 1, len(TRENDS_DAYS)):
+        moved = sum(float(t["cash_delta"]) for t in tables["trades"] if sessions_of([t]) == [n])
+        moved += sum(float(e["cash"]) for e in tables["events"] if sessions_of([e]) == [n])
+        assert ours["cash"][n] == pytest.approx(ours["cash"][n - 1] + moved, abs=0.011), n
+    (event,) = [e for e in tables["events"] if e["kind"] == "write_off"]
+    assert (sessions_of([event]), event["symbol"], float(event["cash"]), event["factor"]) == (
+        [26],
+        "AWAY",
+        cash,
+        str(recovery),
+    )
+    # at nought the holding goes and no cash comes: the ledger has no row for it
+    booked = [row for row in read_table(tmp_path / "soon" / "state" / "cash_ledger.csv") if "AWAY" in row["note"]]
+    paid = [{"date": T(26).isoformat(), "amount": f"{cash:.2f}", "note": "write_off:AWAY"}]
+    assert booked == (paid if recovery else []) and (cash > 0) == (recovery > 0)
+    assert said(tmp_path / "soon", *COUNTED) == [1, 0, 1, round(shares * close, 2), cash]
+    assert said(tmp_path / "soon", *OF_STOPPED) == [recovery, 3, 7]
+    if recovery == 1.0:  # at its last close throughout: the marks are those of a replay that writes nothing down
+        assert all(ours[name][n] == pytest.approx(theirs[name][n], abs=0.011) for name in ours for n in range(22, 26))
+        assert ours["equity"][26] == pytest.approx(theirs["equity"][26], abs=0.011)
+
+
+def test_what_a_run_buys_after_a_write_down_is_sized_on_the_account_as_written_down(solo, make_settings, tmp_path):
+    """AWAY is written down at the close of session 22, and the run of session 25 resizes what else is held.
+
+    A size is a part of the run's own equity. So what the resize leaves of STEADY is as the account was
+    marked the evening before: less at a half than at a recovery of 1, and less again at nought.
+    """
+    settings = make_settings(cut_off_pct=0.9)
+    left, equity = {}, {}
+    for recovery in (None, 1.0, 0.5, 0.0):
+        stopped = bt.DEFAULT_STOPPED if recovery is None else bt.Stopped(recovery, 3, 30)
+        tables = replayed(solo, settings, TRENDS_DAYS[FIRST_RUN:26], tmp_path / str(recovery), stopped)
+        (resized,) = [t for t in tables["trades"] if t["symbol"] == "STEADY" and sessions_of([t]) == [25]]
+        assert resized["reason"] == "resize"
+        left[recovery] = {row["symbol"]: int(row["qty"]) for row in tables["portfolio"]}["STEADY"]
+        equity[recovery] = marks(tables)["equity"][24]
+    assert left[None] == left[1.0] and equity[None] == equity[1.0]  # at its last close, nothing is written down
+    assert left[0.0] < left[0.5] < left[1.0]
+    for recovery in (0.5, 0.0):
+        assert equity[recovery] < 0.97 * equity[1.0]
+        assert left[recovery] / left[1.0] == pytest.approx(equity[recovery] / equity[1.0], rel=0.003)
+
+
+SPENT: Lines = {
+    "INFY": TRENDS["INFY"],
+    # three that trend and are held at 28% of the account each. One of them stops after session 10
+    "HALTCO": Line(200, ((0, 10, 0.010),), ((0, "HALTCO", "EQ", "INE031T01011"),)),
+    "OTHER": Line(120, ((0, 34, 0.011),), ((0, "OTHER", "EQ", "INE032T01019"),)),
+    "THIRD": Line(90, ((0, 34, 0.009),), ((0, "THIRD", "EQ", "INE034T01015"),)),
+    # and one that first trades on session 14: on session 20 it has the six candles a ranking asks for
+    "NEWCO": Line(50, ((14, 34, 0.012),), ((0, "NEWCO", "EQ", "INE033T01017"),)),
+}
+
+
+def test_the_cash_of_a_write_off_can_be_spent_from_the_next_session(make_settings, tmp_path):
+    """HALTCO is written off at the close of session 19, and on session 20 NEWCO is wanted for the first time."""
+    serve_trends(tmp_path / "files", lines=SPENT, records={}, faces={})
+    store = trends_store(tmp_path / "files", changes=[])
+    settings = make_settings(cut_off_pct=0.9, max_weight=0.28, risk_factor=0.004)
+    dates = [T(n) for n in range(FIRST_RUN, 24)]
+    tables = replayed(store, settings, dates, tmp_path / "soon", bt.Stopped(0.5, 3, 9))
+    cash = marks(tables)["cash"]
+    (written_off,) = [row for row in tables["closures"] if row["kind"] == "write_off"]
+    recovery = float(written_off["cash"])
+    assert (sessions_of([written_off]), written_off["symbol"]) == ([19], "HALTCO") and recovery > 100_000
+    assert cash[19] == pytest.approx(cash[18] + recovery, abs=0.011)
+    # the purchase of session 20 costs more than the account had before the write-off, and fills whole: the
+    # cash came at a close, and nothing of it is unsettled the morning after
+    (bought,) = [t for t in tables["trades"] if t["symbol"] == "NEWCO"]
+    assert (sessions_of([bought]), bought["side"], bought["reason"]) == ([20], "BUY", "new_position")
+    assert cash[18] < -float(bought["cash_delta"]) < cash[19]
+    assert not [r for r in tables["refusals"] if r["symbol"] == "NEWCO"]
+    assert said(tmp_path / "soon", "refused_unsettled", "refused_no_cash") == [0, 0]
+    # with the share still held, written down, the same purchase finds too little cash
+    later = replayed(store, settings, dates, tmp_path / "later", bt.Stopped(0.5, 3, 30))
+    assert not [t for t in later["trades"] if t["symbol"] == "NEWCO"]
+    refused = [r for r in later["refusals"] if r["symbol"] == "NEWCO"]
+    assert sessions_of(refused) == [20, 21, 22, 23] and {r["refusal"] for r in refused} == {"no_cash"}
+
+
+def test_a_run_values_a_stopped_holding_as_the_close_before_it_marked_it(trends, make_context):
+    """The run's own equity sizes every position: it reads a write-down from the session after it, as the marks do.
+
+    AWAY last trades on session 19 at one price and its bonus goes ex on session 24. Written down to a
+    quarter after three sessions, the mark has it whole up to session 21 and at a quarter from 22; the run
+    of session 22 still reads it whole. The old count stays with the old close until the share trades again.
+    """
+    _, store = trends
+    stopped, shares, (_, close) = bt.Stopped(0.25, 3, 30), 300, printed_on(19, "AWAY")
+    company = files.named(store, "AWAY", T(19))
+    for n in range(20, 27):
+        ctx, broker = at_open(make_context, store, n, {"AWAY": shares}, stopped=stopped)
+        mark = bt.account_mark(store, {company: shares}, 0.0, T(n), stopped)
+        before = bt.account_mark(store, {company: shares}, 0.0, T(n - 1), stopped)
+        assert live_value(ctx) == pytest.approx(before.market_value), n
+        assert broker.price("AWAY") == pytest.approx(close * (1.0 if n <= 22 else 0.25)), n
+        assert mark.market_value == pytest.approx(shares * close * (1.0 if n < 22 else 0.25)), n
+        assert broker.prev_close("AWAY") == pytest.approx(close)  # what a refusal's row says it last closed at
+        assert bt.written_down(store, {company: shares}, T(n), stopped) == ({company: 0.25} if n > 22 else {})
+    # back on session 27: the bonus has made five shares of three, and they are at the market
+    ctx, broker = at_open(make_context, store, 27, {"AWAY": shares}, stopped=stopped)
+    assert broker.price("AWAY") == printed_on(27, "AWAY")[0]
+    assert live_value(ctx) == pytest.approx(500 * printed_on(27, "AWAY")[0])
+    assert bt.written_down(store, {company: 500}, T(27), stopped) == {}
+    # a replay of the cache writes nothing down: its broker quotes a share with no candle at its last close
+    plain = bt.ReplayBroker(bt.listed_on(store, ctx.settings, T(25), [company]).instruments, bt.StoreCandles(store))
+    plain._candles.as_of = plain.as_of = T(25)
+    assert plain.price("AWAY") == pytest.approx(close)
+
+
+def test_a_replay_that_ends_inside_a_halt_says_what_is_still_written_down(solo, make_settings, tmp_path):
+    settings, stopped = make_settings(cut_off_pct=0.9), bt.Stopped(0.5, 3, 7)
+    held = replayed(solo, settings, TRENDS_DAYS[FIRST_RUN:26], tmp_path / "held", stopped)  # ends on session 25
+    gone = replayed(solo, settings, TRENDS_DAYS[FIRST_RUN:27], tmp_path / "gone", stopped)  # and on session 26
+    shares, (_, close) = held_of(held, "AWAY", 20), printed_on(19, "AWAY")
+    # still held and written down at the last close: the loss is in the end equity, and no write-off made it final
+    assert said(tmp_path / "held", *COUNTED, *AT_END) == [1, 0, 0, 0.0, 0.0, 1, round(shares * close, 2)]
+    assert {row["symbol"]: int(row["qty"]) for row in held["portfolio"]}["AWAY"] == shares
+    # written off at the close of the last run date: the portfolio the replay ends with holds none of it
+    assert said(tmp_path / "gone", *COUNTED, *AT_END) == [
+        1,
+        0,
+        1,
+        round(shares * close, 2),
+        round(shares * close / 2, 2),
+        0,
+        0.0,
+    ]
+    assert "AWAY" not in {row["symbol"] for row in gone["portfolio"]}
+    assert len(gone["portfolio"]) == marks(gone)["positions"][26]  # and the last mark counts it out as well
+    # a replay that ends on the session of the write-down itself already holds it written down
+    replayed(solo, settings, TRENDS_DAYS[FIRST_RUN:23], tmp_path / "just", stopped)
+    assert said(tmp_path / "just", *COUNTED, *AT_END) == [1, 0, 0, 0.0, 0.0, 1, round(shares * close, 2)]
+    replayed(solo, settings, TRENDS_DAYS[FIRST_RUN:22], tmp_path / "not-yet", stopped)
+    assert said(tmp_path / "not-yet", *COUNTED, *AT_END) == [0, 0, 0, 0.0, 0.0, 0, 0.0]
+
+
+def test_a_recovery_is_from_nought_to_one_and_a_write_off_comes_after_a_write_down():
+    assert bt.Stopped(0.5, 60, 250) == bt.DEFAULT_STOPPED
+    for good in (bt.Stopped(0.0, 1, 2), bt.Stopped(1.0, 249, 250), bt.Stopped(0.5, 125, 500)):
+        assert good.write_down_after < good.write_off_after
+    for recovery in (-0.01, 1.01, float("nan")):
+        with pytest.raises(ValueError, match="a stopped holding recovers from 0 to 1"):
+            bt.Stopped(recovery)
+    # a share written off at the close it is written down at was never written down
+    for down, off in ((0, 250), (250, 250), (251, 250), (60, 60), (60, 1)):
+        with pytest.raises(ValueError, match="a stopped holding is written down after one session or more"):
+            bt.Stopped(0.5, down, off)
+
+
 # ── the command over a store ─────────────────────────────────────────────────
 
 SETS = [arg for name, value in SHORT.items() for arg in ("--set", f"{name}={value}")]  # the short windows, as options
@@ -1728,6 +2296,7 @@ WEDNESDAYS = [T(n) for n in (7, 12, 17, 22, 27, 32)]  # the run dates from the f
 TABLES = ("trades.csv", "refusals.csv", "equity_daily.csv", "equity.csv", "weekly.csv")
 EARLY = date(2021, 8, 2)  # further before the first run date than the widest window a run date reads
 MADE_FROM = ("source", "store", "store_to", "scheme_fall", "gaps")
+OF_STOPPED = ("stopped_recovery", "write_down_after", "write_off_after")
 
 
 @pytest.fixture
@@ -1812,6 +2381,7 @@ def test_each_weekday_replays_the_one_store_and_the_combined_summary_says_what_i
     each = [summary_of(settings, "two-mon", mondays), summary_of(settings, "two-wed")]
     for summary in (*each, combined):
         assert [summary[name] for name in MADE_FROM] == ["nse", store.name, T(34).isoformat(), 10.0, 0]
+        assert [summary[name] for name in OF_STOPPED] == [0.5, 60, 250]
     assert (combined["weekday"], combined["replays"]) == ("mon,wed", 2)
     assert combined["note"].startswith(each[0]["note"]) and each[0]["note"].startswith(bt.STORE_NOTE)
     assert all(not isinstance(value, (dict, list)) for value in combined.values())
@@ -1934,6 +2504,69 @@ def test_the_scheme_fall_is_the_stores_and_both_options_are_refused_over_the_cac
         assert not result(settings, "kite", [T(7)]).exists()
 
 
+def test_the_options_of_a_stopped_share_reach_a_replay_of_a_store_and_are_refused_over_the_cache(
+    trends, command, caplog
+):
+    files_dir, _ = trends
+    soon = ["--stopped-recovery", "0.25", "--write-down-after", "3", "--write-off-after", "7"]
+    status, settings = command(files_dir, "--label", "soon", *soon)
+    assert status == 0 and [summary_of(settings, "soon")[name] for name in OF_STOPPED] == [0.25, 3, 7]
+    closures = read_table(result(settings, "soon") / "closures.csv")
+    # on Wednesdays: both stop while they are held, and each is written off between two runs
+    assert [(sessions_of([row]), row["symbol"], row["kind"]) for row in closures] == [
+        ([12], "LATEOLD", "write_down"),
+        ([16], "LATEOLD", "write_off"),
+        ([22], "AWAY", "write_down"),
+        ([26], "AWAY", "write_off"),
+    ]
+    assert all(float(row["price"]) == pytest.approx(0.25 * float(row["last_close"])) for row in closures)
+    assert summary_of(settings, "soon")["write_offs"] == 2
+
+    # unless they are given, a share is written down to half after 60 sessions and off after 250; each alone
+    # moves only itself
+    one = ["--from", T(7).isoformat(), "--to", T(7).isoformat()]
+    for options, read_with in (
+        ([], [0.5, 60, 250]),
+        (["--stopped-recovery", "0"], [0.0, 60, 250]),
+        (["--stopped-recovery", "1"], [1.0, 60, 250]),
+        (["--write-down-after", "125"], [0.5, 125, 250]),
+        (["--write-off-after", "500"], [0.5, 60, 500]),
+        (["--write-down-after", "125", "--write-off-after", "500"], [0.5, 125, 500]),
+    ):
+        status, settings = command(files_dir, *one, "--label", "plain", *options)
+        assert status == 0 and [summary_of(settings, "plain", [T(7)])[name] for name in OF_STOPPED] == read_with
+        assert read_table(result(settings, "plain", [T(7)]) / "closures.csv") == []
+
+    # what cannot be is refused before anything is written
+    for options in (
+        ["--stopped-recovery", "1.5"],
+        ["--stopped-recovery", "-0.1"],
+        ["--stopped-recovery", "nan"],
+        ["--write-down-after", "0"],
+        ["--write-down-after", "250"],
+        ["--write-off-after", "60"],
+        ["--write-down-after", "7", "--write-off-after", "7"],
+    ):
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+            status, settings = command(files_dir, *one, "--label", "bad", *options)
+        assert status == 1 and "a stopped holding" in caplog.text, options
+        assert not result(settings, "bad", [T(7)]).exists()
+    for option, bad in (("--stopped-recovery", "half"), ("--write-down-after", "2.5"), ("--write-off-after", "")):
+        with pytest.raises(SystemExit):
+            command(files_dir, *one, "--label", "bad", option, bad)
+
+    # and each is of a store alone: the cache holds no company that stopped trading
+    for option in (["--stopped-recovery", "0.5"], ["--write-down-after", "60"], ["--write-off-after", "250"]):
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="stocks_on_the_move.backtest"):
+            status, settings = command(files_dir, *one, "--label", "kite", *option, source="kite")
+        assert status == 1 and "--stopped-recovery, --write-down-after and --write-off-after are of --source nse" in (
+            caplog.text
+        )
+        assert not result(settings, "kite", [T(7)]).exists()
+
+
 def test_the_command_says_what_stops_it_before_it_writes_anything(trends, command, tmp_path, caplog):
     files_dir, _ = trends
     one = ["--from", T(7).isoformat(), "--to", T(7).isoformat(), "--label", "x"]
@@ -2010,6 +2643,9 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
         "store": "b750fa22c18c" + "0" * 52,
         "store_to": "2022-02-18",
         "scheme_fall": 10.0,
+        "stopped_recovery": 0.5,
+        "write_down_after": 60,
+        "write_off_after": 250,
         "gaps": 0,
         "refused_no_cash": 2,
         "refused_unsettled": 1,
@@ -2017,15 +2653,23 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
         "received_fractions": 94390.84,
         "received_rights": 3979.41,
         "received_schemes": 41303.04,
+        "received_recoveries": 48361.26,
+        "write_downs": 3,
+        "write_downs_ended": 1,
+        "write_offs": 2,
+        "written_off": 96722.52,
+        "written_down_at_end": 1,
+        "written_down_at_end_value": 1250.0,
     }
     old = {"label": "old", "from": "2021-01-06", "to": "2026-09-09", "weeks": 296, "cagr": 0.21}  # before ADR-038
 
     # a summary written after ADR-038 and before this one names no source: it is of the cache, and says how it was made
     assert bt.made_how(kite)["source"] == bt.made_how(old)["source"] == "kite"
     assert bt.made_differently([kite, {**kite, "source": "kite"}]) == []
-    assert bt.made_differently([kite, nse]) == ["source", "store", "scheme_fall"]
+    assert bt.made_differently([kite, nse]) == ["source", "store", "scheme_fall", *OF_STOPPED]
     line = bt.differently_line([kite, nse])
-    assert line is not None and "differ in source, store, scheme_fall." in line and "before ADR-038" not in line
+    assert line is not None and "before ADR-038" not in line
+    assert "differ in source, store, scheme_fall, stopped_recovery, write_down_after, write_off_after." in line
     line = bt.differently_line([old, nse])
     assert line is not None and "measured_from, source" in line and "before ADR-038" in line
     # two replays of stores are made alike when the store and the scheme fall are the same
@@ -2033,20 +2677,40 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
     assert bt.made_differently([nse, {**nse, "store": "f" * 64}]) == ["store"]
     assert bt.made_differently([nse, {**nse, "scheme_fall": "off"}]) == ["scheme_fall"]
     assert bt.made_differently([nse, {**nse, "scheme_fall": 3.0}]) == ["scheme_fall"]
+    # nor when a share that stopped was written down to another part of its last close, or after other sessions
+    assert bt.made_differently([nse, {**nse, "stopped_recovery": 0.0}]) == ["stopped_recovery"]
+    assert bt.made_differently([nse, {**nse, "stopped_recovery": 1.0}]) == ["stopped_recovery"]
+    slower = {**nse, "write_down_after": 125, "write_off_after": 500}
+    assert bt.made_differently([nse, slower]) == ["write_down_after", "write_off_after"]
+    # a summary of a store written before a stopped share was written down says none of the three: it was
+    # made otherwise, with the share at its last close for good
+    before = {name: value for name, value in nse.items() if name not in OF_STOPPED}
+    assert bt.made_differently([nse, before]) == list(OF_STOPPED)
+    assert bt.made_differently([before, {**before, "label": "again"}]) == []
 
     rows = {r.split()[0]: r.split()[1:] for r in bt.compare_table([kite, nse]).splitlines()[1:]}
     assert rows["source"] == ["kite", "nse"] and rows["store"] == ["-", "b750fa22c18c"]
     assert rows["store_to"] == ["-", "2022-02-18"] and rows["scheme_fall"] == ["-", "10.0000"]
     assert rows["gaps"] == ["-", "0"] and list(rows).index("source") < list(rows).index("cagr")
+    assert rows["stopped_recovery"] == ["-", "0.5000"]
+    assert rows["write_down_after"] == ["-", "60"] and rows["write_off_after"] == ["-", "250"]
+    made_from = [list(rows).index(name) for name in ("source", "store", "scheme_fall", *OF_STOPPED, "gaps", "cagr")]
+    assert made_from == sorted(made_from)
     # what the walk between two runs did to the store's account, after the orders that were refused
     assert rows["refused_unsettled"] == ["-", "1"] and rows["count_changes"] == ["-", "4"]
     assert rows["received_fractions"] == ["-", "94390.8400"]
     assert rows["received_rights"] == ["-", "3979.4100"] and rows["received_schemes"] == ["-", "41303.0400"]
+    # and what the close of a session booked for a share that had stopped
+    assert rows["received_recoveries"] == ["-", "48361.2600"] and rows["written_off"] == ["-", "96722.5200"]
+    assert (rows["write_downs"], rows["write_downs_ended"], rows["write_offs"]) == (["-", "3"], ["-", "1"], ["-", "2"])
+    assert rows["written_down_at_end"] == ["-", "1"] and rows["written_down_at_end_value"] == ["-", "1250.0000"]
     account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
-    order = [list(rows).index(name) for name in (*account, "received_rights", "received_schemes")]
+    account += ("received_rights", "received_schemes", "received_recoveries", *COUNTED[:4], *AT_END)
+    order = [list(rows).index(name) for name in account]
     assert order == sorted(order)
     alone = {r.split()[0]: r.split()[1:] for r in bt.compare_table([kite, old]).splitlines()[1:]}
-    assert alone["source"] == ["kite", "kite"] and not alone.keys() & {"store", "store_to", "scheme_fall", "gaps"}
+    of_a_store = {"store", "store_to", "scheme_fall", "gaps", *OF_STOPPED, *COUNTED, *AT_END}
+    assert alone["source"] == ["kite", "kite"] and not alone.keys() & of_a_store
 
     # each summary is printed under its own note: a replay of a store is not read under the cache's caveat
     assert bt.notes([kite, {**kite, "label": "again"}]) == [kite["note"]]

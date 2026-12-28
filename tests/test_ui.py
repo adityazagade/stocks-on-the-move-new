@@ -467,6 +467,9 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "store": "b750fa22c18c" + "0" * 52,
         "store_to": "2026-12-24",
         "scheme_fall": 10.0,
+        "stopped_recovery": 0.5,
+        "write_down_after": 60,
+        "write_off_after": 250,
         "gaps": 1,
         "gap_days": "2024-04-06",
         "refused_no_cash": 0,
@@ -475,6 +478,13 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "received_fractions": 1204.5,
         "received_rights": 310.25,
         "received_schemes": 88000.0,
+        "received_recoveries": 4100.75,
+        "write_downs": 9,
+        "write_downs_ended": 4,
+        "write_offs": 3,
+        "written_off": 8201.5,
+        "written_down_at_end": 2,
+        "written_down_at_end_value": 1500.25,
         "a_later_field": 7,  # one the console does not know: listed after those it does
     }
     names = {}
@@ -487,32 +497,47 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
 
     html = client.get("/research", params={"select": list(names.values())}).text
     # the two say how they were made, so nothing here was written before ADR-038: what differs is the source
-    assert "differ in source, store, scheme_fall." in html and "before ADR-038" not in html
+    differ = "differ in source, store, scheme_fall, stopped_recovery, write_down_after, write_off_after."
+    assert differ in html and "before ADR-038" not in html
     assert "Read first (files):" in html and "Not a result yet" in html and "Read first (cache):" in html
     assert re.search(r"<th>source</th><td[^>]*>nse</td><td[^>]*>kite</td>", html)
     assert re.search(r"<th>store</th><td[^>]*>b750fa22c18c0+</td><td[^>]*></td>", html)
     assert re.search(r"<th>scheme_fall</th><td[^>]*>10.0</td><td[^>]*></td>", html)
     assert re.search(r"<th>gap_days</th><td[^>]*>2024-04-06</td><td[^>]*></td>", html)
-    order = [html.index(f"<th>{name}</th>") for name in ("measured_from", "source", "store", "gaps", "start_equity")]
+    # and what a share that stopped trading was written down to, and when (ADR-039)
+    assert re.search(r"<th>stopped_recovery</th><td[^>]*>0.5</td><td[^>]*></td>", html)
+    assert re.search(r"<th>write_down_after</th><td[^>]*>60</td><td[^>]*></td>", html)
+    assert re.search(r"<th>write_off_after</th><td[^>]*>250</td><td[^>]*></td>", html)
+    of_stopped = ("stopped_recovery", "write_down_after", "write_off_after")
+    made_from = ("measured_from", "source", "store", "scheme_fall", *of_stopped, "gaps", "start_equity")
+    order = [html.index(f"<th>{name}</th>") for name in made_from]
     assert order == sorted(order)  # what it was made from, beside how
-    assert all(html.count(f"<th>{name}</th>") == 1 for name in ("source", "store", "gaps", "gap_days"))  # and once
+    once = ("source", "store", "gaps", "gap_days", *of_stopped)
+    assert all(html.count(f"<th>{name}</th>") == 1 for name in once)  # and once
     # what the walk between two runs did to the store's account (ADR-039), after the orders that were refused
     assert re.search(r"<th>count_changes</th><td[^>]*>31</td><td[^>]*></td>", html)
     assert re.search(r"<th>received_fractions</th><td[^>]*>1204.5</td><td[^>]*></td>", html)
     assert re.search(r"<th>received_rights</th><td[^>]*>310.25</td><td[^>]*></td>", html)
     assert re.search(r"<th>received_schemes</th><td[^>]*>88000.0</td><td[^>]*></td>", html)
+    # and what the close of a session booked for a share that had stopped
+    assert re.search(r"<th>received_recoveries</th><td[^>]*>4100.75</td><td[^>]*></td>", html)
+    assert re.search(r"<th>write_downs_ended</th><td[^>]*>4</td><td[^>]*></td>", html)
+    assert re.search(r"<th>written_off</th><td[^>]*>8201.5</td><td[^>]*></td>", html)
+    assert re.search(r"<th>written_down_at_end_value</th><td[^>]*>1500.25</td><td[^>]*></td>", html)
     account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
-    account += ("received_rights", "received_schemes", "a_later_field")
+    account += ("received_rights", "received_schemes", "received_recoveries", "write_downs", "write_downs_ended")
+    account += ("write_offs", "written_off", "written_down_at_end", "written_down_at_end_value", "a_later_field")
     order = [html.index(f"<th>{name}</th>") for name in account]
     assert order == sorted(order) and all(html.count(f"<th>{name}</th>") == 1 for name in account)
 
     old = client.get("/research").text  # with the two written before ADR-038, which name nothing
-    assert "differ in fill, locked, slippage, measured_from, source, store, scheme_fall." in old
+    assert f"differ in fill, locked, slippage, measured_from, {differ.removeprefix('differ in ')}" in old
     assert "before ADR-038" in old
     assert re.search(r"<th>source</th><td[^>]*>nse</td>(<td[^>]*>kite</td>){3}", old)
     alone = client.get("/research", params={"select": names["cache"]}).text
     assert "Not made the same way" not in alone and re.search(r"<th>source</th><td[^>]*>kite</td>", alone)
     assert "<th>store</th>" not in alone and "<th>gaps</th>" not in alone  # no summary on the page has them
+    assert "<th>stopped_recovery</th>" not in alone and "<th>write_offs</th>" not in alone
     page = client.get(f"/research/{names['files']}").text
     assert "Read first:</strong> Not a result yet" in page and "<dt>store_to</dt><dd>2026-12-24</dd>" in page
 

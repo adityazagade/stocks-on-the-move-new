@@ -22,11 +22,21 @@ MADE_FIELDS: dict[str, Any] = {
     "measured_from": "first_mark",
 }
 # What a summary was made from (ADR-039), and what one that names no source is read as: a replay of the Kite cache.
-SOURCE_FIELDS: dict[str, Any] = {"source": "kite", "store": None, "scheme_fall": None}
+SOURCE_FIELDS: dict[str, Any] = {
+    "source": "kite",
+    "store": None,
+    "scheme_fall": None,
+    "stopped_recovery": None,
+    "write_down_after": None,
+    "write_off_after": None,
+}
 STORE_FIELDS = [  # what a replay of a store says of it, shown below ``source`` when a summary on the page has them
     "store",
     "store_to",
     "scheme_fall",
+    "stopped_recovery",
+    "write_down_after",
+    "write_off_after",
     "gaps",
     "gap_days",
 ]
@@ -68,6 +78,13 @@ LATER_FIELDS = [  # ADR-038's, then a store's account (ADR-039), in this order w
     "received_fractions",
     "received_rights",
     "received_schemes",
+    "received_recoveries",
+    "write_downs",
+    "write_downs_ended",
+    "write_offs",
+    "written_off",
+    "written_down_at_end",
+    "written_down_at_end_value",
 ]
 
 

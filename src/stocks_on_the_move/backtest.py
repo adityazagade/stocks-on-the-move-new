@@ -31,7 +31,12 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   every session: a holding's share count follows a split, a consolidation
   and a bonus at the open of the session it takes effect, the part of a new
   share is paid in cash, and so is what a rights issue or a demerger took
-  out of the price. ``events.csv`` lists each.
+  out of the price. ``events.csv`` lists each. A holding whose company stops
+  trading is written down at the close of its 60th session without a trade,
+  to its last close times ``--stopped-recovery``, and written off at the
+  close of the 250th, when that value enters cash; ``--write-down-after`` and
+  ``--write-off-after`` move the two. One that trades again on or before the
+  250th is marked at the market from that open. ``closures.csv`` lists each.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
@@ -90,12 +95,13 @@ INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
 # What a replay over a store of NSE's daily files says until the account between two runs is built whole
-# (ADR-039, step 6): what its first two parts do, and what is still missing.
+# (ADR-039, step 6): what its first three parts do, and what is still missing.
 STORE_NOTE = (
     "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
     "before it. A holding's share count follows a split, a consolidation and a bonus, and it is paid in cash "
-    "what a rights issue or a demerger took out of its price. A share that stops trading is still held at its "
-    "last close for good. Quote no figure of this summary."
+    "what a rights issue or a demerger took out of its price. A share that stops trading is written down and "
+    "then written off at a recovery that is an assumption, not a measurement. The holdings held through an "
+    "action that NSE's records did not establish are not counted yet. Quote no figure of this summary."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
@@ -571,14 +577,24 @@ class ReplayBroker:
     decision, or at its close when ``fill`` says so. A name with no candle on
     the run date is quoted at its last close before it, so that a holding
     keeps its value in the equity a size is a fraction of; ``ReplayExecutor``
-    refuses an order in it, since nothing traded that day to fill it.
+    refuses an order in it, since nothing traded that day to fill it. Over a
+    store, a holding that has been written down is quoted at that close times
+    ``written_down``'s factor for it, as its marks are (ADR-039).
     """
 
-    def __init__(self, instruments: Sequence[Instrument], candles: Candles, fill: FillAt = "open") -> None:
+    def __init__(
+        self,
+        instruments: Sequence[Instrument],
+        candles: Candles,
+        fill: FillAt = "open",
+        written_down: Mapping[int, float] | None = None,
+    ) -> None:
         self._instruments = list(instruments)
         self._candles = candles
         self._token_of = {f"{i.exchange}:{i.tradingsymbol}": i.token for i in instruments}
         self._fill = fill
+        # by token, which over a store is the company: what the last close of a holding written down is times
+        self._written_down = dict(written_down or {})
         self.as_of: date | None = None
 
     def instruments(self, exchange: str) -> list[Instrument]:
@@ -593,9 +609,12 @@ class ReplayBroker:
             if token is None:
                 continue
             bar = self._candles.bar_on(token, self.as_of)
-            price = (
-                self._candles.close_before(token, self.as_of) if bar is None else bar[0 if self._fill == "open" else 3]
-            )
+            if bar is not None:
+                price = bar[0 if self._fill == "open" else 3]
+            else:
+                price = self._candles.close_before(token, self.as_of)
+                if price is not None:
+                    price *= self._written_down.get(token, 1.0)
             if price is not None:
                 out[key] = price
         return out
@@ -960,26 +979,219 @@ def credit(ledger: Path, events: Iterable[Event]) -> float:
     return total
 
 
-def account_mark(store: nse_history.Store, held: Mapping[int, int], cash: float, day: date) -> DayMark:
-    """The account at a session's close over a store: each company held at its close as printed, or its last."""
+@dataclass(frozen=True)
+class Stopped:
+    """What a replay over a store does with a holding whose company stops trading (ADR-039).
+
+    Both thresholds count the sessions that have passed without a trade since the company's last
+    candle, and both act at a close. At the close of ``write_down_after`` the holding is marked at its
+    last close times ``recovery``: it stays in the portfolio, no cash moves, and it is marked at the
+    market again from the session it next trades on. At the close of ``write_off_after`` it leaves the
+    portfolio for good and that value enters cash. The recovery is an assumption: 0 and 1 bound it.
+    """
+
+    recovery: float = 0.5
+    write_down_after: int = 60
+    write_off_after: int = 250
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.recovery <= 1:
+            raise ValueError(f"a stopped holding recovers from 0 to 1 of its last close, not {self.recovery}")
+        if not 1 <= self.write_down_after < self.write_off_after:
+            raise ValueError(
+                f"a stopped holding is written down after one session or more and written off after more than "
+                f"that: not after {self.write_down_after} and {self.write_off_after}"
+            )
+
+
+DEFAULT_STOPPED = Stopped()
+CLOSURE_COLUMNS = ["date", "symbol", "kind", "shares", "last_session", "last_close", "sessions", "price", "cash"]
+
+
+@dataclass(frozen=True)
+class Closure:
+    """What the replay booked for a holding whose company stopped trading: a row of ``closures.csv``.
+
+    ``write_down`` is at the close of a session: from there the holding is marked at ``price``, its
+    last close times the recovery. It is still held, and ``cash`` is nought. ``return`` is at the
+    open of a session on which a holding that was written down is no longer one: its company trades
+    again, or a link has made it one with a company that has traded since. The write-down is over,
+    and ``price`` is what a share is quoted at that morning, as printed: its open, or the last
+    close of the company it has become. An action that waited inside the halt takes effect at that
+    open and has its own row in ``events.csv``, so the price is then of another count than
+    ``shares``. ``write_off`` is at the close of a session: the holding leaves the portfolio and
+    ``cash``, its shares at ``price``, enters the cash ledger.
+
+    ``shares`` is what was held when the share stopped. ``last_session`` and ``last_close`` are
+    the company's last candle before the halt, as printed, and ``sessions`` the sessions that had
+    passed without a trade.
+    """
+
+    date: date
+    symbol: str
+    kind: str
+    shares: int
+    last_session: date
+    last_close: float
+    sessions: int
+    price: float
+    cash: float
+
+
+def idle(store: nse_history.Store, company: int, sessions: Sequence[date]) -> tuple[int, nse_history.Candle]:
+    """How many of the sessions, which end on a day, have passed since a company last traded; and that candle."""
+    last = store.printed(company, sessions[-1], last=1)
+    if not last:
+        raise nse_history.NotHeld(f"company {company} has not traded by {sessions[-1]}")
+    return len(sessions) - bisect.bisect_right(sessions, last[-1].day), last[-1]
+
+
+def returned(store: nse_history.Store, held: Mapping[int, int], day: date, stopped: Stopped) -> list[Closure]:
+    """The holdings whose write-down is over at a session's open: written down at the last close, and not now.
+
+    ``held`` is as the session before left it, so a holding is under the company it was written down
+    as, with the shares it had. Its company trades on this session, or a link has made it one with a
+    company that has traded since. Nothing of the session is read but its open.
+    """
+    upto = store.sessions(day)
+    rows: list[Closure] = []
+    for company, qty in held.items():
+        was, last = idle(store, company, upto[:-1])
+        if was < stopped.write_down_after:
+            continue
+        now, back = idle(store, store.heir(company, day), upto)
+        if now >= stopped.write_down_after:
+            continue
+        price = back.open if back.day == day else back.close
+        name = listed_name(back.symbol, back.series)
+        rows.append(Closure(day, name, "return", qty, last.day, last.close, was, price, 0.0))
+    return rows
+
+
+def written_down(store: nse_history.Store, held: Mapping[int, int], day: date, stopped: Stopped) -> dict[int, float]:
+    """The holdings a run of a session values written down, each with what its last close is times.
+
+    A write-down acts at a close, so the run of the session it falls on still reads the last close
+    whole: only a holding written down at an earlier close is here.
+    """
+    upto = store.sessions(day)
+    return {company: stopped.recovery for company in held if idle(store, company, upto)[0] > stopped.write_down_after}
+
+
+def closed(
+    store: nse_history.Store, held: Mapping[int, int], day: date, stopped: Stopped
+) -> tuple[dict[int, int], list[Closure]]:
+    """The holdings after a session's close, and what that close booked for those whose company has stopped.
+
+    "A share that stops trading" (ADR-039). The close of the session on which a company held has
+    gone ``write_down_after`` sessions without a trade writes the holding down: it stays, and is
+    marked lower from here. The close of the session on which it has gone ``write_off_after`` writes
+    it off: it leaves, and its shares at the written-down close are cash. A company that trades on
+    that session has gone none, so trading that resumes on the last session is in time.
+
+    The count is read from the store on each call, from the company's last candle up to the day.
+    Nothing is kept from one session to the next that could say otherwise.
+    """
+    upto = store.sessions(day)
+    now, rows = dict(held), []
+    for company, qty in held.items():
+        sessions, last = idle(store, company, upto)
+        name, price = listed_name(last.symbol, last.series), last.close * stopped.recovery
+        if sessions >= stopped.write_off_after:
+            rows.append(
+                Closure(day, name, "write_off", qty, last.day, last.close, sessions, price, round(qty * price, 2))
+            )
+            del now[company]
+        elif sessions == stopped.write_down_after:
+            rows.append(Closure(day, name, "write_down", qty, last.day, last.close, sessions, price, 0.0))
+    return now, rows
+
+
+def closure_events(closures: Iterable[Closure], stopped: Stopped) -> list[Event]:
+    """The write-downs and the write-offs as rows of ``events.csv``: the factor is the recovery."""
+    return [
+        Event(
+            row.date,
+            row.symbol,
+            row.kind,
+            row.shares,
+            0 if row.kind == "write_off" else row.shares,
+            row.cash,
+            row.last_close,
+            str(stopped.recovery),
+        )
+        for row in closures
+        if row.kind != "return"
+    ]
+
+
+def account_mark(
+    store: nse_history.Store, held: Mapping[int, int], cash: float, day: date, stopped: Stopped = DEFAULT_STOPPED
+) -> DayMark:
+    """The account at a session's close over a store: each company held at its close as printed, or its last.
+
+    A holding whose company has not traded for ``write_down_after`` sessions or more is at that last
+    close times the recovery.
+    """
+    upto = store.sessions(day)
     values = []
     for company, qty in held.items():
-        last = store.printed(company, day, last=1)
-        if not last:
-            raise nse_history.NotHeld(f"company {company} has not traded by {day}")
-        values.append((listed_name(last[-1].symbol, last[-1].series), qty * last[-1].close))
+        sessions, last = idle(store, company, upto)
+        price = last.close * (stopped.recovery if sessions >= stopped.write_down_after else 1.0)
+        values.append((listed_name(last.symbol, last.series), qty * price))
     return mark_of(day, values, cash)
 
 
-def account_fields(events: Sequence[Event], refusals: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """What the walk between runs did to a replay's account, as fields of its summary (ADR-039)."""
+def account_fields(
+    events: Sequence[Event],
+    refusals: Sequence[dict[str, Any]],
+    closures: Sequence[Closure] = (),
+    left_down: Sequence[tuple[int, float]] = (),
+) -> dict[str, Any]:
+    """What the walk between runs did to a replay's account, as fields of its summary (ADR-039).
+
+    The cash received other than from a sale, by kind; ``received_recoveries`` is what the write-offs
+    brought. ``written_off`` is what the holdings written off were worth at their last close, so the
+    loss a write-off made final is that less the recoveries. A write-down that ended in a return to
+    trading is in neither: it is counted, and its loss went when the share was at the market again.
+    ``left_down`` is the holdings still written down at the last close, each as its shares and its
+    last close: a loss the end equity holds and no write-off has made final.
+    """
+
+    def received(kind: str) -> float:
+        return round(sum((event.cash for event in events if event.kind == kind), 0.0), 2)
+
+    def count(kind: str) -> int:
+        return sum(1 for row in closures if row.kind == kind)
+
+    gone = [row for row in closures if row.kind == "write_off"]
     return {
         "count_changes": sum(1 for event in events if event.kind == "count"),
-        "received_fractions": round(sum((event.cash for event in events if event.kind == "fraction"), 0.0), 2),
-        "received_rights": round(sum((event.cash for event in events if event.kind == "rights"), 0.0), 2),
-        "received_schemes": round(sum((event.cash for event in events if event.kind == "scheme"), 0.0), 2),
+        "received_fractions": received("fraction"),
+        "received_rights": received("rights"),
+        "received_schemes": received("scheme"),
+        "received_recoveries": received("write_off"),
         "refused_unsettled": sum(1 for r in refusals if r["refusal"] == "unsettled"),
+        "write_downs": count("write_down"),
+        "write_downs_ended": count("return"),
+        "write_offs": len(gone),
+        "written_off": round(sum((row.shares * row.last_close for row in gone), 0.0), 2),
+        "written_down_at_end": len(left_down),
+        "written_down_at_end_value": round(sum((shares * close for shares, close in left_down), 0.0), 2),
     }
+
+
+def still_down(
+    store: nse_history.Store, held: Mapping[int, int], day: date, stopped: Stopped
+) -> list[tuple[int, float]]:
+    """The holdings written down at a session's close, each as its shares and its last close."""
+    upto = store.sessions(day)
+    down = []
+    for company, qty in held.items():
+        sessions, last = idle(store, company, upto)
+        if sessions >= stopped.write_down_after:
+            down.append((qty, last.close))
+    return down
 
 
 def sessions(bt: Backtest) -> list[date]:
@@ -1009,6 +1221,7 @@ class Backtest:
     # instruments and universe, and ``instruments`` holds the regime index alone.
     store: nse_history.Store | None = None
     allow_gaps: bool = False  # over a store: replay a range that holds a day that is neither a session nor a holiday
+    stopped: Stopped = DEFAULT_STOPPED  # over a store: when a holding that stops trading is written down, and off
 
 
 def over_store(
@@ -1140,7 +1353,7 @@ def gaps_in(bt: Backtest) -> list[date]:
 
 
 def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
-    """Replay every run date, write the seven output files, return the summary.
+    """Replay every run date, write the seven output files and a store's two, return the summary.
 
     The account is marked at every session's close from the first run date to the last; the weekly
     files hold the marks of the run dates. A replay that would start with no cash raises before it
@@ -1166,18 +1379,23 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     days = sessions(bt)
     held: dict[int, int] = {}  # over a store, the shares held of each company: a name is only a run date's
     events: list[Event] = []  # over a store, what the walk between runs did to the account
+    closures: list[Closure] = []  # and what it booked for the holdings whose company stopped trading
+    ledger = state / "cash_ledger.csv"
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
         listed = None
         unsettled = 0.0
         if bt.store is not None:
             # what takes effect at this open comes first: the run sees the new count, and the cash in its equity
+            closures.extend(returned(bt.store, held, d, bt.stopped))
             held, made = opened(bt.store, held, d)
-            unsettled = credit(state / "cash_ledger.csv", made)
+            unsettled = credit(ledger, made)
             events.extend(made)
-            # then the date's own instruments, and the holdings under the names it knows them by
+            # then the date's own instruments, and the holdings under the names it knows them by. One written
+            # down at an earlier close is quoted as it is marked
             listed = listed_on(bt.store, bt.settings, d, held)
-            broker = ReplayBroker(listed.instruments, bt.candles, conventions.fill)
+            lower = written_down(bt.store, held, d, bt.stopped)
+            broker = ReplayBroker(listed.instruments, bt.candles, conventions.fill, lower)
             universe = StaticUniverse(listed.universe)
             with quiet():
                 write_portfolio(str(state / "portfolio.csv"), named_holdings(bt.store, listed, held, d))
@@ -1209,14 +1427,25 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             marks = day_marks(broker, pf.positions, pf.cash, [day for day in days if d <= day < until])
         else:
             # Over a store the account can change on any session. Each one up to the next run date is walked:
-            # what takes effect at its open, then its mark. The cash is in the ledger for the next run to read.
+            # what takes effect at its open, what its close books for a holding that has stopped trading, then
+            # its mark. The cash is in the ledger for the next run to read.
             held, cash_now = companies_held(listed, pf.positions), pf.cash
-            marks = [account_mark(bt.store, held, cash_now, d)]
-            for day in (day for day in days if d < day < until):
-                held, made = opened(bt.store, held, day)
-                cash_now += credit(state / "cash_ledger.csv", made)
+            marks = []
+            for day in (day for day in days if d <= day < until):
+                if day > d:  # the run date's own open came before its run
+                    closures.extend(returned(bt.store, held, day, bt.stopped))
+                    held, made = opened(bt.store, held, day)
+                    cash_now += credit(ledger, made)
+                    events.extend(made)
+                held, shut = closed(bt.store, held, day, bt.stopped)
+                made = closure_events(shut, bt.stopped)
+                cash_now += credit(ledger, made)  # after the day's run: the next session's can spend it
+                closures.extend(shut)
                 events.extend(made)
-                marks.append(account_mark(bt.store, held, cash_now, day))
+                marks.append(account_mark(bt.store, held, cash_now, day, bt.stopped))
+                if day == d and any(row.kind == "write_off" for row in shut):
+                    with quiet():  # the file the run left still holds what its own close wrote off
+                        write_portfolio(str(state / "portfolio.csv"), named_holdings(bt.store, listed, held, d))
         daily.extend(marks)
         today = marks[0]  # the run date's own close, whatever the fill: the weekly files keep it
         filled = [(intent, fill) for intent, fill in pf.intents if fill is not None and fill.filled > 0]
@@ -1268,7 +1497,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     summary.update(made_with(bt))
     summary.update(refusal_counts(refusals))
     if bt.store is not None:
-        summary.update(account_fields(events, refusals))
+        left = still_down(bt.store, held, bt.dates[-1], bt.stopped)
+        summary.update(account_fields(events, refusals, closures, left))
     for name in bt.benchmarks:
         summary.update(benchmark_fields(bt, name, days))
     _write_table(out_dir / "equity.csv", EQUITY_COLUMNS, [dataclasses.asdict(w) for w in weeks])
@@ -1281,9 +1511,11 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     _write_table(out_dir / "trades.csv", ["date", *TRADE_COLUMNS, "reason"], trades)
     _write_table(out_dir / "refusals.csv", REFUSAL_COLUMNS, refusals)
     if bt.store is None:
-        (out_dir / "events.csv").unlink(missing_ok=True)  # a replay of the cache has none, and keeps no other's
+        for name in ("events.csv", "closures.csv"):
+            (out_dir / name).unlink(missing_ok=True)  # a replay of the cache has neither, and keeps no other's
     else:
         _write_table(out_dir / "events.csv", EVENT_COLUMNS, [dataclasses.asdict(event) for event in events])
+        _write_table(out_dir / "closures.csv", CLOSURE_COLUMNS, [dataclasses.asdict(row) for row in closures])
     (out_dir / "params.json").write_text(
         json.dumps(
             {
@@ -1314,7 +1546,8 @@ def made_with(bt: Backtest) -> dict[str, Any]:
 
     And what it was made from (ADR-039): the Kite cache, or a store of NSE's daily files. A store is
     named by the digest of its manifest, with the last session it holds, the scheme fall its candles
-    were read with, and the days of the replay's range that were neither a session nor a holiday.
+    were read with, what a holding that stopped trading was written down to and when, and the days of
+    the replay's range that were neither a session nor a holiday.
     """
     c = bt.conventions
     made: dict[str, Any] = {
@@ -1332,6 +1565,9 @@ def made_with(bt: Backtest) -> dict[str, Any]:
         made["store"] = bt.store.name
         made["store_to"] = bt.store.sessions(bt.store.last)[-1].isoformat()
         made["scheme_fall"] = "off" if bt.store.scheme_fall is None else bt.store.scheme_fall
+        made["stopped_recovery"] = bt.stopped.recovery
+        made["write_down_after"] = bt.stopped.write_down_after
+        made["write_off_after"] = bt.stopped.write_off_after
         made["gaps"] = len(days)
         if days:
             made["gap_days"] = ", ".join(day.isoformat() for day in days)
@@ -1351,11 +1587,20 @@ BEFORE_ADR_038: dict[str, Any] = {
 
 
 # What a summary that names no source is read as (ADR-039): a replay of the Kite cache, which has no store.
-BEFORE_ADR_039: dict[str, Any] = {"source": "kite", "store": None, "scheme_fall": None}
+# Nor does it write a stopped holding down: a summary of a store that does not say when it does was written
+# before it did, and is read as made otherwise.
+BEFORE_ADR_039: dict[str, Any] = {
+    "source": "kite",
+    "store": None,
+    "scheme_fall": None,
+    "stopped_recovery": None,
+    "write_down_after": None,
+    "write_off_after": None,
+}
 MADE: dict[str, Any] = {**BEFORE_ADR_038, **BEFORE_ADR_039}
 # What a replay of a store says of it, as the rows a table shows where a summary has them. The last session and
 # the gaps are not among ``MADE``: they follow from the store and the range, which have their rows.
-STORE_ROWS = ["store", "store_to", "scheme_fall", "gaps"]
+STORE_ROWS = ["store", "store_to", "scheme_fall", "stopped_recovery", "write_down_after", "write_off_after", "gaps"]
 STORE_SHOWN = 12  # the characters of a store's digest a table of the terminal shows; the summary holds it whole
 
 
@@ -1489,6 +1734,7 @@ REPLAY_FILES = (
     "trades.csv",
     "refusals.csv",
     "events.csv",
+    "closures.csv",
     "params.json",
 )
 
@@ -1635,6 +1881,13 @@ OPTIONAL_FIELDS = [
     "received_fractions",
     "received_rights",
     "received_schemes",
+    "received_recoveries",
+    "write_downs",
+    "write_downs_ended",
+    "write_offs",
+    "written_off",
+    "written_down_at_end",
+    "written_down_at_end_value",
     "cagr_mean",
     "cagr_worst",
     "cagr_best",
@@ -1808,6 +2061,7 @@ def _build_store(
     cash: float | None = None,
     benchmarks: Sequence[str] = (),
     allow_gaps: bool = False,
+    stopped: Stopped = DEFAULT_STOPPED,
 ) -> Backtest:
     """One replay over a store: the settings' weekday from ``start`` to ``end``, or as far as the store lets it.
 
@@ -1826,6 +2080,7 @@ def _build_store(
         cash=cash,
         benchmarks=tuple(benchmarks),
         allow_gaps=allow_gaps,
+        stopped=stopped,
     )
 
 
@@ -1835,8 +2090,14 @@ def _assemble(settings: Settings, args: argparse.Namespace) -> list[Backtest]:
     One replay, or one for each of ``--weekdays``. They share what they read: the cache, or one store.
     """
     conventions = Conventions(args.fill, args.locked, args.slippage, args.slippage_scale)
+    of_stopped = {
+        "recovery": args.stopped_recovery,
+        "write_down_after": args.write_down_after,
+        "write_off_after": args.write_off_after,
+    }
     if args.source == "nse":
         asked = args.scheme_fall  # not given, a percentage, or off
+        stopped = Stopped(**{name: value for name, value in of_stopped.items() if value is not None})
         store = open_store(settings, nse_history.SCHEME_FALL if asked is None else None if asked == "off" else asked)
 
         def build(its: Settings, label: str) -> Backtest:
@@ -1851,12 +2112,18 @@ def _assemble(settings: Settings, args: argparse.Namespace) -> list[Backtest]:
                 args.cash,
                 args.benchmark,
                 args.allow_gaps,
+                stopped,
             )
     else:
         if args.scheme_fall is not None or args.allow_gaps:
             raise ValueError(
                 "--scheme-fall and --allow-gaps are of --source nse: a replay of the Kite cache reads no scheme "
                 "record, and has no calendar to find a gap in"
+            )
+        if any(value is not None for value in of_stopped.values()):
+            raise ValueError(
+                "--stopped-recovery, --write-down-after and --write-off-after are of --source nse: the Kite "
+                "cache holds no company that stopped trading, and its replay writes no holding down"
             )
         cache = load_cache(settings, args.benchmark)
 
@@ -1975,6 +2242,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-gaps",
         action="store_true",
         help="under --source nse: replay a range that holds a day that is neither a session nor a holiday",
+    )
+    runp.add_argument(
+        "--stopped-recovery",
+        type=float,
+        default=None,
+        metavar="F",
+        help="under --source nse: what a holding that stopped trading is written down to, as a part of its last "
+        f"close from 0 to 1 (default {DEFAULT_STOPPED.recovery}); an assumption, which 0 and 1 bound",
+    )
+    runp.add_argument(
+        "--write-down-after",
+        type=int,
+        default=None,
+        metavar="N",
+        help="under --source nse: write a holding down at the close of its Nth session without a trade "
+        f"(default {DEFAULT_STOPPED.write_down_after})",
+    )
+    runp.add_argument(
+        "--write-off-after",
+        type=int,
+        default=None,
+        metavar="N",
+        help="under --source nse: write it off at the close of its Nth, and take its written-down value into cash "
+        f"(default {DEFAULT_STOPPED.write_off_after})",
     )
     comp = sub.add_parser("compare", help="print the summaries of labelled runs side by side")
     comp.add_argument("labels", nargs="+")

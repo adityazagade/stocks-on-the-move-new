@@ -867,8 +867,8 @@ after that morning's orders.
 
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 5 of
-eight are built, and the first two of step 6's four parts. The
-ADR stays Accepted until step 8.
+eight are built, and the first three of step 6's four parts.
+The ADR stays Accepted until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -2711,6 +2711,183 @@ day with no close before it, which fills both sides, and one
 now does. The console's test did not see the two new totals
 listed out of their place: its summary now holds a field the
 console does not know, which must come after them.
+
+**Accepted by the owner on 2026-12-28**, of the second part:
+three readings of the link's safeguard. The replay stops when
+a holding missed an action the replay applies. It goes on when
+a demerger's fall does not exceed the replay's threshold, or
+when no scheme is paid for at all. And it goes on past an
+action the records did not establish: the fourth part counts
+the holdings held through one. **The three opens at a
+twentieth of the last close**, PIRLIFE's, SUVEN's and
+KESORAMIND's, stay with step 8, as the owner asked.
+
+**Step 6, third part: the share that stops trading.** For
+each holding a replay over a store counts the sessions that
+have passed without a trade since its company's last candle.
+The count is read from the store on every session. Nothing is
+kept from one session to the next that could say otherwise.
+
+- **At the close of the 60th such session the holding is
+  written down.** From that close it is marked at its last
+  close times the recovery. It stays in the portfolio and no
+  cash moves. The run of that session still read the last
+  close whole. The next run reads the write-down, in the
+  equity that sizes every position.
+- **When it trades again the write-down is over**, at that
+  session's open. It is quoted at the market, and a record
+  that waited inside the halt takes effect there, on the
+  count held throughout.
+- **At the close of the 250th session it is written off.**
+  The holding leaves the portfolio. Its shares at the
+  written-down close enter the cash ledger under a note of
+  their own, and the next session's run can spend them. At a
+  recovery of 0 the holding goes and no row is written.
+- **`closures.csv`** has a row for each of the three, and
+  `events.csv` one for each write-down and each write-off.
+  `trades.csv` has none, and the trade count does not move.
+- **`--stopped-recovery`, `--write-down-after` and
+  `--write-off-after`** set the three numbers. A summary
+  names them as `stopped_recovery`, `write_down_after` and
+  `write_off_after`. Both comparisons show them, and tell two
+  replays apart by them. Over the cache each is refused.
+
+**The 250th session and the 251st.** A company that trades on
+a session has gone no session without a trade. So a share
+that trades again on its 250th session is back in time: its
+write-down ends at that open, and that close writes nothing
+off. Its row in `closures.csv` gives 249 sessions, the ones
+that passed without a trade. A share that first trades again
+on the 251st was written
+off the evening before, and that stands. The replay holds
+none of it. A record that waited inside the halt never
+reaches it. The company is ranked again like any other, once
+it has traded in the five sessions before a run date. The
+same holds at any other pair of thresholds.
+
+**Temporary and final.** A write-down changes a mark and
+nothing else. The shares, the cash and the ledgers are as
+they were, and a return to trading undoes it whole. A
+write-off changes the account: the shares go and cash comes.
+It moves no equity, because the loss was taken at the
+write-down. The summary keeps the two apart:
+
+- `write_downs`, `write_downs_ended` and `write_offs` count
+  each;
+- `written_off` is what the holdings written off were worth
+  at their last close, and `received_recoveries` the cash
+  they brought. A write-down that ended in a return is in
+  neither;
+- `written_down_at_end` and `written_down_at_end_value` are
+  the holdings still written down at the last close. Their
+  loss is in the end equity, and no write-off has made it
+  final.
+
+**Beyond the Decision's words, in this part.**
+
+- **A link ends a write-down as a trade does.** From the
+  link's session the holding is the other company's. If that
+  one has traded within the threshold, the write-down is
+  over: at its open, or at its last close when it does not
+  trade that day. The row is under the new name.
+- **A holding written off before a link is not carried
+  through it.** The link's safeguard then has nothing to
+  stop.
+- **A return's row gives the price as printed.** When an
+  action took effect at that open, the price is of the new
+  count and the row's shares are the old. `events.csv` has
+  the count on the same date.
+- **A write-off pays what the holding was marked at**,
+  rounded to the paisa: one recovery, from the write-down to
+  the write-off.
+- **`events.csv` names no return.** A return moves neither
+  shares nor cash.
+- **The two fields of what is still written down** are not
+  the Decision's. Without them a replay that ends inside a
+  halt carries a loss its summary does not name.
+- **A summary of a store written before this part** names
+  none of the three numbers. Both comparisons read it as made
+  otherwise: it held a stopped share at its last close for
+  good.
+- **Each option is refused over the cache**, even at its
+  default value. A recovery outside 0 to 1, a write-down
+  after no session, and a write-off not after the write-down
+  are refused before anything is written.
+- **A refusal's row** gives a stopped holding's written-down
+  quote as `price`, and its last close as `prev_close`. The
+  rules ask to sell such a holding at every run. Each order
+  is refused as `no_price`, and `refused_no_price` counts
+  them all.
+- **The portfolio file** is written again when the last run
+  date's own close writes a holding off.
+- **The note** now says that a stopped share is written down
+  and off at an assumed recovery. It still says what is
+  missing: the count of the holdings held through an action
+  the records did not establish.
+
+**On the owner's files**, the store `b750fa22…`, in scratch.
+
+- **Every halt, walked as a replay walks a holding**: 100
+  shares, from the last candle on. 210 halts of 55 sessions
+  or more ended in a trade. 16 of them were back before the
+  60th session, and nothing is booked. 139 are written down
+  and back in time. 55 are written off, and the company
+  traded again later. Those 194 are counted by the store's
+  company, and Context's 187 by ISIN. 581 more are written
+  off and never
+  traded again. 20 are still written down when the store
+  ends. Each row agrees with the store in its last candle,
+  its count, its price and its cash, and so does each day's
+  mark.
+- **About the 60th session the files hold both sides.**
+  Three halts lasted 59 sessions, and nothing is written
+  down. Two lasted 60: written down at that close, and back
+  at the next open.
+- **About the 250th they hold neither.** No halt lasted 249
+  sessions or 250. The nearest lasted 248. A fixture alone
+  shows the 250th and the 251st.
+- **FORCEMOT** is written down at the close of 2024-01-19,
+  to Rs 1,676.175 a share. It is back on 2024-02-14, after
+  76 sessions, at Rs 4,400.00. It is never written off.
+- **At 125 and 500 sessions**: 58 written down and back, 41
+  written off that traded again, 557 that did not, and 36
+  still written down at the end.
+- **None of this store's 428 links takes one company's id
+  into another's**, as the store reads them. So no holding
+  changes company at a link here, and a fixture alone shows
+  a return by a link.
+- **The command.** From 2010-10-20 to 2011-10-26 one holding
+  stops for long enough: 368 COMSYS, last traded on
+  2010-11-24 at Rs 56.50. It is written down on 2011-02-18,
+  and that day's mark is Rs 10,396.00 below the second
+  part's. Every file is the second part's up to that date.
+  Run on to 2012-01-25, the holding is written off on
+  2011-11-28, and Rs 10,396.00 enters the cash ledger. At 5
+  and 20 sessions and a recovery of a quarter it is written
+  down on 2010-12-01 and off on 2010-12-23, for Rs 5,198.00.
+  At a recovery of 1 the trades, the refusals and the marks
+  are the second part's, byte for byte, and `events.csv`
+  adds the write-down's row. At 0 that day's mark is
+  Rs 20,792.00 below it, and the runs go on for eight months
+  with the holding quoted at nought. Each of the range's 62
+  orders refused for no price is quoted as its count says:
+  20 at the last close, and 42 at half of it.
+  The two later ranges of the second part's check hold no
+  closure, and their files are that part's. A year takes as
+  long to replay as it did.
+- **Not seen through the command on these files**: a return
+  to trading.
+
+Suite: 1,278 pass, 22 of them new. 123 faults put into this
+part one at a time each fail a test, at the first attempt.
+One was a syntax error as first written, and was put in again
+in a form that runs. 32 faults of the first two parts lay in
+code this part changed: the walk's loop, the mark, the
+summary's fields and the note. 31 were written again for it,
+with one more of the walk's loop, and each of the 32 fails a
+test as the tests now are. The one of the note's old wording
+gave way to this part's two. The other 87 were not put in
+again: their code is as it was.
 
 ## Notes
 
