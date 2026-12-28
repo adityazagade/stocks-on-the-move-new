@@ -442,6 +442,11 @@ session, and to no others. A share bought on that session gets nothing.
   store's sessions and index closes with the Kite cache's index
   candles on every day both hold, and lists a session one of them
   lacks and a close that differs.
+- **`backtest warm --index-only` fetches Kite's index and no share.**
+  It asks for the regime index as far back as `--history-days`
+  reaches, and merges the answer into the cache's file of it as
+  `warm` always merges. Every other file of the cache stays as it
+  is. The owner runs it, and it logs in to Kite as `warm` does.
 - **`check` lists every run of three or more weekday holidays.**
 
 ### The replay
@@ -808,7 +813,7 @@ after that morning's orders.
      sessions has exactly one index row, under one of the three names.
      Its close equals Kite's on every session the Kite cache holds,
      and the two calendars agree. The owner warms the cache's index
-     back to 2010 for this, once (ADR-038's `warm --index`).
+     back to 2010 for this, once, with `warm --index-only`.
    - **The data.** `coverage.csv` holds only `session` and `holiday`
      from 2010-01-04 to 2026-12-23, and 4,212 sessions. The files as
      parsed hold 3,939 symbols; the store, without the 236 symbols of
@@ -3570,6 +3575,29 @@ records, the unexplained moves, the links and the comparisons
 with the research build; the engine on the same candles; the
 differences explained; and the six sensitivity runs.
 
+**Accepted by the owner on 2026-12-28: three readings of
+`check`, with one clarification, and an option to warm the
+index alone.**
+
+- **The three**: a part of the range that agrees is
+  `not run`; closes are compared at the paisa, with no
+  tolerance; a check has one outcome.
+- **The clarification**: a partial comparison that finds a
+  difference is `differs`, and one that finds none is
+  `not run`. The shortfall of what was compared is always
+  shown. That is what is built, so `check` does not change.
+- **Three readings stay the build's**, and are not ruled on:
+  a cache with no day of the store is `not run`; a list is
+  not a check; only an index of the NSE is taken.
+- **The one-paisa differences wait.** The owner assesses
+  them once the whole history is in hand. Until then prices
+  are compared exactly, and no criterion is relaxed.
+- **`backtest warm --index-only`**, for the owner to run.
+  Three requirements: it fetches the index and downloads no
+  share; it keeps what the cache holds, and `warm` without
+  the option stays as it is; and it reaches back to 2010.
+  The cache is not warmed by the build.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the
@@ -3809,3 +3837,14 @@ names the four rules that are the build's and not the owner's
 words. The owner has since accepted all four.
 Now in *Adjustments need a record* and *When an action takes
 effect*. Amended in place of a superseding ADR, as before.
+
+**Amended on 2026-12-28 with the owner's consent: `warm` for the
+index alone.** The plan had the owner warm the cache's index back
+to 2010 with ADR-038's `warm --index`. That option adds an index
+to a warm of the whole universe, so it would fetch seventeen years
+of every share to reach the one index. The owner chose an option
+that fetches the index alone, and gave three requirements: no
+share is downloaded; what the cache holds is kept, and `warm`
+without the option behaves as before; and it reaches back to 2010.
+Now in *One calendar, and a refusal* and in the plan's step 8.
+Amended in place of a superseding ADR, as before.
