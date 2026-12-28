@@ -442,6 +442,15 @@ session, and to no others. A share bought on that session gets nothing.
   store's sessions and index closes with the Kite cache's index
   candles on every day both hold, and lists a session one of them
   lacks and a close that differs.
+- **Six paise are allowed between the two closes.** The index passes
+  when four things hold. Every session of the store has Kite's
+  candle, and Kite has none on another day of the store. No close of
+  Kite's is more than six paise from the store's. And the regime
+  reads the same on both: on no session is the close above the
+  average of the 200 closes that end with it in one and not in the
+  other. A close that differs within the six paise is listed all the
+  same. A session on which the regime reads otherwise fails the
+  check, however near the two closes are.
 - **`backtest warm --index-only` fetches Kite's index and no share.**
   It asks for the regime index as far back as `--history-days`
   reaches, and merges the answer into the cache's file of it as
@@ -811,9 +820,10 @@ after that morning's orders.
    green and `uv run ty check` clean throughout.
    - **The index, before anything rests on it.** Each of the 4,212
      sessions has exactly one index row, under one of the three names.
-     Its close equals Kite's on every session the Kite cache holds,
-     and the two calendars agree. The owner warms the cache's index
-     back to 2010 for this, once, with `warm --index-only`.
+     Its close is within six paise of Kite's on every session, it is
+     above its 200-session average in both or in neither, and the
+     two calendars agree. The owner warms the cache's index back to
+     2010 for this, once, with `warm --index-only`.
    - **The data.** `coverage.csv` holds only `session` and `holiday`
      from 2010-01-04 to 2026-12-23, and 4,212 sessions. The files as
      parsed hold 3,939 symbols; the store, without the 236 symbols of
@@ -4571,3 +4581,22 @@ share is downloaded; what the cache holds is kept, and `warm`
 without the option behaves as before; and it reaches back to 2010.
 Now in *One calendar, and a refusal* and in the plan's step 8.
 Amended in place of a superseding ADR, as before.
+
+**Amended on 2026-12-28 with the owner's consent: six paise for
+the index.** The owner's check of the index ran over all 4,213
+sessions and found 168 closes of Kite's below NSE's: 115 by one
+paisa, 45 by five and 8 by six. The Decision compared the two
+exactly, so the check could not pass. The owner allows six paise,
+with four safeguards. Every session is covered on both sides. A
+close passes when it is at most Rs 0.06 from the other. Every
+difference is still listed, the allowed ones too. And the check
+fails if a difference changes the regime read from the 200-session
+average, even within the six paise. The owner checked all 4,213
+sessions before ruling: the regime reads the same on each of the
+4,014 that have their 200 closes, and the nearest that NSE's close
+came to its average is 6.875 paise, which is why the fourth
+safeguard is there. The ADR stays Accepted until the unresolved and
+the unexplained lists have been reviewed, and the rule for
+preliminary figures stays. Now in *One calendar, and a refusal* and
+in the plan's step 8. Amended in place of a superseding ADR, as
+before.
