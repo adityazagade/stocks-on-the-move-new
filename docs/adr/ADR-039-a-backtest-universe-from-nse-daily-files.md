@@ -3973,6 +3973,55 @@ without its series; every factor read from the open; a
 ranking window of no session; and the day's own close as
 the previous one.
 
+**Step 8, sixth part: the store beside the research build.**
+The rest of the second check, read in scratch from store
+`b750fa22` and the research kit's files. Nothing is added
+to the package. The store ends one session after the plan's
+figures, on 2026-12-24: 4,213 sessions where the plan says
+4,212.
+
+- **Coverage.** `coverage.csv` holds 4,213 sessions and
+  1,989 holidays from 2010-01-01 to 2026-12-24, and no day
+  in another state.
+- **Symbols.** The research parser holds 3,939 and the
+  store 3,707. 236 of the parser's are rights entitlements:
+  each ends in `-RE`, or in `-RE` and a digit, and none
+  traded for 90 days. That leaves the plan's 3,703. The
+  store's other four first traded on 2026-12-24:
+  APPLCONTNR, CARLINDIA, HOTELPOLO and UJINPHARMA. No
+  symbol is a fund by one rule and a share by the other.
+- **Links.** The research build has 432 and the store 428.
+  416 are the same pair.
+- **16 are the research build's alone.** 13 are by the
+  issuer's part of the ISIN, 15 to 44 days after the old
+  symbol last traded, where the store allows ten sessions:
+  PROVOGUE to PROVOGE, EONELECT to EON, CINEMAX to CINEPRO,
+  MORARJETEX to MORARJEE, DUNCANSIND to DUNCANSLTD, CASTROL
+  to CASTROLIND, GULFOILCOR to GULFCORP, TUBEINVEST to
+  TIFIN, MONNETISPA to AIONJSW, OCLINDIA to DALBHARAT,
+  ALOKTEXT to ALOKINDS, SUBEX to SUBEXLTD and STAMPEDE to
+  GATECHDVR. Three are rows of NSE's list whose symbols
+  never met within 250 sessions, which `links.csv` notes:
+  INDOSOLAR to WAAREEINDO, NTL to NEUEON and SPENTEX to
+  CLCIND. Pairs of both kinds are left for the overrides
+  table, as *What the build settled* says.
+- **12 are the store's alone.** Four are the owner's rows:
+  LGBROS to LGBBROSLTD, ASHCO to ASHCONIUL, CORALHUB to
+  CORAL-HUB and CILNOVA to CNOVAPETRO. Seven are by the
+  same ISIN, 76 to 344 days apart, where the research build
+  allowed 20 days: THEBYKE to BYKE, AVANTI to AVANTIFEED,
+  LAKSHMIFIN to LFIC, VIPUL to VIPULLTD, PERIATEA to PKTEA,
+  TTKHEALTH to TTKHLTCARE and PILANIINV to PILANIINVS. One
+  is DTIL to DPTL of 2010-07-26, a row of NSE's list. The
+  symbol DTIL was used again, and the research build, which
+  links whole symbols, cannot make it.
+- **Companies.** The research build has 3,271 and the store
+  3,280. The four new symbols add four, and the 16 links
+  not made add 16. The 12 links only the store makes take
+  12 away. DTIL, one symbol of two companies, adds one.
+  Over the symbols both hold, 3,232 companies are of the
+  same symbols in both.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the
