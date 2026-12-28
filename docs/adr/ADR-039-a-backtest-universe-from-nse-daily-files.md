@@ -2889,9 +2889,20 @@ test as the tests now are. The one of the note's old wording
 gave way to this part's two. The other 87 were not put in
 again: their code is as it was.
 
-**The third part's three readings are still open.** The owner
-has not answered them. Nothing in the fourth part rests on one
-of them, so it was begun.
+**Accepted by the owner on 2026-12-28**, of the third part:
+three readings.
+
+- A write-off is valued at the holding's last close, and the
+  cash it recovers is counted apart from it.
+- A link ends a write-down when the company it joins the
+  holding to has traded within the threshold.
+- The summary keeps both fields of what is still written down
+  at the end.
+
+The answer came after the fourth part's first slice was
+built. That slice rests on none of the three. **The fourth
+part's readings are a separate decision**, as the owner said,
+and are still open.
 
 **Step 6, fourth part, first slice: what the summary counts.**
 The store's reader now says what its records left in a price,
