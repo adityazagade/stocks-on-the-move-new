@@ -51,7 +51,7 @@ SUMMARY_FIELDS = [  # the display order of summary.json (ADR-023); the note is p
     "trades_per_year",
     "turnover_per_year",
 ]
-LATER_FIELDS = [  # ADR-038's, shown in this order when a summary on the page has them
+LATER_FIELDS = [  # ADR-038's, then a store's account (ADR-039), in this order when a summary on the page has them
     "cost_per_year",
     "max_drawdown_daily",
     "max_drawdown_daily_peak",
@@ -63,6 +63,9 @@ LATER_FIELDS = [  # ADR-038's, shown in this order when a summary on the page ha
     "refused_locked_sells",
     "refused_no_price",
     "refused_no_cash",
+    "refused_unsettled",
+    "count_changes",
+    "received_fractions",
 ]
 
 

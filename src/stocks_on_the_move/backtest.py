@@ -27,17 +27,20 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   under the names of that date, and the regime index is NSE's own. It
   refuses a range with a day that is neither a session nor a holiday unless
   ``--allow-gaps`` says to go ahead, and ``--scheme-fall`` says how far an
-  open must fall for a scheme to be paid for.
+  open must fall for a scheme to be paid for. Its account is walked through
+  every session: a holding's share count follows a split, a consolidation
+  and a bonus at the open of the session it takes effect, the part of a new
+  share is paid in cash, and ``events.csv`` lists each.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
 ADR-023 is the harness, ADR-038 its fills and marks, ADR-039 the store. Over
 the cache the universe is today's constituents over the whole range, with no
 company that has since been delisted. Over a store it is each date's own,
-and until the account between two runs is built (ADR-039, step 6) a summary
-is no result: its note says so. The fill conventions are assumptions, and
-the summary names the ones it was made with: the numbers compare variants,
-they do not predict live returns.
+and until the account between two runs is built whole (ADR-039, step 6) a
+summary is no result: its note says so. The fill conventions are
+assumptions, and the summary names the ones it was made with: the numbers
+compare variants, they do not predict live returns.
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 from zoneinfo import ZoneInfo
@@ -70,7 +74,7 @@ from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent
 from stocks_on_the_move.execution import sendable
-from stocks_on_the_move.ledger import TRADE_COLUMNS, save_state, write_portfolio
+from stocks_on_the_move.ledger import TRADE_COLUMNS, append_cashflow, save_state, write_portfolio
 from stocks_on_the_move.logging_setup import configure_logging
 from stocks_on_the_move.momentum import authenticate
 from stocks_on_the_move.params import StrategyParams
@@ -84,11 +88,12 @@ IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
-# What a replay over a store of NSE's daily files says until the account between two runs is built (ADR-039, step 6).
+# What a replay over a store of NSE's daily files says until the account between two runs is built whole
+# (ADR-039, step 6): what its first part does, and what is still missing.
 STORE_NOTE = (
     "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
-    "before it. A holding keeps its share count through a split, a consolidation and a bonus, so its value is "
-    "wrong from that day on; it is paid nothing for a rights issue or a demerger; and a share that stops trading "
+    "before it. A holding's share count follows a split, a consolidation and a bonus. It is still paid nothing "
+    "for a rights issue or a demerger, so its value falls by what they took, and a share that stops trading "
     "is held at its last close for good. Quote no figure of this summary."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
@@ -647,12 +652,18 @@ class ReplayExecutor:
     slippage it will be booked at. That test stands in for the live one,
     which counts the flat ``SLIPPAGE_PCT``. The fill names the rate, and the
     booking takes it in place of ``SLIPPAGE_PCT``.
+
+    ``unsettled`` is the cash the harness credited at this session's open
+    (ADR-039, "What a holder receives"). It is in the run's cash, and so in
+    its equity. Nothing was sold that morning to produce it, so a buy the
+    cash covers only with it is refused as ``unsettled``.
     """
 
-    def __init__(self, ctx: RunContext, broker: ReplayBroker, conventions: Conventions) -> None:
+    def __init__(self, ctx: RunContext, broker: ReplayBroker, conventions: Conventions, unsettled: float = 0.0) -> None:
         self._ctx = ctx
         self._broker = broker
         self._conventions = conventions
+        self._unsettled = unsettled
 
     def slippage(self, symbol: str) -> float:
         """The rate a fill in the name is booked at: its turnover's tier, scaled, or the flat setting."""
@@ -686,6 +697,9 @@ class ReplayExecutor:
             need = buy_cost(ctx.settings, price, intent.quantity, rate)
             if need > pf.cash + 1e-6:  # the amount the booking will take, slippage included
                 pf.refusals[intent] = "no_cash"
+                return None
+            if need > pf.cash - self._unsettled + 1e-6:  # covered only by cash that cannot be spent until tomorrow
+                pf.refusals[intent] = "unsettled"
                 return None
         order_id = f"REPLAY-{len(pf.intents) + 1:04d}"
         return Fill(intent.symbol, intent.side, order_id, "REPLAYED", intent.quantity, intent.quantity, price, rate)
@@ -776,27 +790,144 @@ class DayMark:
 EQUITY_COLUMNS = ["date", "cash", "market_value", "equity", "positions", "exposure"]
 
 
+def mark_of(day: date, values: Sequence[tuple[str, float]], cash: float) -> DayMark:
+    """The account at a session's close: each holding's name and value there, and the cash."""
+    market_value = float(sum(value for _, value in values))
+    equity = cash + market_value
+    top, most = max(values, key=lambda held: held[1], default=(None, 0.0))
+    return DayMark(
+        date=day,
+        cash=cash,
+        market_value=market_value,
+        equity=equity,
+        positions=len(values),
+        exposure=market_value / equity if equity > 0 else 0.0,
+        top=top,
+        top_share=most / equity if top is not None and equity > 0 else 0.0,
+    )
+
+
 def day_marks(broker: ReplayBroker, positions: Mapping[str, int], cash: float, days: Iterable[date]) -> list[DayMark]:
     """The account at the close of each of ``days``, holding ``positions`` and ``cash`` throughout (ADR-038)."""
-    out: list[DayMark] = []
-    for day in days:
-        values = broker.values(positions, day)
-        market_value = float(sum(values.values()))
-        equity = cash + market_value
-        top = max(values, key=values.__getitem__, default=None)
-        out.append(
-            DayMark(
-                date=day,
-                cash=cash,
-                market_value=market_value,
-                equity=equity,
-                positions=len(positions),
-                exposure=market_value / equity if equity > 0 else 0.0,
-                top=top,
-                top_share=values[top] / equity if top is not None and equity > 0 else 0.0,
+    return [mark_of(day, list(broker.values(positions, day).items()), cash) for day in days]
+
+
+# ── the account between two runs, over a store (ADR-039) ─────────────────
+EVENT_COLUMNS = ["date", "symbol", "kind", "shares_before", "shares_after", "cash", "last_close", "factor"]
+
+
+@dataclass(frozen=True)
+class Event:
+    """One change the harness made to a replay's account at a session's open (ADR-039).
+
+    ``count`` is a new share count: the shares held at the last close, divided
+    by the count factor and rounded down. ``fraction`` is the cash for the old
+    shares that made no whole new one, at that close. ``factor`` is what the
+    shares were divided by and ``last_close`` the close they were held at, as
+    printed, so a row can be checked from itself. The company is named as its
+    session names it, never by its id, which is a store's own.
+    """
+
+    date: date
+    symbol: str
+    kind: str
+    shares_before: int
+    shares_after: int
+    cash: float
+    last_close: float
+    factor: str
+
+
+def carried(store: nse_history.Store, held: Mapping[int, int], day: date) -> dict[int, int]:
+    """The holdings under the companies that carry them on a session: a link makes two of them one (ADR-039).
+
+    Each comes with its own count. From the link's date the store reads the two as one company, on
+    one share basis: every action of either that took effect after a candle scales it. So the count
+    a holding brings is right only when no action took effect after the holding's own last candle
+    and before this session. A company's own action cannot, since it takes effect on a session the
+    company trades on; one of the company a link joins it to can. The replay stops there, since it
+    cannot say how many shares the holding became. An action of this session is applied to the sum.
+    """
+    now: dict[int, int] = {}
+    for company, qty in held.items():
+        heir = store.heir(company, day)
+        # every session is walked, so on the session before this one the holding was under its own company
+        last = store.printed(company, store.sessions(day)[-2], last=1)[-1]
+        missed = [made.session for made in store.applied(heir, day) if last.day < made.session < day]
+        if missed:
+            raise ValueError(
+                f"on {day} a link has made {listed_name(last.symbol, last.series)} one company with another, "
+                f"which has had an action on {missed[0]}, after the holding last traded on {last.day}: "
+                "the replay cannot say how many shares the holding became"
             )
+        now[heir] = now.get(heir, 0) + qty
+    return now
+
+
+def opened(store: nse_history.Store, held: Mapping[int, int], day: date) -> tuple[dict[int, int], list[Event]]:
+    """The holdings at a session's open, and what the actions that take effect on it made of them.
+
+    The count of "What a holder receives" (ADR-039). The shares held at the last close before the
+    session are divided by the session's count factors and rounded down. The old shares that make
+    no whole new one are paid for in cash at that close. A holding that makes no whole share goes,
+    paid for in full. Nothing here reads the session's own candle but that the company trades on it.
+    """
+    now = carried(store, held, day)
+    events: list[Event] = []
+    for company, qty in list(now.items()):
+        last = store.printed(company, day, last=2)
+        if len(last) < 2 or last[-1].day != day:
+            continue  # an action takes effect on a session its company trades on, and on no other
+        factor = math.prod(
+            (made.count for made in store.applied(company, day) if made.session == day), start=Fraction(1)
         )
-    return out
+        if factor == 1:
+            continue
+        after = math.floor(qty / factor)
+        close, name = last[-2].close, listed_name(last[-1].symbol, last[-1].series)
+        events.append(Event(day, name, "count", qty, after, 0.0, close, str(factor)))
+        cash = round(float(qty - after * factor) * close, 2)  # the old shares left over, at the close they were held at
+        if cash > 0:
+            events.append(Event(day, name, "fraction", after, after, cash, close, str(factor)))
+        if after:
+            now[company] = after
+        else:
+            del now[company]
+    return now, events
+
+
+def credit(ledger: Path, events: Iterable[Event]) -> float:
+    """Write each event's cash into the replay's cash ledger, its note naming the event, and give the sum.
+
+    Never into the trades ledger: it is no sale, so it draws no charge and bars no purchase (ADR-040,
+    ADR-048). The next run rebuilds its cash from the two ledgers, as every run does.
+    """
+    total = 0.0
+    for event in events:
+        if event.cash:
+            append_cashflow(str(ledger), event.date, event.cash, f"{event.kind}:{event.symbol}")
+            total += event.cash
+    return total
+
+
+def account_mark(store: nse_history.Store, held: Mapping[int, int], cash: float, day: date) -> DayMark:
+    """The account at a session's close over a store: each company held at its close as printed, or its last."""
+    values = []
+    for company, qty in held.items():
+        last = store.printed(company, day, last=1)
+        if not last:
+            raise nse_history.NotHeld(f"company {company} has not traded by {day}")
+        values.append((listed_name(last[-1].symbol, last[-1].series), qty * last[-1].close))
+    return mark_of(day, values, cash)
+
+
+def account_fields(events: Sequence[Event], refusals: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """What the walk between runs did to a replay's account, as fields of its summary (ADR-039)."""
+    return {
+        "count_changes": sum(1 for event in events if event.kind == "count"),
+        "received_fractions": round(sum((event.cash for event in events if event.kind == "fraction"), 0.0), 2),
+        "refused_unsettled": sum(1 for r in refusals if r["refusal"] == "unsettled"),
+    }
 
 
 def sessions(bt: Backtest) -> list[date]:
@@ -982,10 +1113,17 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     refusals: list[dict[str, Any]] = []
     days = sessions(bt)
     held: dict[int, int] = {}  # over a store, the shares held of each company: a name is only a run date's
+    events: list[Event] = []  # over a store, what the walk between runs did to the account
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
         listed = None
-        if bt.store is not None:  # the date's own instruments, and the holdings under the names it knows them by
+        unsettled = 0.0
+        if bt.store is not None:
+            # what takes effect at this open comes first: the run sees the new count, and the cash in its equity
+            held, made = opened(bt.store, held, d)
+            unsettled = credit(state / "cash_ledger.csv", made)
+            events.extend(made)
+            # then the date's own instruments, and the holdings under the names it knows them by
             listed = listed_on(bt.store, bt.settings, d, held)
             broker = ReplayBroker(listed.instruments, bt.candles, conventions.fill)
             universe = StaticUniverse(listed.universe)
@@ -1005,7 +1143,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             params=bt.params,
             bands=NO_BANDS,  # today's band list applied to history would be look-ahead; the rule is off (ADR-034)
         )
-        ctx.executor = ReplayExecutor(ctx, broker, conventions)
+        ctx.executor = ReplayExecutor(ctx, broker, conventions, unsettled)
         with quiet():
             run(ctx)
             pf = ctx.portfolio
@@ -1013,11 +1151,20 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             write_portfolio(str(state / "portfolio.csv"), pf.positions)
             if recorder.fields.get("resize_performed"):  # a plan does not write the date; the harness carries it
                 save_state(str(state / "strategy_state.json"), {"last_resize_date": d.isoformat()})
-        if listed is not None:
-            held = companies_held(listed, pf.positions)
-        # Nothing trades until the next run date: every session up to it is this cash and these holdings at its close.
         until = bt.dates[n] if n < len(bt.dates) else d + timedelta(days=1)
-        marks = day_marks(broker, pf.positions, pf.cash, [day for day in days if d <= day < until])
+        if bt.store is None or listed is None:
+            # Nothing trades until the next run date: every session up to it is this cash and these holdings.
+            marks = day_marks(broker, pf.positions, pf.cash, [day for day in days if d <= day < until])
+        else:
+            # Over a store the account can change on any session. Each one up to the next run date is walked:
+            # what takes effect at its open, then its mark. The cash is in the ledger for the next run to read.
+            held, cash_now = companies_held(listed, pf.positions), pf.cash
+            marks = [account_mark(bt.store, held, cash_now, d)]
+            for day in (day for day in days if d < day < until):
+                held, made = opened(bt.store, held, day)
+                cash_now += credit(state / "cash_ledger.csv", made)
+                events.extend(made)
+                marks.append(account_mark(bt.store, held, cash_now, day))
         daily.extend(marks)
         today = marks[0]  # the run date's own close, whatever the fill: the weekly files keep it
         filled = [(intent, fill) for intent, fill in pf.intents if fill is not None and fill.filled > 0]
@@ -1068,6 +1215,8 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     summary.update(metrics(weeks, trades, start=cash, daily=daily))
     summary.update(made_with(bt))
     summary.update(refusal_counts(refusals))
+    if bt.store is not None:
+        summary.update(account_fields(events, refusals))
     for name in bt.benchmarks:
         summary.update(benchmark_fields(bt, name, days))
     _write_table(out_dir / "equity.csv", EQUITY_COLUMNS, [dataclasses.asdict(w) for w in weeks])
@@ -1079,6 +1228,10 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     )
     _write_table(out_dir / "trades.csv", ["date", *TRADE_COLUMNS, "reason"], trades)
     _write_table(out_dir / "refusals.csv", REFUSAL_COLUMNS, refusals)
+    if bt.store is None:
+        (out_dir / "events.csv").unlink(missing_ok=True)  # a replay of the cache has none, and keeps no other's
+    else:
+        _write_table(out_dir / "events.csv", EVENT_COLUMNS, [dataclasses.asdict(event) for event in events])
     (out_dir / "params.json").write_text(
         json.dumps(
             {
@@ -1277,7 +1430,15 @@ def made_from(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return made
 
 
-REPLAY_FILES = ("equity.csv", "equity_daily.csv", "weekly.csv", "trades.csv", "refusals.csv", "params.json")
+REPLAY_FILES = (
+    "equity.csv",
+    "equity_daily.csv",
+    "weekly.csv",
+    "trades.csv",
+    "refusals.csv",
+    "events.csv",
+    "params.json",
+)
 
 
 def write_combined(out_dir: Path, summary: dict[str, Any]) -> None:
@@ -1408,7 +1569,7 @@ def find_summary(settings: Settings, label: str) -> Path:
     return matches[-1]
 
 
-# Printed when a summary has them: those of ADR-038, then a combined summary's own.
+# Printed when a summary has them: those of ADR-038, a store's account (ADR-039), then a combined summary's own.
 OPTIONAL_FIELDS = [
     "cost_per_year",
     "max_drawdown_daily",
@@ -1417,6 +1578,9 @@ OPTIONAL_FIELDS = [
     "refused_locked_sells",
     "refused_no_price",
     "refused_no_cash",
+    "refused_unsettled",
+    "count_changes",
+    "received_fractions",
     "cagr_mean",
     "cagr_worst",
     "cagr_best",

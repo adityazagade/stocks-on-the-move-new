@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from fakes import FakeBroker, business_days, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
 from stocks_on_the_move.broker import Instrument, Order
-from stocks_on_the_move.charges import SCHEDULE, charges, label
+from stocks_on_the_move.charges import SCHEDULE, buy_cost, charges, label
 from stocks_on_the_move.context import RunContext, TradeIntent
 from stocks_on_the_move.execution import live_value, trade
 from stocks_on_the_move.ledger import write_portfolio
@@ -348,6 +348,30 @@ def test_a_one_price_day_refuses_the_order_it_moved_against_and_fills_the_other_
     assert fill is not None and (fill.filled, fill.price) == (5, price)
 
 
+def test_a_buy_that_only_cash_credited_that_morning_covers_is_refused_as_unsettled(make_context):
+    """ADR-039, "What a holder receives": the cash is in the run's equity and cannot be spent until the next session."""
+    rows = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 31
+    ctx, broker = tiny_replay(make_context, {"ONE": candles_frame(rows, end=RUN_DAY)})
+    order, sale = intent("ONE", "BUY", 50), intent("ONE", "SELL", 5)
+    need = buy_cost(ctx.settings, 100.0, 50, bt.ReplayExecutor(ctx, broker, bt.DEFAULT_CONVENTIONS).slippage("ONE"))
+    assert 5_000 < need < 5_100
+
+    def outcome(cash: float, unsettled: float, wanted: TradeIntent = order) -> str:
+        ctx.portfolio.positions, ctx.portfolio.cash = {"ONE": 10}, cash
+        ctx.portfolio.refusals.clear()
+        fill = bt.ReplayExecutor(ctx, broker, bt.DEFAULT_CONVENTIONS, unsettled).execute(wanted)
+        return "filled" if fill is not None and fill.filled == wanted.quantity else ctx.portfolio.refusals[wanted]
+
+    assert outcome(need + 4_000, 4_000.0) == "filled"  # covered without the credit
+    assert outcome(need + 4_000 - 0.01, 4_000.0) == "unsettled"  # covered only with it
+    assert outcome(need, 4_000.0) == "unsettled"
+    assert outcome(need - 0.01, 4_000.0) == "no_cash"  # not covered even with it: the refusal it always was
+    assert outcome(need, 0.0) == "filled" and outcome(need - 0.01, 0.0) == "no_cash"  # nothing credited: as ever
+    assert outcome(need, need) == "unsettled"  # all of it credited that morning
+    assert outcome(0.0, 4_000.0, sale) == "filled"  # a sale needs no cash
+    assert bt.ReplayExecutor(ctx, broker, bt.DEFAULT_CONVENTIONS)._unsettled == 0.0  # the replay of the cache
+
+
 def test_a_one_price_day_at_the_previous_close_fills_both_sides(make_context):
     rows = [(100.0, 101.0, 99.0, 100.0, 10_000_000)] * 30 + [(100.0, 100.0, 100.0, 100.0, 5_000)]
     ctx, _ = tiny_replay(make_context, {"ONE": candles_frame(rows, end=RUN_DAY)})
@@ -567,6 +591,8 @@ def test_a_holding_without_a_candle_keeps_its_value_and_its_refused_exit_is_on_f
 
 def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(replay, tmp_path):
     day = date(2026, 7, 8)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "events.csv").write_text("left by a replay of a store under the same label and dates\n")
     summary = bt.simulate(build(replay, day, day, cash=250_000.0), tmp_path / "out")
 
     made = {
@@ -583,6 +609,9 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
     }
     # and what it was made from (ADR-039): the cache, which has no store, no scheme fall and no calendar
     assert summary["source"] == "kite" and not summary.keys() & {"store", "store_to", "scheme_fall", "gaps", "gap_days"}
+    # nor an account that changes between two runs: no count of its changes, and no file of them, not another's
+    assert not summary.keys() & {"count_changes", "received_fractions", "refused_unsettled"}
+    assert not (tmp_path / "out" / "events.csv").exists()
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
     assert f"the broker's charges as read on {SCHEDULE.read_on.isoformat()}, on every date" in summary["note"]
@@ -899,7 +928,7 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
 def test_a_combined_summary_stands_alone_in_its_directory(tmp_path):
     out = tmp_path / "2026-07-06_2026-07-24-five"
     out.mkdir()
-    for name in ("equity.csv", "trades.csv", "params.json"):
+    for name in ("equity.csv", "trades.csv", "events.csv", "params.json"):
         (out / name).write_text("left by a plain replay of the same label\n")
     (out / "state").mkdir()
 

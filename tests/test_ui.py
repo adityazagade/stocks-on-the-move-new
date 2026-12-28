@@ -469,6 +469,10 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "scheme_fall": 10.0,
         "gaps": 1,
         "gap_days": "2024-04-06",
+        "refused_no_cash": 0,
+        "refused_unsettled": 2,
+        "count_changes": 31,
+        "received_fractions": 1204.5,
     }
     names = {}
     for summary, stamp in ((kite, 3_000_000_000), (store, 3_000_000_001)):  # the store's replay is the newest
@@ -489,6 +493,12 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     order = [html.index(f"<th>{name}</th>") for name in ("measured_from", "source", "store", "gaps", "start_equity")]
     assert order == sorted(order)  # what it was made from, beside how
     assert all(html.count(f"<th>{name}</th>") == 1 for name in ("source", "store", "gaps", "gap_days"))  # and once
+    # what the walk between two runs did to the store's account (ADR-039), after the orders that were refused
+    assert re.search(r"<th>count_changes</th><td[^>]*>31</td><td[^>]*></td>", html)
+    assert re.search(r"<th>received_fractions</th><td[^>]*>1204.5</td><td[^>]*></td>", html)
+    account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
+    order = [html.index(f"<th>{name}</th>") for name in account]
+    assert order == sorted(order) and all(html.count(f"<th>{name}</th>") == 1 for name in account)
 
     old = client.get("/research").text  # with the two written before ADR-038, which name nothing
     assert "differ in fill, locked, slippage, measured_from, source, store, scheme_fall." in old

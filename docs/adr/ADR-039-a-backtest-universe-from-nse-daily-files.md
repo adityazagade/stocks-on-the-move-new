@@ -867,7 +867,8 @@ after that morning's orders.
 
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 5 of
-eight are built. The ADR stays Accepted until step 8.
+eight are built, and the first of step 6's four parts. The ADR
+stays Accepted until step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -2379,6 +2380,169 @@ Suite: 1,235 pass, ten of them new. Eighty-three faults put
 into this part one at a time each fail a test. One passed at
 first: nothing held that the console shows a store's field
 once, and a test now does.
+
+**Accepted by the owner on 2026-12-28**, of the third part: that
+`INDEX_SYMBOL` must be NIFTY 50 under `nse`, that the two
+options of a store are refused under `kite`, and that `compare`
+prints each summary's own note. The return rows stay in the
+table under the note, for diagnosis. No return is reported
+until step 6 is complete.
+
+**A follow-up the owner asked to have recorded.** A result's
+directory is named by its range and its label, and by nothing
+of its source. A replay of the cache and one of a store, with
+one label over the same dates, write into one directory, and
+the later replaces the earlier. Nothing guards that yet. It is
+to be closed before step 8: by a refusal, or by the source in
+the directory's name, as the owner chooses. One thing is done
+now: a replay of the cache removes an `events.csv` it finds in
+its directory, so that it never carries a store's.
+
+**Step 6 is built in four parts**, each reported to the owner
+before the next is begun:
+
+1. the walk through every session, and the share count;
+2. the cash of a rights issue and of a demerger, the totals by
+   kind, and the one-price session;
+3. the share that stops trading: the write-down, the return,
+   the write-off and `closures.csv`, with their three options;
+4. what the summary counts, the note's last wording, the sale
+   of a share that is back, and a replay of the whole range.
+
+**The plan's tests of step 6, by part.** First part: a part
+sale, a whole sale and a purchase on an action's session, for
+the count; a record on a day without a trade; a capital change
+between two weekly runs. Second part: the same sales for the
+cash that is due; a bonus and a demerger on one session;
+SHAKTIPUMP's prices; the one-price session whose factor comes
+from its open; the cash of a demerger, unsettled and then
+spendable; the scheme fall at 3%, at the default and at `off`.
+Third part: a record inside a halt and a holding written off
+before it; a recovery of 0, of a half and of 1; trading that
+resumes on the 250th session and on the 251st. Fourth part: a
+sale of more than the old count within seven sessions of a
+bonus.
+
+**Step 6, first part: the walk and the share count.** Over a
+store, `simulate` walks every session from the first run date
+to the last. On each, before anything else of that session:
+
+- each holding is put under the company that carries it that
+  day, so two that a link has made one are one holding;
+- the count factors of the actions that take effect on the
+  session divide the shares held at the last close, rounded
+  down; the old shares that make no whole new one are paid for
+  in cash at that close;
+- the cash is written to the replay's cash ledger, with a note
+  such as `fraction:AWAY`, and to no trades ledger;
+- then the session's run, where it is a run date, and then
+  its mark.
+
+A run date's own actions are in place before its portfolio
+file is written: the run sees the new count and can sell it. A
+share bought on the session is not among the shares held at
+the last close, and gets nothing. The executor is told the
+cash credited that morning. A buy that the cash covers only
+with it is refused as `unsettled`; one it does not cover even
+so is `no_cash`, as before. On the next session nothing is
+unsettled. `events.csv` lists each change, and a replay of the
+cache writes none.
+
+**Beyond the Decision's words, in this part.**
+
+- **One division a session.** Where two actions of a company
+  take effect on one session, their count factors multiply
+  first. The holding is divided and rounded once.
+- **The fraction, in old shares.** The Decision pays the part
+  of a new share at the last close times the count factor.
+  That is the old shares left over, at the last close as
+  printed. The code computes it so, in exact fractions.
+- **A holding that makes no whole share goes**, paid for in
+  full. Six shares of a ten-to-one consolidation are an
+  example.
+- **`events.csv` has two kinds of row so far**: `count`, with
+  the shares before and after and no cash; and `fraction`,
+  with the cash. Each also holds the last close and the
+  factor, so a row can be checked from itself. The later
+  parts add kinds and no column. A company is named as its
+  session names it, with its series, and never by its id.
+- **Cash is rounded to the paisa** before it is booked, as
+  the ledger holds it. The marks add the same amount.
+- **Three fields in a store's summary**: `count_changes`,
+  `received_fractions` and `refused_unsettled`. Both
+  comparisons show them. A combined summary holds none, as
+  it holds no count of refusals.
+- **A link that the count cannot be carried through stops
+  the replay.** From a link's date the store reads two ids
+  as one company on one share basis. A holding of either
+  comes with its own count. That is wrong where the other
+  had an action after the holding last traded and before the
+  link's session: the action never reached the holding. The
+  replay stops there and says which holding. Every holding
+  is tested on every session: a company's own action cannot
+  fall in that gap, since it takes effect on a session the
+  company trades on. The owner's store has no link that
+  takes one id into another, so this cannot arise on it
+  today. An action on the link's own session is applied to
+  the sum of both holdings.
+- **`nse_history.py` is untouched**: the walk asks the store
+  only what a run date already asked it.
+- **A mark names its largest holding as its own session
+  does.** It was named as the last run date named it.
+- **The run forms its orders with the unsettled cash in its
+  cash**, as the Decision says. Where it sizes a buy by the
+  cash it has, the whole order is then refused. It is not
+  cut down to what can be spent.
+- **The note is reworded** to say what this part mends and
+  what is still missing: the cash of a rights issue and of a
+  demerger, and the share that stops trading.
+
+**What the count mends, seen on the fixture.** With the old
+count, a share that split five for one looked to have fallen
+four fifths. The marks fell with it, and the next resize
+bought more of it. That purchase is gone, and the marks show
+no fall.
+
+**On the owner's files**, the store `b750fa22…`, in scratch.
+
+- **The command, over the year of the third part's check**:
+  Wednesdays from 2010-10-20 to 2011-10-26. Four counts
+  change: PFOCUS ten for one on 2010-10-29, ELGIEQUIP two
+  for one, SUJANATOW in series `BE` five for one, HEXAWARE
+  two for one. Each is the store's factor on its session, at
+  the store's last close. Up to 2010-10-28 the marks are the
+  third part's, digit for digit. On 2010-10-29 that run's
+  marks fell by nine tenths of its PFOCUS holding, and this
+  one's do not. From the next run date the two trade
+  differently, as they must. No count of that year leaves a
+  fraction, and no consolidation falls on a holding.
+- **So the count was run on every count factor the store has
+  established**: 1,111 of them, each on a holding of 1, of 7
+  and of 101 shares. In all 3,333 holdings the new count is
+  the exact quotient rounded down, the holding is worth what
+  it was to half a paisa with its cash, and the session
+  before changes nothing. 640 are paid a fraction, 57 of
+  them in a consolidation, and 36 holdings go altogether.
+- **The walk costs no time that shows**: 0.06 seconds for
+  that year's 255 sessions and twenty-five holdings, timed
+  apart from the weekly runs, which take the command's
+  hundred seconds.
+
+**Left for the fourth part, as the owner asked on 2026-12-28:**
+the sale of a share that is back, which can differ from what
+the weekly run does.
+
+Suite: 1,244 pass, nine of them new. Seventy faults put into
+this part one at a time each fail a test. One passed at first:
+no test held the count of unsettled refusals apart from the
+count of `no_cash`, and one now does. Another showed a branch
+that changed nothing: the walk first asked the store which
+links fell on a session, and tested only the holdings they
+joined. Testing every holding gives the same answers, so the
+question and the reader's method for it were taken out. A
+float in place of the exact fraction was tried on ten factors
+at every count up to 300,000 and loses no share, so no test
+can hold it; the code keeps the exact fraction.
 
 ## Notes
 
