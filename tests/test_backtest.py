@@ -627,6 +627,9 @@ def test_a_replay_says_how_it_was_made_and_starts_with_the_cash_it_is_given(repl
     stopped = {"stopped_recovery", "write_down_after", "write_off_after", "received_recoveries", "write_downs"}
     stopped |= {"write_downs_ended", "write_offs", "written_off", "written_down_at_end", "written_down_at_end_value"}
     assert not summary.keys() & stopped and not (tmp_path / "out" / "closures.csv").exists()
+    # nor a record that established nothing, nor new shares of a split to sell too soon: the cache is adjusted
+    counted = {"held_through_unresolved", "held_through_late", "held_through_unread", "sold_before_credit"}
+    assert not summary.keys() & (counted | {"sold_before_credit_value"})
     assert summary["start_equity"] == 250_000.0  # the cash it began with, not the first close
     assert "run date's open" in summary["note"] and "refused" in summary["note"] and "tier" in summary["note"]
     assert f"the broker's charges as read on {SCHEDULE.read_on.isoformat()}, on every date" in summary["note"]

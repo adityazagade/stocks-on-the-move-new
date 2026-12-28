@@ -2282,6 +2282,54 @@ class Applied:
         return float(self.count) * self.rights * self.scheme
 
 
+@dataclass(frozen=True)
+class Left:
+    """What a company's price carries from a session on, because no record established it (ADR-039).
+
+    ``what`` says which: the status of an action of which nothing was
+    applied; ``rise`` for a scheme whose open rose, where shares were
+    cancelled and the record does not say how many; ``late`` for a record
+    first published on its session or after it; ``unread`` for a wording
+    that did not read. ``known`` is the first date a replay can know of it:
+    the session, or the day of the bundle that first carried a record that
+    came after it.
+
+    ``close`` is the last close before the session, as printed, and
+    ``ratio`` the session's open over it. For a rise the ratio is the
+    scheme's own: the open over that close after the factors that were
+    applied.
+    """
+
+    session: date
+    known: date
+    company: int
+    what: str
+    close: float
+    ratio: float
+
+
+_LEFT_NOTES = ("late", "unread")  # the records that made no action and whose change the price carries all the same
+
+
+def _would_give(purpose: str) -> frozenset[str]:
+    """Which factors a record's wording is about, read or not: ``count``, ``rights``, ``scheme``."""
+    terms = parse_purpose(purpose)
+    kinds = {_UNREAD_KIND[part] for part in terms.unread.split("+") if part}
+    if terms.split is not None or terms.bonus is not None or kinds & {"split", "bonus"}:
+        kinds.add("count")
+    if terms.rights is not None:
+        kinds.add("rights")
+    if terms.scheme:
+        kinds.add("scheme")
+    return frozenset(kinds - {"split", "bonus"})
+
+
+def _gave(factor: Factor) -> frozenset[str]:
+    """Which factors an established action gave."""
+    given = (("count", factor.count), ("rights", factor.rights), ("scheme", factor.scheme))
+    return frozenset(kind for kind, value in given if value is not None)
+
+
 def _a_fall(scheme_fall: float | None) -> None:
     if scheme_fall is not None and not 0 <= scheme_fall < 100:
         raise ValueError(f"a scheme fall is a percentage from 0 up to 100, or None for no scheme: {scheme_fall}")
@@ -2409,6 +2457,18 @@ class Store:
             made = applied(factor, scheme_fall)
             if made is not None:
                 self._applied.setdefault(made.company, []).append(made)
+        self.notes = [
+            RecordNote(
+                _iso(raw["date"], RECORD_NOTES_FILE),
+                _note_kind(raw["what"]),
+                raw["symbol"],
+                _iso(raw["ex_date"], RECORD_NOTES_FILE) if raw["ex_date"] else None,
+                raw["purpose"],
+                raw["other"],
+            )
+            for raw in self._table(RECORD_NOTES_FILE, RECORD_NOTE_COLUMNS)
+        ]
+        self._left: list[Left] | None = None
         prefix = CANDLES_DIR + "/"
         self._ids = sorted(int(name[len(prefix) : -len(".csv")]) for name in self._digests if name.startswith(prefix))
         self._held = frozenset(self._ids)
@@ -2549,6 +2609,63 @@ class Store:
         made = [made for member in self._members(company, as_of) for made in self._applied.get(member, ())]
         return sorted((one for one in made if one.session <= as_of), key=lambda one: (one.session, one.company))
 
+    def _all_left(self) -> list[Left]:
+        """Everything the store's records left in a price, each made from nothing after the date it is known on."""
+        if self._left is None:
+            found = []
+            established: dict[tuple[int, date], frozenset[str]] = {}
+            for factor in self.factors:
+                if factor.status != "ok":
+                    ratio = factor.open / factor.last_close
+                    found.append(
+                        Left(factor.session, factor.session, factor.company, factor.status, factor.last_close, ratio)
+                    )
+                    continue
+                established[factor.company, factor.session] = _gave(factor)
+                if factor.scheme is not None and factor.scheme > 1:
+                    found.append(
+                        Left(factor.session, factor.session, factor.company, "rise", factor.last_close, factor.scheme)
+                    )
+            for note in self.notes:
+                if note.what not in _LEFT_NOTES or note.ex is None:
+                    continue
+                kinds = _would_give(note.purpose)
+                for company in self._ids:
+                    printed = self._candles_of(company)
+                    row = bisect.bisect_left(printed.days, note.ex.toordinal())
+                    # the first session it trades on from the ex-date, under the record's symbol, with a close before
+                    if not 0 < row < len(printed.days) or printed.named(row)[0] != note.symbol:
+                        continue
+                    session = date.fromordinal(printed.days[row])
+                    if self.printed(company, session, since=note.ex)[0].day != session:
+                        continue  # an id a link has since taken into this one traded first: the session is that one's
+                    if kinds <= established.get((company, session), frozenset()):
+                        continue  # an action of that session gave all this record is about: another's wording of it
+                    close = printed.close[row - 1]
+                    known = max(session, note.day)
+                    found.append(Left(session, known, company, note.what, close, printed.open[row] / close))
+            # two records of one company that say the same of one session are one thing left in its price
+            self._left = sorted(set(found), key=lambda one: (one.known, one.session, one.company, one.what))
+        return self._left
+
+    def learned(self, as_of: date) -> list[Left]:
+        """What a replay first knows on a date that no record established, for every company (ADR-039).
+
+        An action of which nothing was applied, and a scheme whose open
+        rose, on the session they took effect. A record that came late or
+        did not read, on the first session its company traded on from its
+        ex-date, or on the day of the bundle that first carried it where
+        that is later. Not such a record where an action of that session
+        gave every factor its wording is about.
+        """
+        self._within(as_of)
+        return [one for one in self._all_left() if one.known == as_of]
+
+    def left(self, company: int, as_of: date) -> list[Left]:
+        """The same for one company up to a date: its own, and those of each id taken into it."""
+        members = set(self._members(company, as_of))
+        return [one for one in self._all_left() if one.known <= as_of and one.company in members]
+
     def printed(self, company: int, as_of: date, *, since: date | None = None, last: int | None = None) -> list[Candle]:
         """A company's candles up to a date as the exchange printed them: what its rupee turnover is read from.
 
@@ -2606,6 +2723,13 @@ def _iso(text: str, where: str) -> date:
         return date.fromisoformat(text)
     except ValueError:
         raise Unreadable(f"{where}: {text!r} is not a date") from None
+
+
+def _note_kind(text: str) -> NoteKind:
+    for kind in get_args(NoteKind):
+        if kind == text:
+            return kind
+    raise Unreadable(f"{RECORD_NOTES_FILE}: {text!r} is no kind of note")
 
 
 def _factor(raw: Mapping[str, str]) -> Factor:

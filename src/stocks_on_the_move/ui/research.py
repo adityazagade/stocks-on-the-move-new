@@ -85,6 +85,11 @@ LATER_FIELDS = [  # ADR-038's, then a store's account (ADR-039), in this order w
     "written_off",
     "written_down_at_end",
     "written_down_at_end_value",
+    "held_through_unresolved",
+    "held_through_late",
+    "held_through_unread",
+    "sold_before_credit",
+    "sold_before_credit_value",
 ]
 
 

@@ -37,6 +37,9 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
   close of the 250th, when that value enters cash; ``--write-down-after`` and
   ``--write-off-after`` move the two. One that trades again on or before the
   250th is marked at the market from that open. ``closures.csv`` lists each.
+  The summary counts the holdings held through an action NSE's records did not
+  establish, which ``events.csv`` lists too, and the sales that sold the new
+  shares of a split or a bonus within seven sessions of it.
 - ``compare``: the summaries of several labelled runs side by side, with how
   each was made, and a line when they were not made the same way.
 
@@ -62,7 +65,7 @@ import re
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from fractions import Fraction
@@ -95,13 +98,14 @@ INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
 # What a replay over a store of NSE's daily files says until the account between two runs is built whole
-# (ADR-039, step 6): what its first three parts do, and what is still missing.
+# (ADR-039, step 6): what is built of it, and what is still missing.
 STORE_NOTE = (
     "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
     "before it. A holding's share count follows a split, a consolidation and a bonus, and it is paid in cash "
     "what a rights issue or a demerger took out of its price. A share that stops trading is written down and "
-    "then written off at a recovery that is an assumption, not a measurement. The holdings held through an "
-    "action that NSE's records did not establish are not counted yet. Quote no figure of this summary."
+    "then written off at a recovery that is an assumption, not a measurement. The summary counts the "
+    "holdings held through an action that NSE's records did not establish, and events.csv lists them. How "
+    "a share that is back from a halt is sold has not been looked at yet. Quote no figure of this summary."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
@@ -878,6 +882,16 @@ class Event:
     first and then the rights. The cash is the shares times that close times
     what the factor left out, so a row can be checked from itself.
 
+    ``unresolved:`` and a status, ``unresolved:rise``, ``late`` and ``unread``
+    change nothing: each is a holding held into a session on which its price
+    took in something no record established ("A result says what it was made
+    from"). The shares are those of the close before that session,
+    ``last_close`` is that close and ``factor`` the open over it, as printed:
+    how much of it the action made is not known. For a rise ``factor`` is
+    the scheme's own ratio, after what was applied. The row is dated when
+    the replay could know of it, which for a record that came after its
+    session is the day it came.
+
     The company is named as its session names it, never by its id, which is
     a store's own.
     """
@@ -977,6 +991,120 @@ def credit(ledger: Path, events: Iterable[Event]) -> float:
             append_cashflow(str(ledger), event.date, event.cash, f"{event.kind}:{event.symbol}")
             total += event.cash
     return total
+
+
+def left_kind(what: str) -> str:
+    """How ``events.csv`` names what the records left in a price: a late or unread record, or an unresolved action."""
+    return what if what in ("late", "unread") else f"unresolved:{what}"
+
+
+def unestablished(
+    store: nse_history.Store, was: Mapping[int, int], opens: Mapping[date, Mapping[int, int]], day: date
+) -> list[Event]:
+    """The holdings held through what no record established, as a replay comes to know of each (ADR-039).
+
+    "A summary counts what the rules left in the price". A holding counts when it was held into
+    the session: one sold that morning does, one bought that morning does not. ``opens`` is what
+    each session so far opened with, this one among them: the shares held at the close before it,
+    under the companies that carry them on it. ``was`` is the holdings of the close before this
+    one as they were then. A holding that a link carries today into another company counts for
+    each such thing of that company since the holding's own last candle: the replay goes on with
+    the count it has, and cannot say it is the right one.
+    """
+    rows = []
+
+    def row(one: nse_history.Left, named: nse_history.Candle, qty: int) -> Event:
+        name = listed_name(named.symbol, named.series)
+        return Event(day, name, left_kind(one.what), qty, qty, 0.0, one.close, str(round(one.ratio, 6)))
+
+    for one in store.learned(day):
+        company = store.heir(one.company, one.session)
+        qty = opens.get(one.session, {}).get(company, 0)
+        if qty:
+            rows.append(row(one, store.printed(company, one.session, last=1)[-1], qty))
+    upto = store.sessions(day)
+    for company, qty in was.items():
+        last = store.printed(company, upto[-2], last=1)[-1]  # its own last candle, as the close before this open had it
+        heir = store.heir(company, day)
+        between = [one for one in store.left(heir, day) if last.day < one.session < day]
+        if between:  # as ``carried`` asks of what was applied: only a link puts another's action after its last candle
+            now = store.printed(heir, day, last=1)[-1]
+            rows.extend(row(one, now, qty) for one in between)
+    return rows
+
+
+NEW_SHARES_WITHIN = 7  # sessions after a split or a bonus in which a sale of the new shares is counted
+
+
+@dataclass
+class NewShares:
+    """The shares of a split or a bonus that a replay sells before a holder would have them (ADR-039).
+
+    "And that new shares can be sold at once. They cannot." From the session a count rises, and
+    for seven sessions after it, a holder can deliver the count held before it, what was bought
+    since, less what was sold since. ``sold`` holds, for each sale that went beyond that, the value
+    of the shares beyond it at the sale's price.
+    """
+
+    within: int = NEW_SHARES_WITHIN
+    sold: list[float] = field(default_factory=list)
+    _since: dict[int, tuple[int, int]] = field(default_factory=dict)  # company: the session, what can be delivered
+
+    def raised(self, session: int, company: int, old: int) -> None:
+        """A split or a bonus raised a company's count from ``old`` at the open of a session of this number.
+
+        A second rise inside the seven sessions starts them again from the whole count before it,
+        the first rise's new shares among them: that counts too little.
+        """
+        self._since[company] = (session, old)
+
+    def traded(self, session: int, company: int, side: str, qty: int, price: float) -> None:
+        """A fill of a run date."""
+        since, can = self._since.get(company, (session, 0))
+        if company not in self._since or session - since > self.within:
+            self._since.pop(company, None)
+            return
+        if side == "BUY":
+            self._since[company] = (since, can + qty)
+            return
+        if qty > can:
+            self.sold.append((qty - can) * price)
+        self._since[company] = (since, max(0, can - qty))
+
+
+def new_shares(before: Mapping[int, int], now: Mapping[int, int]) -> dict[int, int]:
+    """The companies whose count a split or a bonus raised at a session's open, each with the count before it.
+
+    ``before`` is the holdings of the close before, under the companies that carry them at this open,
+    and ``now`` what ``opened`` made of them.
+    """
+    return {company: before[company] for company, qty in now.items() if qty > before[company]}
+
+
+def counted_at_open(
+    store: nse_history.Store,
+    was: Mapping[int, int],
+    held: Mapping[int, int],
+    day: date,
+    opens: dict[date, dict[int, int]],
+    fresh: NewShares,
+    number: Mapping[date, int],
+) -> list[Event]:
+    """What a session's open gives a summary to count, once ``opened`` has made ``held`` of ``was``.
+
+    The new shares of a split or a bonus go to ``fresh`` under the session's number, and what this
+    session opened with to ``opens``. The rows are the holdings held through what no record established.
+    """
+    opens[day] = carried(store, was, day)
+    for company, old in new_shares(opens[day], held).items():
+        fresh.raised(number[day], company, old)
+    return unestablished(store, was, opens, day)
+
+
+def fills_by_company(listed: Listed, trades: Iterable[Mapping[str, Any]]) -> list[tuple[int, str, int, float]]:
+    """The fills of a run date, each as its company, its side, its shares and its price."""
+    company = {i.tradingsymbol: i.token for i in listed.instruments}
+    return [(company[row["symbol"]], str(row["side"]), int(row["qty"]), float(row["price"])) for row in trades]
 
 
 @dataclass(frozen=True)
@@ -1147,6 +1275,7 @@ def account_fields(
     refusals: Sequence[dict[str, Any]],
     closures: Sequence[Closure] = (),
     left_down: Sequence[tuple[int, float]] = (),
+    sold_early: Sequence[float] = (),
 ) -> dict[str, Any]:
     """What the walk between runs did to a replay's account, as fields of its summary (ADR-039).
 
@@ -1156,6 +1285,11 @@ def account_fields(
     trading is in neither: it is counted, and its loss went when the share was at the market again.
     ``left_down`` is the holdings still written down at the last close, each as its shares and its
     last close: a loss the end equity holds and no write-off has made final.
+
+    ``held_through_`` counts the holdings held at the open of a session on which their price took
+    in what no record established: an unresolved action, a late record, a wording that did not
+    read. ``events.csv`` lists each. ``sold_early`` is the value of the new shares of a split or a
+    bonus in each sale that sold them within seven sessions of it.
     """
 
     def received(kind: str) -> float:
@@ -1178,6 +1312,11 @@ def account_fields(
         "written_off": round(sum((row.shares * row.last_close for row in gone), 0.0), 2),
         "written_down_at_end": len(left_down),
         "written_down_at_end_value": round(sum((shares * close for shares, close in left_down), 0.0), 2),
+        "held_through_unresolved": sum(1 for event in events if event.kind.startswith("unresolved:")),
+        "held_through_late": sum(1 for event in events if event.kind == "late"),
+        "held_through_unread": sum(1 for event in events if event.kind == "unread"),
+        "sold_before_credit": len(sold_early),
+        "sold_before_credit_value": round(sum(sold_early, 0.0), 2),
     }
 
 
@@ -1380,6 +1519,9 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     held: dict[int, int] = {}  # over a store, the shares held of each company: a name is only a run date's
     events: list[Event] = []  # over a store, what the walk between runs did to the account
     closures: list[Closure] = []  # and what it booked for the holdings whose company stopped trading
+    opens: dict[date, dict[int, int]] = {}  # the holdings at each session's open: what a late record is counted on
+    fresh = NewShares()  # the new shares of a split or a bonus, and the sales that sold them too soon
+    number = {day: n for n, day in enumerate(days)}
     ledger = state / "cash_ledger.csv"
     for n, d in enumerate(bt.dates, start=1):
         bt.candles.as_of = d
@@ -1387,10 +1529,12 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
         unsettled = 0.0
         if bt.store is not None:
             # what takes effect at this open comes first: the run sees the new count, and the cash in its equity
+            was = held
             closures.extend(returned(bt.store, held, d, bt.stopped))
             held, made = opened(bt.store, held, d)
             unsettled = credit(ledger, made)
             events.extend(made)
+            events.extend(counted_at_open(bt.store, was, held, d, opens, fresh, number))
             # then the date's own instruments, and the holdings under the names it knows them by. One written
             # down at an earlier close is quoted as it is marked
             listed = listed_on(bt.store, bt.settings, d, held)
@@ -1430,13 +1574,17 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
             # what takes effect at its open, what its close books for a holding that has stopped trading, then
             # its mark. The cash is in the ledger for the next run to read.
             held, cash_now = companies_held(listed, pf.positions), pf.cash
+            for fill in fills_by_company(listed, pf.trades):
+                fresh.traded(number[d], *fill)
             marks = []
             for day in (day for day in days if d <= day < until):
                 if day > d:  # the run date's own open came before its run
+                    was = held
                     closures.extend(returned(bt.store, held, day, bt.stopped))
                     held, made = opened(bt.store, held, day)
                     cash_now += credit(ledger, made)
                     events.extend(made)
+                    events.extend(counted_at_open(bt.store, was, held, day, opens, fresh, number))
                 held, shut = closed(bt.store, held, day, bt.stopped)
                 made = closure_events(shut, bt.stopped)
                 cash_now += credit(ledger, made)  # after the day's run: the next session's can spend it
@@ -1498,7 +1646,7 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     summary.update(refusal_counts(refusals))
     if bt.store is not None:
         left = still_down(bt.store, held, bt.dates[-1], bt.stopped)
-        summary.update(account_fields(events, refusals, closures, left))
+        summary.update(account_fields(events, refusals, closures, left, fresh.sold))
     for name in bt.benchmarks:
         summary.update(benchmark_fields(bt, name, days))
     _write_table(out_dir / "equity.csv", EQUITY_COLUMNS, [dataclasses.asdict(w) for w in weeks])
@@ -1888,6 +2036,11 @@ OPTIONAL_FIELDS = [
     "written_off",
     "written_down_at_end",
     "written_down_at_end_value",
+    "held_through_unresolved",
+    "held_through_late",
+    "held_through_unread",
+    "sold_before_credit",
+    "sold_before_credit_value",
     "cagr_mean",
     "cagr_worst",
     "cagr_best",

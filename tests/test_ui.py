@@ -485,6 +485,11 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         "written_off": 8201.5,
         "written_down_at_end": 2,
         "written_down_at_end_value": 1500.25,
+        "held_through_unresolved": 14,
+        "held_through_late": 1,
+        "held_through_unread": 3,
+        "sold_before_credit": 6,
+        "sold_before_credit_value": 91250.5,
         "a_later_field": 7,  # one the console does not know: listed after those it does
     }
     names = {}
@@ -526,7 +531,15 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     assert re.search(r"<th>written_down_at_end_value</th><td[^>]*>1500.25</td><td[^>]*></td>", html)
     account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
     account += ("received_rights", "received_schemes", "received_recoveries", "write_downs", "write_downs_ended")
-    account += ("write_offs", "written_off", "written_down_at_end", "written_down_at_end_value", "a_later_field")
+    account += ("write_offs", "written_off", "written_down_at_end", "written_down_at_end_value")
+    # and what the summary counts of the holdings no record settled, and of the new shares sold too soon
+    assert re.search(r"<th>held_through_unresolved</th><td[^>]*>14</td><td[^>]*></td>", html)
+    assert re.search(r"<th>held_through_late</th><td[^>]*>1</td><td[^>]*></td>", html)
+    assert re.search(r"<th>held_through_unread</th><td[^>]*>3</td><td[^>]*></td>", html)
+    assert re.search(r"<th>sold_before_credit</th><td[^>]*>6</td><td[^>]*></td>", html)
+    assert re.search(r"<th>sold_before_credit_value</th><td[^>]*>91250.5</td><td[^>]*></td>", html)
+    account += ("held_through_unresolved", "held_through_late", "held_through_unread", "sold_before_credit")
+    account += ("sold_before_credit_value", "a_later_field")
     order = [html.index(f"<th>{name}</th>") for name in account]
     assert order == sorted(order) and all(html.count(f"<th>{name}</th>") == 1 for name in account)
 
@@ -538,6 +551,7 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
     assert "Not made the same way" not in alone and re.search(r"<th>source</th><td[^>]*>kite</td>", alone)
     assert "<th>store</th>" not in alone and "<th>gaps</th>" not in alone  # no summary on the page has them
     assert "<th>stopped_recovery</th>" not in alone and "<th>write_offs</th>" not in alone
+    assert "<th>held_through_late</th>" not in alone and "<th>sold_before_credit</th>" not in alone
     page = client.get(f"/research/{names['files']}").text
     assert "Read first:</strong> Not a result yet" in page and "<dt>store_to</dt><dd>2026-12-24</dd>" in page
 

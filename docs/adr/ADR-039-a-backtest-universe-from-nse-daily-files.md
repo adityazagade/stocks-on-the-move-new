@@ -2889,6 +2889,221 @@ test as the tests now are. The one of the note's old wording
 gave way to this part's two. The other 87 were not put in
 again: their code is as it was.
 
+**The third part's three readings are still open.** The owner
+has not answered them. Nothing in the fourth part rests on one
+of them, so it was begun.
+
+**Step 6, fourth part, first slice: what the summary counts.**
+The store's reader now says what its records left in a price,
+for a session of a company:
+
+- **an action of which nothing was applied**, under the
+  status of its row in `factors.csv`: `no_face_value`,
+  `count_test`, `premium_cut`, `no_premium` or `conflict`;
+- **a scheme whose open rose**, as `rise`: "shares were
+  cancelled, and the record does not say how many";
+- **a record that came late**, as `late`;
+- **a record whose wording did not read**, as `unread`.
+
+Each is known from its session, or from the day its record
+first came where that is later. The reader says nothing of one
+before that day. A cut store says of each what the whole store
+says, up to its cut.
+
+A replay over a store lists in `events.csv` each holding that
+was held into such a session. The row's kind is
+`unresolved:<status>`, `unresolved:rise`, `late` or `unread`.
+Its shares are those of the close before the session, the same
+before and after. Its cash is nought. `last_close` is that
+close and `factor` the session's open over it, as printed. For
+a rise `factor` is the scheme's ratio, after the factors that
+were applied. The summary counts the rows as
+`held_through_unresolved`, `held_through_late` and
+`held_through_unread`.
+
+**New shares sold too soon.** From the session a split or a
+bonus raises a holding's count, the replay keeps what a holder
+could deliver: the count before it, and what was bought since,
+less what was sold since. A sale beyond that, within seven
+sessions, is counted. `sold_before_credit` is the number of
+such sales. `sold_before_credit_value` is the shares beyond at
+each sale's price, summed. The plan's test holds: a sale of
+more than the old count within seven sessions of a bonus is
+counted.
+
+Both comparisons and the console show the five fields, after
+`written_down_at_end_value`. A replay over the cache has none
+of them. The note now says that these holdings are counted and
+listed. It still says what is missing: how a share that is
+back from a halt is sold.
+
+**Nothing else moves.** A row changes no count, no cash and no
+mark, and neither does a counted sale. On the owner's files
+the trades and every day's mark are the third part's, byte for
+byte, as given below.
+
+**Beyond the Decision's words, in this slice.**
+
+- **A wording that did not read is counted**, as a kind of
+  its own. The Decision names the unresolved and the late. An
+  unread bonus is in the price as they are.
+- **A rise is counted with the unresolved**, as the Decision
+  calls it, though its row in `factors.csv` is `ok`.
+- **A late or an unread record is not counted where an action
+  of its session gave every factor its wording is about.** It
+  is then another wording of what was applied. An action of
+  another session covers nothing, and neither does one that
+  gave a part: a count, where the record is of a bonus and a
+  rights issue.
+- **Held through is held into the session.** A holding sold
+  at that open counts: it carried the last close into it. One
+  bought at that open does not.
+- **A row is dated the day the replay could know of it.** For
+  a record that came after its session that is the day it
+  came. The shares are still those of the session's open, and
+  the name is the one the session's prices were printed under.
+- **A record without an ex-date is not counted**: no session
+  can be named for it. Nor is a record that was withdrawn or
+  repeated, nor one whose company has no close before it.
+- **At a link.** The owner accepted of the second part that
+  a holding carried past such an action is counted. Where and
+  how is this slice's: on the link's session, under the new
+  name, once for each such thing of that company since the
+  holding's own last candle. An action on the link's own
+  session is listed once, as any holding's.
+- **Not listed, and it should be**: such a holding, where the
+  other company's record is first published after the link.
+  On the link's session the record had not come, and when it
+  comes the holding is the new company's. A test holds this as
+  it is. The owner's store has no record that came after its
+  session, and no link that joins two ids.
+- **A record's session is its symbol's first from the
+  ex-date, in the company as a link has made it.** Where the
+  symbol traded as a company of its own before a link joined
+  it to an older one, the session is that company's, and not
+  the link's.
+- **Seven sessions** are the session of the action and the
+  seven after it. Read as that session and six more, the
+  owner's files give 9 sales where this reading gives 13:
+  four fall on the seventh session after.
+- **A second rise inside the seven sessions** starts them
+  again from the whole count before it, the first rise's new
+  shares among them. That counts too little.
+- **A rise in the count is a split or a bonus.** A
+  consolidation starts nothing, and a rights issue raises no
+  count in a replay.
+- **`events.csv` has no row for a counted sale.** The sale is
+  in `trades.csv`, and the count's row in `events.csv`.
+- **The count is of holdings.** A share that was not held is
+  not counted, and its price was still read by the ranking as
+  printed. Where the open fell by more than the gap rule
+  allows, that rule keeps the share out for its 90 sessions.
+- **The five names of the fields** are not the Decision's.
+
+**On the owner's files**, the store `b750fa22…`, in scratch.
+
+- **The reader finds 283 sessions of a company**, each under
+  one kind: 245 unresolved actions, 16 rises, 18 unread
+  records and 4 late ones. The unresolved are 162
+  `no_face_value`, 39 `count_test`, 26 `premium_cut`, 13
+  `no_premium` and 5 `conflict`. None is known later than its
+  session. 76 open more than 10% from the last close, 93
+  between 3% and 10%, and 114 nearer.
+- **Of the 7 late notes 4 are counted.** SHRENIK's two are
+  another wording of an action that was applied, and LITL has
+  no close before its date. **Of the 26 unread notes 19 are
+  counted**, as 18 sessions: ZUARI's two say the same of one.
+  The other seven are of HDFC's funds, which are no company
+  of the store. Every late or unread note with an ex-date is
+  one of these.
+- **The large ones that no record established.** SYMPHONY on
+  2012-02-15 and KSCL on 2014-01-27 open at a fifth of the
+  last close. INFY on 2015-06-15, CONCOR on 2018-06-26 and HAL
+  on 2023-09-28 open at a half. AURUM on 2022-04-12 opens 21%
+  down. SYMPHONY's, HAL's and AURUM's records were first
+  published on their session. In the other three NSE's field
+  cut the wording short: `FV SPLIT FROM RS10 TO RS`,
+  `AGM/DIV-RS 29.50/BONUS`, `FV SPLT FRM RS 10/- TO RS`. Among
+  the rises are UEL at 3.5 times, SUMEETINDS at 10.9 and
+  EASTSILK at 13.3. Each is a candidate for a row of the
+  owner's in `docs/nse-overrides.csv`. None is added here: a
+  row needs a source the owner has checked.
+- **Records without an ex-date**: of 192, nine have a session
+  on or after their record date. Four of those open more than
+  10% from the last close and are not another wording of an
+  action. Two are the rises of SUMEETINDS and EASTSILK, which
+  are counted. DSKULKARNI 2026-08-03 and BURNPUR 2026-08-11
+  are not.
+- **The whole range, replayed on the third part's commit and
+  on this slice**: 2010-10-20 to 2026-12-23, 845 run dates
+  and 4,011 sessions, on a starting cash of Rs 10,00,000.
+  `trades.csv`,
+  `refusals.csv`, `closures.csv`, `equity.csv`,
+  `equity_daily.csv`, `weekly.csv` and the ledgers are the
+  same, byte for byte. `events.csv` has three rows more and
+  the others as they were. The summary differs in the five
+  fields and the note.
+- **Three holdings were held through an unresolved action**,
+  all in 2022: NGIL on 03-30 and HILTON on 10-20, each
+  `no_face_value`, and DUCON on 04-18, `count_test`. Their
+  opens are 8.9%, 5.2% and 2.0% below the last close. None
+  was held through a late or an unread record, a rise, or one
+  of the 76 that open more than 10% away.
+- **The three, counted apart from the harness.** The
+  positions were built again from `trades.csv`, the count
+  rows of `events.csv` and the write-offs of `closures.csv`,
+  by every name a company was printed under, and tested
+  against all 283 sessions. A share was held into these three
+  and no other.
+- **13 sales sold new shares too soon**, of the 46 counts a
+  split or a bonus raised: 7 exits and 6 resizes, for
+  Rs 2,56,931.08 of shares beyond what could be delivered,
+  among 10,282 trades. The same 13 and the same sum come from
+  the replay's own `trades.csv` and `events.csv`, counted
+  apart from the harness. The four on the seventh session
+  after are Rs 24,429.68 of it. Two of the
+  exits were for a gap, and the gap was the market's: each
+  share closed about 20% up on the session of its split.
+- **Not seen through the command on these files**: a row for
+  a late record, an unread one or a rise, and a row at a
+  link. Fixtures alone show them.
+- **Nothing is claimed of the time a replay takes.** Each of
+  the three ran beside other work.
+
+Suite: 1,292 pass, 14 of them new. 115 faults put into this
+slice one at a time each fail a test. Of the first 110, nine
+passed at first.
+
+- Two were of the reader. No fixture had an action on one
+  session and a late record on another, nor a record of two
+  things of which an action gave one. One now has both.
+- One was of a row's name: a company is now renamed before
+  its late record comes.
+- Four were of the link. The test now holds an action on the
+  old symbol's last session and one on the link's own.
+- One was a guard that did nothing, and it is gone.
+- One was the session's number, which a call could give
+  wrongly. The open now numbers itself.
+
+The guard's fault went with the guard. Four were added, and
+all 113 were put in against the tests as they now are.
+
+**One fault no planted fault showed.** A scratch fixture of a
+record first published after a link found the record twice:
+on its own session, and again on the link's, against the
+older company's last close before its halt. The reader now
+looks for the symbol's first session from the ex-date in the
+company as the link has made it, and a test holds it. Two
+faults of that line each fail it, and the reader's 45 others
+were put in again. On the owner's store the reader's answer
+is the same 283, line for line, so the replays above stand.
+
+Six faults of the earlier parts lay in text this slice
+changed: the console's list, the note and the summary's
+fields. Five were put in again as the code now reads, and
+each fails a test. The sixth, of the note's old wording, gave
+way to this slice's two.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

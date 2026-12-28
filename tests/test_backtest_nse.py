@@ -862,14 +862,16 @@ def test_what_a_replay_over_a_store_writes_says_it_is_no_result_yet(trends, make
     note = json.loads((tmp_path / "summary.json").read_text())["note"]
 
     # SPLITCO is held through its split with five times the count, a holding is paid for a rights issue and a
-    # demerger, and one that stops trading is written down and then off. What the summary counts of the actions
-    # NSE's records did not establish is not built yet, and the note says so
+    # demerger, one that stops trading is written down and then off, and the summary counts the holdings held
+    # through an action NSE's records did not establish. How a share that is back is sold is still to look at
     assert note.startswith("Not a result yet: NSE's daily files") and "Quote no figure of this summary." in note
     assert "share count follows a split, a consolidation and a bonus" in note and "keeps its share count" not in note
     assert "paid in cash what a rights issue or a demerger took out of its price" in note
     assert "paid nothing" not in note and "still held at its last close for good" not in note
     assert "written down and then written off at a recovery that is an assumption, not a measurement" in note
-    assert "an action that NSE's records did not establish are not counted yet" in note
+    assert "are not counted yet" not in note
+    assert "an action that NSE's records did not establish, and events.csv lists them" in note
+    assert "How a share that is back from a halt is sold has not been looked at yet" in note
     assert "today's constituents" not in note and note.endswith("on every date.")  # the conventions, as ever
     assert bt.summary_note(bt.DEFAULT_CONVENTIONS).startswith(bt.SUMMARY_NOTE)  # a replay of the cache says its own
     assert json.loads((tmp_path / "params.json").read_text())["universe_size"] is None  # each date has its own
@@ -1187,6 +1189,11 @@ def test_a_stores_summary_counts_what_the_walk_did_to_its_account():
         bt.Event(day, "TWO", "scheme", 4, 4, 5.74, 7.175, "0.8"),
         bt.Event(day, "SEVEN", "scheme", 7, 7, 21.01, 10.0, "0.7"),
         bt.Event(day, "EIGHT", "scheme", 8, 8, 16.0, 10.0, "0.8"),
+        # and four holdings held through what no record established: none of them moves a count or cash
+        bt.Event(day, "NINE", "unresolved:count_test", 9, 9, 0.0, 10.0, "0.5"),
+        bt.Event(day, "TEN", "unresolved:rise", 10, 10, 0.0, 10.0, "3.5"),
+        bt.Event(day, "ELEVEN", "late", 11, 11, 0.0, 10.0, "0.2"),
+        bt.Event(day, "TWELVE", "unread", 12, 12, 0.0, 10.0, "0.495"),
     ]
     refusals = [{"refusal": name} for name in ("unsettled", "no_cash", "no_cash", "locked", "unsettled", "no_cash")]
     # three shares stop. One is back and its write-down ends, one is written off for a quarter of its last
@@ -1208,7 +1215,7 @@ def test_a_stores_summary_counts_what_the_walk_did_to_its_account():
         ("GONE", "write_off", 8, 0, 200.0, 100.0, "0.25"),  # a return is no event of the account: it moves nothing
         ("NIL", "write_off", 7, 0, 0.05, 0.03, "0.25"),
     ]
-    assert bt.account_fields([*events, *booked], refusals, closures, [(3, 20.0)]) == {
+    assert bt.account_fields([*events, *booked], refusals, closures, [(3, 20.0)], [1200.004, 0.5]) == {
         "count_changes": 3,
         "received_fractions": 62.76,
         "received_rights": 2.05,
@@ -1222,12 +1229,19 @@ def test_a_stores_summary_counts_what_the_walk_did_to_its_account():
         "written_off": 800.21,
         "written_down_at_end": 1,
         "written_down_at_end_value": 60.0,
+        "held_through_unresolved": 2,
+        "held_through_late": 1,
+        "held_through_unread": 1,
+        # two sales sold new shares of a split or a bonus: what they were worth at each sale's price
+        "sold_before_credit": 2,
+        "sold_before_credit_value": 1200.5,
     }
     nothing = bt.account_fields([], [])
     received = ("received_fractions", "received_rights", "received_schemes", "received_recoveries")
-    values = (*received, "written_off", "written_down_at_end_value")
+    values = (*received, "written_off", "written_down_at_end_value", "sold_before_credit_value")
     counts = ("count_changes", "refused_unsettled", "write_downs", "write_downs_ended", "write_offs")
-    assert nothing == {**dict.fromkeys(values, 0.0), **dict.fromkeys((*counts, "written_down_at_end"), 0)}
+    counts += ("written_down_at_end", *HELD_THROUGH, "sold_before_credit")
+    assert nothing == {**dict.fromkeys(values, 0.0), **dict.fromkeys(counts, 0)}
     assert all(isinstance(nothing[name], float) for name in values)  # a summary's field keeps its kind
 
 
@@ -1853,6 +1867,8 @@ def said(out: Path, *names: str) -> list:
 
 COUNTED = ("write_downs", "write_downs_ended", "write_offs", "written_off", "received_recoveries")
 AT_END = ("written_down_at_end", "written_down_at_end_value")
+HELD_THROUGH = ("held_through_unresolved", "held_through_late", "held_through_unread")
+TOO_SOON = ("sold_before_credit", "sold_before_credit_value")
 
 
 @pytest.mark.parametrize("runs", RUNS)
@@ -2289,6 +2305,510 @@ def test_a_recovery_is_from_nought_to_one_and_a_write_off_comes_after_a_write_do
             bt.Stopped(0.5, down, off)
 
 
+# ── what no record established, and new shares sold too soon (ADR-039, step 6, fourth part) ──
+
+
+def rising(symbol: str, isin: str, start: float, **more) -> Line:
+    """A company that gains 1% a session, but as its action and its opens say: one a replay buys and holds."""
+    return Line(start, ((0, 34, 0.010),), ((0, symbol, "EQ", isin),), **more)
+
+
+DOUBTS: Lines = {
+    "INFY": TRENDS["INFY"],
+    # a bonus of 1:1 is recorded and the open does not show it: the count test fails
+    "FAILS": rising("FAILS", "INE031Q01011", 100),
+    # the same of a share that is falling by then: the rules sell it at the open of that very session
+    "FALLS": Line(80, ((0, 11, 0.015), (12, 16, -0.05), (17, 34, 0.0)), ((0, "FALLS", "EQ", "INE039Q01014"),)),
+    # a rights issue whose record gives a premium, and no bundle gives the face value
+    "NOFACE": rising("NOFACE", "INE032Q01019", 200, opens=((13, 0.96),)),
+    # a reduction of capital: the open is 30% up, and the record does not say how many shares went
+    "RISER": rising("RISER", "INE033Q01017", 50, opens=((14, 1.3),)),
+    # one share made five, and the record is first in the bundle of that session
+    "LATER": rising("LATER", "INE034Q01015", 500, action=(16, Fraction(1, 5))),
+    # a bonus of 1:1 whose record comes two sessions after it
+    "LATEST": rising("LATEST", "INE035Q01012", 300, action=(18, Fraction(1, 2))),
+    # a bonus in shares of another class: the wording does not read
+    "UNREAD": rising("UNREAD", "INE036Q01010", 150, opens=((22, 0.92),)),
+    # a bonus and a split recorded in time, and one record of both in the bundle of their session
+    "TWICE": rising("TWICE", "INE037Q01018", 800, action=(24, Fraction(1, 4))),
+    # a bonus that is applied, and beside it a rights issue whose wording does not read
+    "BOTH": rising("BOTH", "INE038Q01016", 400, action=(26, Fraction(1, 2))),
+}
+DOUBTS_RECORDS = {  # the bundle that first carries each record
+    9: [("FAILS", 12, "BONUS 1:1"), ("NOFACE", 13, files.UGRO)],
+    10: [("RISER", 14, "CAPITAL REDUCTION"), ("FALLS", 13, "BONUS 1:1")],
+    16: [("LATER", 16, "FV SPLT FRM RS 10 TO RS 2")],
+    19: [("UNREAD", 22, "BONUS 1 DVR : 10 EQ SHARE")],
+    20: [("LATEST", 18, "BONUS 1:1")],
+    21: [("TWICE", 24, "BONUS 1:1"), ("TWICE", 24, "FV SPLT FRM RS 10 TO RS 5")],
+    23: [("BOTH", 26, "BONUS 1:1"), ("BOTH", 26, "RIGHTS 4FULLY/2PARTLY")],
+    24: [("TWICE", 24, "BON 1:1/FVSPLIT RS10TORS5")],
+}
+# What the store says its records left in a price: the session, the day a replay can know of it, and which
+LEFT = {
+    "FAILS": (12, 12, "count_test"),
+    "FALLS": (13, 13, "count_test"),
+    "NOFACE": (13, 13, "no_face_value"),
+    "RISER": (14, 14, "rise"),
+    "LATER": (16, 16, "late"),
+    "LATEST": (18, 20, "late"),
+    "UNREAD": (22, 22, "unread"),
+    "BOTH": (26, 26, "unread"),
+}
+LISTED_AS = {  # and how events.csv lists each, on the day the replay can know of it
+    symbol: (known, bt.left_kind(what)) for symbol, (_, known, what) in LEFT.items()
+}
+
+
+@pytest.fixture(scope="module")
+def doubts(tmp_path_factory) -> tuple[Path, nh.Store]:
+    """The files of the companies above and the store of all of them. No test changes either."""
+    files_dir = tmp_path_factory.mktemp("doubts")
+    serve_trends(files_dir, lines=DOUBTS, records=DOUBTS_RECORDS, faces={})
+    return files_dir, trends_store(files_dir, changes=[])
+
+
+def left_of(store: nh.Store, upto: int = len(TRENDS_DAYS) - 1) -> dict[str, tuple[int, int, str]]:
+    """What a store says is left in a price, as each becomes known session by session, by its company's symbol."""
+    found = {}
+    for day in TRENDS_DAYS[: upto + 1]:
+        for one in store.learned(day):
+            symbol = store.printed(one.company, one.session, last=1)[-1].symbol
+            assert one.known == day and symbol not in found
+            found[symbol] = (TRENDS_DAYS.index(one.session), TRENDS_DAYS.index(one.known), one.what)
+    return found
+
+
+def unsettled_rows(tables: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
+    """The rows of ``events.csv`` that change nothing: the holdings held through what no record established."""
+    rows = [e for e in tables["events"] if e["kind"] in ("late", "unread") or e["kind"].startswith("unresolved:")]
+    assert len({e["symbol"] for e in rows}) == len(rows)
+    return {e["symbol"]: e for e in rows}
+
+
+def test_a_store_says_what_its_records_left_in_a_price_and_from_which_day_a_replay_can_know_it(doubts, tmp_path):
+    """ "A summary counts what the rules left in the price": an unresolved action, a rise, a late or unread record."""
+    files_dir, store = doubts
+    assert left_of(store) == LEFT
+    by = {
+        store.printed(one.company, one.session, last=1)[-1].symbol: one
+        for n in range(35)
+        for one in store.learned(T(n))
+    }
+    # the close before the session and that session's open over it, as the price files print them
+    for symbol in ("FAILS", "NOFACE", "LATER", "LATEST", "UNREAD", "BOTH"):
+        (open_, _), (_, close) = (
+            printed_on(LEFT[symbol][0], symbol, DOUBTS),
+            printed_on(LEFT[symbol][0] - 1, symbol, DOUBTS),
+        )
+        assert (by[symbol].close, by[symbol].ratio) == (close, pytest.approx(open_ / close, abs=1e-12)), symbol
+    assert [round(by[symbol].ratio, 2) for symbol in ("FAILS", "NOFACE", "LATER", "LATEST", "UNREAD", "BOTH")] == [
+        1.0,
+        0.96,
+        0.2,
+        0.5,
+        0.92,
+        0.5,  # the bonus that was applied is in it: how much of an open the rights issue made is not known
+    ]
+    # a scheme whose open rose is established and applied as nothing: its own ratio, on the close before it
+    (rise,) = [f for f in store.factors if f.symbol == "RISER"]
+    assert (rise.status, by["RISER"].ratio, by["RISER"].close) == (
+        "ok",
+        rise.scheme,
+        printed_on(13, "RISER", DOUBTS)[1],
+    )
+    assert rise.scheme is not None and round(rise.scheme, 2) == 1.3
+
+    # TWICE's late record is of a bonus and a split, and an action of that session gave the count: nothing is left
+    twice, latest = (files.named(store, symbol, T(34)) for symbol in ("TWICE", "LATEST"))
+    assert [(note.what, note.ex) for note in store.notes if note.symbol == "TWICE"] == [("late", T(24))]
+    assert store.left(twice, T(34)) == [] and "TWICE" not in by
+    # BOTH's bonus was applied too, and its other record is of a rights issue: that is left
+    assert [(f.status, f.count, f.rights) for f in store.factors if f.symbol == "BOTH"] == [
+        ("ok", Fraction(1, 2), None)
+    ]
+    # one company's, as of a date: a record that came after its session is known from the day it came
+    assert store.left(latest, T(19)) == [] and store.left(latest, T(20)) == [by["LATEST"]]
+    assert store.left(latest, T(34)) == [by["LATEST"]] and store.learned(T(18)) == []
+    with pytest.raises(nh.NotHeld):
+        store.learned(T(34) + timedelta(days=30))
+    with pytest.raises(nh.NotHeld):
+        store.left(latest, T(0) - timedelta(days=1))
+
+    # a store that ends on a session says the same of every day up to it, and nothing of a later one
+    cut_dir = tmp_path / "files"
+    shutil.copytree(files_dir, cut_dir, ignore=shutil.ignore_patterns("store"))
+    for n in (11, 12, 13, 17, 18, 19, 20, 25, 26):
+        cut = trends_store(cut_dir, T(n), changes=[])
+        assert left_of(cut, n) == {symbol: one for symbol, one in LEFT.items() if one[1] <= n}, n
+
+
+FINER: Lines = {
+    "INFY": TRENDS["INFY"],
+    # a bonus that NSE gave a later date before the first one came: the first record is withdrawn
+    "MOVED": flat("MOVED", "INE041R01019", 100, action=(15, Fraction(1, 2))),
+    # a company whose first session is the ex-date of a wording that does not read: no close stands before it
+    "NEWCO": Line(100, ((30, 34, 0.0),), ((30, "NEWCO", "EQ", "INE042R01017"),)),
+    # a rights issue and a demerger, each first in the bundle of its session
+    "LATERTS": flat("LATERTS", "INE043R01015", 200, opens=((12, 0.96),)),
+    "LATEDEM": flat("LATEDEM", "INE044R01013", 100, opens=((14, 0.8),)),
+    # a bonus of 1:1 that is applied, and a reduction of capital after which the open is 15% up on the new count
+    "RISEN": flat("RISEN", "INE047R01016", 100, action=(20, Fraction(1, 2)), opens=((20, 1.15),)),
+    # a bonus recorded twice in time, once in a wording that does not read
+    "SAIDTWICE": flat("SAIDTWICE", "INE048R01014", 100, action=(22, Fraction(1, 2))),
+    # a bonus with a demerger, and a bonus with a rights issue: applied, and one record of both comes on the session
+    "DEMBONUS": flat("DEMBONUS", "INE049R01012", 100, action=(24, Fraction(1, 2)), opens=((24, 0.8),)),
+    "RTSBONUS": flat("RTSBONUS", "INE050R01010", 400, action=(26, Fraction(1, 2)), opens=((26, 0.96),)),
+    # a bonus that is applied, and eleven sessions on another whose record is first in the bundle of its session
+    "AGAIN": flat("AGAIN", "INE051R01018", 100, action=(16, Fraction(1, 2)), opens=((27, 0.25),)),
+    # a bonus that is applied, and one record of it and of a rights issue comes on the session: no action gave that
+    "HALFGIVEN": flat("HALFGIVEN", "INE052R01016", 400, action=(18, Fraction(1, 2)), opens=((18, 0.96),)),
+    # a bonus whose record comes two sessions late, and by then the company has another symbol
+    "RENAMED": Line(
+        300,
+        ((0, 34, 0.0),),
+        ((0, "RENAMED", "EQ", "INE053R01014"), (11, "RENAMEDB", "EQ", "INE053R01014")),
+        action=(10, Fraction(1, 2)),
+    ),
+}
+FINER_RECORDS = {
+    7: [("MOVED", 10, "BONUS 1:1")],
+    8: [("MOVED", 15, "BONUS 1:1")],
+    12: [("LATERTS", 12, files.UGRO), ("RENAMED", 10, "BONUS 1:1")],
+    13: [("AGAIN", 16, "BONUS 1:1")],
+    14: [("LATEDEM", 14, "DEMERGER")],
+    15: [("HALFGIVEN", 18, "BONUS 1:1")],
+    17: [("RISEN", 20, "BONUS 1:1"), ("RISEN", 20, "CAPITAL REDUCTION")],
+    18: [("HALFGIVEN", 18, "BONUS 1:1/RIGHTS 50:189")],
+    19: [("SAIDTWICE", 22, "BONUS 1:1"), ("SAIDTWICE", 22, "BONUS 1 DVR : 10 EQ SHARE")],
+    21: [("DEMBONUS", 24, "BONUS 1:1"), ("DEMBONUS", 24, "DEMERGER")],
+    23: [("RTSBONUS", 26, "BONUS 1:1"), ("RTSBONUS", 26, files.UGRO)],
+    24: [("DEMBONUS", 24, "DEMERGER/BONUS 1:1")],
+    26: [("RTSBONUS", 26, "BONUS 1:1/RIGHTS 50:189")],
+    27: [("AGAIN", 27, "BONUS 3:1")],
+    28: [("NEWCO", 30, "BONUS 1 DVR : 10 EQ SHARE")],
+}
+
+
+def test_a_record_is_left_in_a_price_only_where_no_action_of_its_session_gave_all_it_is_about(tmp_path):
+    serve_trends(tmp_path, lines=FINER, records=FINER_RECORDS, faces={23: {"RTSBONUS": "10.00"}})
+    store = trends_store(tmp_path, changes=[])
+    noted = sorted((note.symbol, note.what) for note in store.notes)
+    assert noted == [
+        ("AGAIN", "late"),
+        ("DEMBONUS", "late"),
+        ("HALFGIVEN", "late"),
+        ("LATEDEM", "late"),
+        ("LATERTS", "late"),
+        ("MOVED", "withdrawn"),
+        ("NEWCO", "unread"),
+        ("RENAMED", "late"),
+        ("RTSBONUS", "late"),
+        ("SAIDTWICE", "unread"),
+    ]
+    gave = {
+        f.symbol: (f.status, f.count is not None, f.rights is not None, f.scheme is not None) for f in store.factors
+    }
+    assert gave == {
+        "AGAIN": ("ok", True, False, False),
+        "HALFGIVEN": ("ok", True, False, False),
+        "MOVED": ("ok", True, False, False),
+        "RISEN": ("ok", True, False, True),
+        "SAIDTWICE": ("ok", True, False, False),
+        "DEMBONUS": ("ok", True, False, True),
+        "RTSBONUS": ("ok", True, True, False),
+    }
+    # a late rights issue and a late demerger are left, and so is the rise of a scheme beside a bonus that was
+    # applied. A withdrawn record is not, nor one whose company has no close before it, nor a record of what an
+    # action of its session gave: a count, a count and a scheme, a count and a rights factor. An action covers
+    # no record of another session of its company, and none that is about more than the action gave
+    assert left_of(store) == {
+        "RENAMED": (10, 12, "late"),
+        "LATERTS": (12, 12, "late"),
+        "LATEDEM": (14, 14, "late"),
+        "HALFGIVEN": (18, 18, "late"),
+        "RISEN": (20, 20, "rise"),
+        "AGAIN": (27, 27, "late"),
+    }
+    # a row is named as its session named the company, whose prices it gives, and not as the day it is listed on does
+    renamed = files.named(store, "RENAMED", T(10))
+    assert store.printed(renamed, T(12), last=1)[-1].symbol == "RENAMEDB"
+    (row,) = bt.unestablished(store, {}, {T(10): {renamed: 7}}, T(12))
+    assert (row.date, row.symbol, row.kind, row.shares_before) == (T(12), "RENAMED", "late", 7)
+    (risen,) = store.learned(T(20))
+    assert (risen.close, risen.ratio) == (100.0, 1.15)  # the close as printed, and the scheme's ratio on the new count
+    assert printed_on(20, "RISEN", FINER)[0] == 57.5  # which is that close, halved, and 15% up
+
+
+def test_two_records_that_say_the_same_of_one_session_are_one_thing_left_in_a_price(tmp_path, monkeypatch):
+    """ZUARI's two rights issues of 2019-09-13 did not read: a holding is held through that open once."""
+    again = [*DOUBTS_RECORDS[19], ("UNREAD", 22, "BON 1 DVR : 20 EQ SHARES")]
+    monkeypatch.setitem(DOUBTS_RECORDS, 19, again)
+    serve_trends(tmp_path, lines=DOUBTS, records=DOUBTS_RECORDS, faces={})
+    store = trends_store(tmp_path, changes=[])
+    assert [note.what for note in store.notes if note.symbol == "UNREAD"] == ["unread", "unread"]
+    assert left_of(store) == LEFT
+
+
+def test_a_holding_counts_when_it_was_held_at_the_open_and_is_listed_when_the_replay_can_know(doubts):
+    _, store = doubts
+    later, latest = (files.named(store, symbol, T(34)) for symbol in ("LATER", "LATEST"))
+    (open_, _), (_, close) = printed_on(16, "LATER", DOUBTS), printed_on(15, "LATER", DOUBTS)
+    # held at the open of the session: one row, of the shares held then. It moves no count and no cash
+    (row,) = bt.unestablished(store, {later: 40}, {T(16): {later: 40}}, T(16))
+    assert row == bt.Event(T(16), "LATER", "late", 40, 40, 0.0, close, str(round(open_ / close, 6)))
+    # sold the session before, or bought on a later one: not held at that open, and nothing is listed
+    assert bt.unestablished(store, {}, {T(15): {later: 40}, T(16): {}}, T(16)) == []
+    assert bt.unestablished(store, {later: 40}, {T(16): {}, T(17): {later: 40}}, T(17)) == []
+
+    # LATEST's record came two sessions after its session. Nothing can be listed before it came
+    assert bt.unestablished(store, {latest: 7}, {T(18): {latest: 7}}, T(18)) == []
+    assert bt.unestablished(store, {}, {T(18): {latest: 7}, T(19): {}}, T(19)) == []
+    # on the day it came, the holding of that session's open is listed, sold since or not
+    for since in ({}, {latest: 7}, {latest: 3}):
+        (row,) = bt.unestablished(store, since, {T(18): {latest: 7}, T(19): since, T(20): since}, T(20))
+        assert (row.date, row.symbol, row.kind, row.shares_before, row.shares_after) == (T(20), "LATEST", "late", 7, 7)
+        assert (row.cash, row.last_close) == (0.0, printed_on(17, "LATEST", DOUBTS)[1])
+    # and one bought after that open is not, though it is held on the day the record came
+    assert bt.unestablished(store, {latest: 7}, {T(18): {}, T(19): {latest: 7}, T(20): {latest: 7}}, T(20)) == []
+
+    kinds = [bt.left_kind(what) for what in ("late", "unread", "rise", "count_test", "no_face_value")]
+    assert kinds == ["late", "unread", "unresolved:rise", "unresolved:count_test", "unresolved:no_face_value"]
+
+
+@pytest.mark.parametrize("dates", [EVERY, MONDAYS], ids=["on run dates", "between two runs"])
+def test_a_replay_lists_each_holding_held_through_what_no_record_established_and_counts_them(
+    doubts, make_settings, tmp_path, dates
+):
+    _, store = doubts
+    tables = replayed(store, make_settings(cut_off_pct=0.9), dates, tmp_path)
+    rows = unsettled_rows(tables)
+    assert {symbol: (sessions_of([e])[0], e["kind"]) for symbol, e in rows.items()} == LISTED_AS
+    for symbol, e in rows.items():
+        session = LEFT[symbol][0]
+        # the shares held at the close before the session, whatever that morning's run did, and nothing paid
+        assert int(e["shares_before"]) == int(e["shares_after"]) == held_of(tables, symbol, session) > 0, symbol
+        assert float(e["cash"]) == 0.0
+        assert float(e["last_close"]) == printed_on(session - 1, symbol, DOUBTS)[1]
+    assert said(tmp_path, *HELD_THROUGH) == [4, 2, 2]  # four unresolved, two late, two unread
+    assert "TWICE" in {t["symbol"] for t in tables["trades"]} and "TWICE" not in rows
+    # none of them is a change of the account: the count events are of the two actions that were applied
+    assert {e["symbol"] for e in tables["events"] if e["kind"] == "count"} == {"TWICE", "BOTH"}
+    assert said(tmp_path, "count_changes", "received_fractions", "received_rights", "received_schemes") == [2, 0, 0, 0]
+
+    sold = {(t["symbol"], sessions_of([t])[0]): int(t["qty"]) for t in tables["trades"] if t["side"] == "SELL"}
+    if dates is EVERY:
+        # FALLS is sold at the open of the session its bonus failed on: it was held at that open, and is counted
+        assert sold["FALLS", 13] == int(rows["FALLS"]["shares_before"])
+        # LATEST is sold the session after its bonus, and its record comes a session after that: none is held by then
+        assert sold["LATEST", 19] == int(rows["LATEST"]["shares_before"]) and sessions_of([rows["LATEST"]]) == [20]
+
+
+def test_a_holding_bought_on_the_session_itself_is_not_counted(doubts, make_settings, tmp_path):
+    _, store = doubts
+    tables = replayed(store, make_settings(cut_off_pct=0.9), TRENDS_DAYS[12:], tmp_path)
+    bought = {(t["symbol"], sessions_of([t])[0]) for t in tables["trades"] if t["side"] == "BUY"}
+    # FAILS is bought on the morning its bonus fails the test: it was not held into that session
+    assert ("FAILS", 12) in bought and unsettled_rows(tables).keys() == LEFT.keys() - {"FAILS"}
+    assert said(tmp_path, *HELD_THROUGH) == [3, 2, 2]
+
+
+def test_what_a_cut_store_lists_of_them_is_what_the_whole_store_lists_up_to_its_cut(doubts, make_settings, tmp_path):
+    """The cut test of step 5, for the rows that say what no record established."""
+    files_dir, whole = doubts
+    settings = make_settings(cut_off_pct=0.9)
+    cut_dir = tmp_path / "files"
+    shutil.copytree(files_dir, cut_dir, ignore=shutil.ignore_patterns("store"))
+    seen: set[tuple[str, str, int]] = set()
+    for n in range(11, 28):
+        cut = trends_store(cut_dir, T(n), changes=[])
+        for step in (3, 1) if n in (18, 19, 20) else (3,):
+            dates = TRENDS_DAYS[n : FIRST_RUN - 1 : -step][::-1]
+            ours = replayed(cut, settings, dates, tmp_path / f"cut-{n}-{step}")
+            assert ours == replayed(whole, settings, dates, tmp_path / f"whole-{n}-{step}"), (n, step)
+            rows = unsettled_rows(ours)
+            seen.update((symbol, e["kind"], sessions_of([e])[0]) for symbol, e in rows.items())
+            # LATEST's bonus took effect on session 18 and its record came on session 20: a store that ends
+            # before it came lists nothing of it, and neither does the whole store by then
+            assert ("LATEST" in rows) == (n >= 20), (n, step)
+            assert rows.keys() == {symbol for symbol, (known, _) in LISTED_AS.items() if known <= n}, (n, step)
+    assert seen == {(symbol, kind, known) for symbol, (known, kind) in LISTED_AS.items()}
+
+
+def test_a_holding_a_link_carries_past_an_unresolved_action_of_the_other_company_is_counted(
+    make_settings, tmp_path, monkeypatch
+):
+    """LATEOLD is held and stops; LATENEW's bonus fails its test; then NSE's list makes the two one company.
+
+    An action that was applied stops the replay there. One that was not leaves the count as it is, and the
+    replay goes on: it cannot say the count is right, so the holding is counted on the link's session.
+    """
+    monkeypatch.setitem(TRENDS_RECORDS, 14, [*TRENDS_RECORDS[14], ("LATENEW", 17, "BONUS 1:1")])
+    monkeypatch.setitem(TRENDS_RECORDS, 6, [("LATEOLD", 9, "BONUS 1:1")])  # and one of its own, on its last session
+    serve_trends(tmp_path / "files")
+    store = trends_store(tmp_path / "files")
+    failed = sorted((f.symbol, TRENDS_DAYS.index(f.session), f.status) for f in store.factors if "LATE" in f.symbol)
+    assert failed == [("LATENEW", 17, "count_test"), ("LATEOLD", 9, "count_test")]
+    tables = replayed(store, make_settings(cut_off_pct=0.9), TRENDS_DAYS[FIRST_RUN:24], tmp_path / "out")
+    first, old = held_of(tables, "LATEOLD", 9), held_of(tables, "LATEOLD", 21)
+    new = held_of(tables, "LATENEW", 17)
+    rows = [e for e in tables["events"] if e["kind"].startswith("unresolved")]
+    listed = [(sessions_of([e])[0], e["symbol"], e["kind"], int(e["shares_before"])) for e in rows]
+    # its own on that session, as any holding's. Then under the new name on the link's session, for the shares
+    # of the old symbol, and for nothing that was on or before its own last candle. LATENEW's were not held on 17
+    assert first > 0 and old > 0 and new == 0
+    assert listed == [(9, "LATEOLD", "unresolved:count_test", first), (21, "LATENEW", "unresolved:count_test", old)]
+    assert float(rows[1]["last_close"]) == printed_on(16, "LATENEW")[1] and said(tmp_path / "out", *HELD_THROUGH) == [
+        2,
+        0,
+        0,
+    ]
+    # the session after the link the holding is the new company's, which traded the day before: nothing more
+    company = files.named(store, "LATEOLD", T(9))
+    assert len(bt.unestablished(store, {company: old}, {}, T(21))) == 1
+    assert bt.unestablished(store, {company: old}, {}, T(22)) == []
+    # a replay that holds only the new symbol, bought after that session, has nothing to count
+    after = replayed(store, make_settings(cut_off_pct=0.9), TRENDS_DAYS[19:24], tmp_path / "new")
+    assert not [e for e in after["events"] if e["kind"].startswith("unresolved")]
+    assert "LATENEW" in {row["symbol"] for row in after["portfolio"]}
+
+    # an action on the link's own session is the company's own that morning: listed once, as any holding's is
+    monkeypatch.setitem(TRENDS_RECORDS, 14, [("SPLITCO", 17, "FV SPLT FRM RS 10 TO RS 2")])
+    monkeypatch.setitem(TRENDS_RECORDS, 18, [("LATENEW", 21, "BONUS 1:1")])
+    serve_trends(tmp_path / "on")
+    store = trends_store(tmp_path / "on")
+    failed = sorted((f.symbol, TRENDS_DAYS.index(f.session), f.status) for f in store.factors if "LATE" in f.symbol)
+    assert failed == [("LATENEW", 21, "count_test"), ("LATEOLD", 9, "count_test")]
+    company = files.named(store, "LATEOLD", T(9))
+    (row,) = bt.unestablished(store, {company: 3}, {T(21): bt.carried(store, {company: 3}, T(21))}, T(21))
+    assert (row.symbol, row.kind, row.shares_before) == ("LATENEW", "unresolved:count_test", 3)
+
+
+def test_a_record_of_a_symbol_a_link_later_joins_to_a_company_is_left_once_on_its_own_session(tmp_path, monkeypatch):
+    """LATENEW's bonus goes ex on session 17 and its record first comes on 22, the session after the link."""
+    monkeypatch.setitem(TRENDS_RECORDS, 22, [*TRENDS_RECORDS[22], ("LATENEW", 17, "BONUS 1:1")])
+    serve_trends(tmp_path / "files")
+    store = trends_store(tmp_path / "files")
+    old, new = files.named(store, "LATEOLD", T(9)), files.named(store, "LATENEW", T(17))
+    assert store.heir(new, T(20)) == new and store.heir(new, T(21)) == old
+    # from the link on the older company's own candles are LATENEW's, and the first of them is no session of the
+    # record's: the symbol traded from its ex-date on as a company of its own
+    (one,) = store.learned(T(22))
+    assert (one.company, one.session, one.what, one.close) == (new, T(17), "late", printed_on(16, "LATENEW")[1])
+    assert left_of(store) == {"LATENEW": (17, 22, "late")} and left_of(store, 21) == {}
+    shutil.copytree(tmp_path / "files", tmp_path / "cut", ignore=shutil.ignore_patterns("store"))
+    assert left_of(trends_store(tmp_path / "cut", T(21)), 21) == {}  # as a store says that ends before it came
+    assert left_of(trends_store(tmp_path / "cut", T(22)), 22) == {"LATENEW": (17, 22, "late")}
+    # a holding of LATENEW at that open is listed on the day the record came, under the company it then was
+    (row,) = bt.unestablished(store, {}, {T(17): {new: 4}}, T(22))
+    assert (row.symbol, row.kind, row.shares_before, row.last_close) == ("LATENEW", "late", 4, one.close)
+    # not listed, and it should be: a holding of the old symbol that the link carried past that session. On
+    # the link's session the record had not come, and when it comes the holding is the new company's
+    opens = {T(n): bt.carried(store, {old: 3}, T(n)) for n in range(10, 23)}
+    assert [bt.unestablished(store, {old: 3}, opens, T(n)) for n in (21, 22)] == [[], []]
+
+
+def test_new_shares_sold_within_seven_sessions_are_counted_by_what_went_beyond_the_old_count():
+    """ "And that new shares can be sold at once. They cannot." The seventh session is counted and the eighth is not."""
+    fresh = bt.NewShares()
+    fresh.raised(10, 1, 100)  # a bonus of 1:1 at the open of session 10: a hundred shares are two hundred
+    fresh.traded(10, 1, "SELL", 60, 50.0)  # sixty of the hundred held before it
+    assert fresh.sold == []
+    fresh.traded(12, 1, "SELL", 80, 55.0)  # forty are left of them: the other forty are new shares
+    assert fresh.sold == [40 * 55.0]
+    fresh.traded(14, 1, "SELL", 10, 60.0)  # and now every share sold is one
+    assert fresh.sold == [2200.0, 600.0]
+    fresh.traded(14, 2, "SELL", 500, 60.0)  # a company whose count no action raised
+    assert fresh.sold == [2200.0, 600.0]
+
+    # what was bought since can be delivered as well
+    bought = bt.NewShares()
+    bought.raised(10, 2, 100)
+    bought.traded(10, 2, "BUY", 30, 50.0)
+    bought.traded(15, 2, "SELL", 130, 50.0)
+    assert bought.sold == []
+    bought.traded(15, 2, "SELL", 1, 50.0)
+    assert bought.sold == [50.0]
+
+    for session, counted in ((10, True), (17, True), (18, False), (25, False)):
+        late = bt.NewShares()
+        late.raised(10, 3, 100)
+        late.traded(session, 3, "SELL", 101, 10.0)  # one share more than was held before
+        assert late.sold == ([10.0] if counted else []), session
+        late.traded(session, 3, "SELL", 100, 10.0)
+        assert late.sold == ([10.0, 1000.0] if counted else []), session
+    assert bt.NEW_SHARES_WITHIN == 7 and bt.NewShares().within == 7
+
+    # a sale of the whole old count is no more than could be delivered, and a later action starts again
+    again = bt.NewShares()
+    again.raised(10, 4, 100)
+    again.traded(11, 4, "SELL", 100, 10.0)
+    again.raised(12, 4, 100)
+    again.traded(13, 4, "SELL", 100, 10.0)
+    assert again.sold == []
+
+
+def test_a_count_that_a_split_or_a_bonus_raised_is_new_shares_and_a_consolidation_is_not(trends):
+    _, store = trends
+    splitco, dearco, away, steady = (
+        files.named(store, name, T(34)) for name in ("SPLITCO", "DEARCO", "AWAY", "STEADY")
+    )
+    held = {splitco: 10, dearco: 25, away: 9, steady: 5}
+
+    def raised(session: int) -> dict[int, int]:
+        now, _ = bt.opened(store, held, T(session))
+        return bt.new_shares(bt.carried(store, held, T(session)), now)
+
+    assert raised(17) == {splitco: 10}  # one share made five
+    assert raised(23) == {}  # ten made one
+    assert raised(24) == {} and raised(27) == {away: 9}  # a bonus that waits for its company to trade again
+    assert raised(20) == {}  # a rights issue raises no count
+
+
+def test_an_open_that_raises_a_count_starts_the_seven_sessions_from_its_own_number(trends):
+    _, store = trends
+    splitco = files.named(store, "SPLITCO", T(34))
+    number = {day: n for n, day in enumerate(TRENDS_DAYS)}
+    for last, counted in ((24, [4000.0]), (25, [])):  # the seventh session after the split's, and the eighth
+        fresh, opens = bt.NewShares(), {}
+        now, _ = bt.opened(store, {splitco: 10}, T(17))
+        assert bt.counted_at_open(store, {splitco: 10}, now, T(17), opens, fresh, number) == []
+        assert opens == {T(17): {splitco: 10}} and now == {splitco: 50}  # opened with the old count, and made five
+        fresh.traded(number[T(last)], splitco, "SELL", 50, 100.0)
+        assert fresh.sold == counted
+    quiet = bt.NewShares()  # an open that raises nothing starts nothing
+    assert bt.counted_at_open(store, {splitco: 50}, {splitco: 50}, T(18), {}, quiet, number) == []
+    quiet.traded(18, splitco, "SELL", 50, 100.0)
+    assert quiet.sold == []
+
+
+def test_the_summary_counts_a_sale_of_more_than_the_old_count_within_seven_sessions_of_a_bonus(
+    trends, make_settings, tmp_path
+):
+    """The plan's test of step 6's fourth part."""
+    _, store = trends
+    settings = make_settings(cut_off_pct=0.9)
+    # AWAY's bonus of 2:3 takes effect on session 27, a Wednesday, and that morning's run sells all of it
+    tables = replayed(store, settings, WEDNESDAYS, tmp_path / "wed")
+    (bonus,) = [e for e in tables["events"] if (e["symbol"], e["kind"]) == ("AWAY", "count")]
+    (sale,) = [t for t in tables["trades"] if (t["symbol"], t["side"], sessions_of([t])) == ("AWAY", "SELL", [27])]
+    beyond = int(sale["qty"]) - int(bonus["shares_before"])
+    assert sessions_of([bonus]) == [27] and int(sale["qty"]) == int(bonus["shares_after"]) and beyond > 0
+    assert said(tmp_path / "wed", *TOO_SOON) == [1, pytest.approx(beyond * float(sale["price"]), abs=0.005)]
+    # SPLITCO split on a Wednesday too, and that morning's run sold fewer than were held before it
+    (split,) = [e for e in tables["events"] if (e["symbol"], e["kind"]) == ("SPLITCO", "count")]
+    (part,) = [t for t in tables["trades"] if (t["symbol"], t["side"], sessions_of([t])) == ("SPLITCO", "SELL", [17])]
+    assert sessions_of([split]) == [17] and 0 < int(part["qty"]) < int(split["shares_before"])
+
+    # on Mondays the rules sell some of SPLITCO three sessions after the split, and of AWAY three after its bonus:
+    # each time fewer than were held before it
+    tables = replayed(store, settings, MONDAYS, tmp_path / "mon")
+    old = {e["symbol"]: int(e["shares_before"]) for e in tables["events"] if e["kind"] == "count"}
+    sales = {(t["symbol"], sessions_of([t])[0]): int(t["qty"]) for t in tables["trades"] if t["side"] == "SELL"}
+    assert 0 < sales["SPLITCO", 20] < old["SPLITCO"] and 0 < sales["AWAY", 30] < old["AWAY"]
+    assert said(tmp_path / "mon", *TOO_SOON) == [0, 0.0]
+
+
 # ── the command over a store ─────────────────────────────────────────────────
 
 SETS = [arg for name, value in SHORT.items() for arg in ("--set", f"{name}={value}")]  # the short windows, as options
@@ -2660,6 +3180,11 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
         "written_off": 96722.52,
         "written_down_at_end": 1,
         "written_down_at_end_value": 1250.0,
+        "held_through_unresolved": 5,
+        "held_through_late": 1,
+        "held_through_unread": 2,
+        "sold_before_credit": 3,
+        "sold_before_credit_value": 35582.02,
     }
     old = {"label": "old", "from": "2021-01-06", "to": "2026-09-09", "weeks": 296, "cagr": 0.21}  # before ADR-038
 
@@ -2704,12 +3229,16 @@ def test_both_comparisons_say_what_a_summary_was_made_from_and_read_one_that_doe
     assert rows["received_recoveries"] == ["-", "48361.2600"] and rows["written_off"] == ["-", "96722.5200"]
     assert (rows["write_downs"], rows["write_downs_ended"], rows["write_offs"]) == (["-", "3"], ["-", "1"], ["-", "2"])
     assert rows["written_down_at_end"] == ["-", "1"] and rows["written_down_at_end_value"] == ["-", "1250.0000"]
+    # and what the summary counts of the holdings no record settled, and of the new shares sold too soon
+    assert [rows[name] for name in HELD_THROUGH] == [["-", "5"], ["-", "1"], ["-", "2"]]
+    assert [rows[name] for name in TOO_SOON] == [["-", "3"], ["-", "35582.0200"]]
     account = ("refused_no_cash", "refused_unsettled", "count_changes", "received_fractions")
     account += ("received_rights", "received_schemes", "received_recoveries", *COUNTED[:4], *AT_END)
+    account += (*HELD_THROUGH, *TOO_SOON)
     order = [list(rows).index(name) for name in account]
     assert order == sorted(order)
     alone = {r.split()[0]: r.split()[1:] for r in bt.compare_table([kite, old]).splitlines()[1:]}
-    of_a_store = {"store", "store_to", "scheme_fall", "gaps", *OF_STOPPED, *COUNTED, *AT_END}
+    of_a_store = {"store", "store_to", "scheme_fall", "gaps", *OF_STOPPED, *COUNTED, *AT_END, *HELD_THROUGH, *TOO_SOON}
     assert alone["source"] == ["kite", "kite"] and not alone.keys() & of_a_store
 
     # each summary is printed under its own note: a replay of a store is not read under the cache's caveat
