@@ -890,12 +890,14 @@ Kite's index into the cache. Its five checks have run, and *Where
 step 8 stands* gives each. The index differs from Kite's on 168
 closes, by one to six paise. The owner allowed six paise on
 2026-12-28, with the regime read on both, and under that rule the
-index passes. The plan gives the owner the reading of the unresolved
-and the unexplained, and the ADR stays Accepted until that is done.
-Four follow-ups are open: two of step 6, which *What step 6 leaves
-open now* names, and two of the longer index, which *Two things a
-longer index changes* names. *What step 8 turned up* lists what the
-checks found for the owner to read.
+index passes. The owner read the unresolved and the unexplained on
+2026-12-29 and gave three rows for the overrides table: the tenth
+part. The seventh and eighth parts are of the store before those
+rows, and are to be repeated on the new one. The ADR stays Accepted
+until then. Four follow-ups are open: two of step 6, which *What
+step 6 leaves open now* names, and two of the longer index, which
+*Two things a longer index changes* names. *What step 8 turned up*
+lists what the checks found for the owner to read.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -4297,9 +4299,9 @@ the broker's charges as read on 2026-12-25, on every date."
 - **The data**: the lists of the third and fourth parts are
   made, and the comparison of the sixth is recorded. The
   plan ends this check with the owner reading the
-  unresolved and the unexplained, 245 and 143 rows. That
-  reading is the owner's, and none is recorded here. It is
-  what the ADR waits for.
+  unresolved and the unexplained, 245 and 143 rows. The
+  owner read them on 2026-12-29, and three rows came of
+  it: the tenth part.
 - **The engine**: passed, in the suite and on the owner's
   candles.
 - **The differences and the assumptions**: recorded, in the
@@ -4316,10 +4318,14 @@ it is acted on here.
   VARUNSHIP and JSLHISAR were written off at the recovery,
   where a holder may have received another company's
   shares. The store has no rule for that.
-- **Moves beside which Kite's basis changes**: DOLPHIN on
-  2024-01-29, WEL on 2024-11-12 and LANCER on 2026-08-17,
-  after the ones the fourth part names. Each would take an
-  owner's row, with a source.
+- **Moves beside which Kite's basis changes**: WEL on
+  2024-11-12 and LANCER on 2026-08-17, after the ones the
+  fourth part names. Each would take an owner's row, with a
+  source. DOLPHIN's of 2024-01-29 has its row: the tenth
+  part.
+- **DUCON's bonus of 2022-04-18**, which its annual report
+  confirms and the count test refuses. The owner left it
+  unresolved, for a decision of its own.
 - **Kite's candles**, as the kit holds them: a step at a
   change of series in three shares; dividends taken out of
   VEDL's and GNFC's prices; the SME period of a share that
@@ -4392,6 +4398,83 @@ only where a close differs; a close on its average counted
 as above it; the average taken in floats; an average of
 199 or of 201 closes; and the regime read where the two
 calendars differ.
+
+**Step 8, tenth part: the owner's reading of the two lists,
+and three rows.** The plan ends its second check with the
+owner reading the unresolved and the unexplained. The owner
+read them on 2026-12-29: all 245 actions and all 143 moves,
+against the archived prices. The owner also accepted the
+five readings of the ninth part, and ran `check` on their
+own files: both checks passed, with status 0. Three rows
+came of the reading, each with its source. They are in
+`docs/nse-overrides.csv`, after the twelve of step 3.
+Nothing in the module changed.
+
+- **NGIL, a price paid.** NSE's record of 2022-03-30 is a
+  rights issue of one for four at a premium of Rs 110, and
+  gives no face value. The row gives Rs 120 a share, from
+  the letter of offer. The factor is 0.9022. The share
+  opened at 214.00 after 234.80, which the factor makes
+  211.84.
+- **HILTON, a price paid.** The record of 2022-10-20 is two
+  for five at a premium of Rs 45. The row gives Rs 55, from
+  the abridged letter of offer. The factor is 0.9401. The
+  share opened at 66.00 after 69.60, which the factor makes
+  65.43.
+- **DOLPHIN, a record.** The store held none for it. The
+  row dates a split of Rs 10 into Re 1 on 2024-01-29, from
+  NSE's circular CML60253: in force from 2024-01-25, the
+  row says, and 2024-01-29 is the share's next session. It
+  last traded on 2024-01-24 at 1,830.60 and opened at
+  186.70, against a tenth of the close, 183.06. The record
+  passes the count test.
+- **The sources, as far as they were read here.** HILTON's
+  letter opened, and says what its row says: a face value
+  of Rs 10, a price of Rs 55 with a premium of Rs 45, two
+  for every five held, and a record date of 2022-10-20.
+  BSE's page for NGIL's letter refused the request, and
+  NSE's circular did not answer. Those two rows stand on
+  their sources as the owner gave them, and on the prices
+  above.
+- **DUCON stays unresolved**, as the owner asked. Its bonus
+  of one for ten on 2022-04-18 is in the company's annual
+  report, the owner found. The share opened at 29.00 after
+  29.60, where a count of 10/11 makes 26.91. The count test
+  refuses it, and the table has no row that sets the test
+  aside. Whether one should is a separate decision, the
+  owner said.
+- **The store they give.** 1,702 actions, 1,459 established
+  and 243 unresolved. Against the build before: DOLPHIN's is
+  new, NGIL's and HILTON's are established where they were
+  unresolved, and none is gone. No other row of
+  `factors.csv` changed. The companies, the links, the
+  coverage, the index, the notes and the waiting records
+  are the same files, byte for byte, and so is each of the
+  3,280 candle files: a factor is applied on reading. So
+  the sixth part stands as it is.
+- **Read as of its date**, each of the three is on one
+  basis now. DOLPHIN's last close before 2024-01-29 reads
+  183.06 where it read 1,830.60, NGIL's 211.84 and HILTON's
+  65.43.
+- **The lists.** `factors` holds 1,459: 1,112 with a count
+  factor, 132 with a rights factor and 212 with a scheme's
+  ratio. `unresolved` holds 243: 160 with no face value,
+  and the 39, 26, 13 and 5 of before. `unexplained` holds
+  142: 80 fell and 62 rose, 41 on the session after the
+  last close and 101 after a break. The other lists are as
+  they were.
+- **The store's name** moves from `b750fa22…` to
+  `84ee62a6…`, the name the owner's own build of these rows
+  gave. Builder version 3 stands. The build and `check`
+  were run here in scratch, on the owner's bundles, which
+  were read and not written. Both checks pass on the new
+  store as on the old: the calendar, and the index with its
+  168 closes allowed and the regime the same on each of
+  the 4,014 sessions. The owner's own store is still
+  `b750fa22` until the owner builds again.
+
+**The suite** is as it was, 1,372 tests, with `ruff`, `ty`
+and the hooks: no test reads the repository's table.
 
 ## Notes
 
