@@ -1,8 +1,8 @@
 # ADR-037: Decide on candles through the day before the run
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-21
-- **Last Updated**: 2026-12-21
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
@@ -268,8 +268,26 @@ Accepted by the owner on 2026-12-21, with one change to the draft: a
 fresh download is forced by a setting, `REFRESH_CANDLES`, which is now
 point 5 of the Decision.
 
-Built on 2026-12-21, and not yet Implemented: the owner's two runs in
-step 5 of the plan are still to come.
+Built on 2026-12-21. Implemented on 2026-12-29, on the owner's word: an
+ADR whose code changes are done is marked Implemented. That sets aside
+the condition of step 5 of the plan, the owner's two runs in market
+hours. Four plan runs have been made on this code, from 2026-12-21 to
+2026-12-27, none in market hours. The owner's run records in `runs/`
+show this of the two on 2026-12-29:
+
+- **The last prices are the previous session's closes**: seen in two
+  runs, each set beside the candle cache. The run of 2026-12-21 at 22:01
+  was made after that day's close. Of the 2,356 rows of its
+  `universe.csv` with a last price, 2,351 give the close of 2026-12-18
+  and none that of 2026-12-21. In the run of 2026-12-23 at 08:40, 2,352
+  of 2,355 give the close of 2026-12-22. Two rows of each are an earlier
+  close of a share with no candle on that session. Three rows and one
+  are neither, and were not looked into.
+- **A second run of a date that makes no candle requests and writes the
+  same ranking**: no run on record. Each of the four is the only one of
+  its date on this code, and each made about 2,660 candle requests. The
+  suite holds the rule against a fake broker. A second run on a day the
+  first has run would show it against Kite.
 
 - `candles.py`: `CandleStore.get` ends its window the day before
   `today()`; `before()` drops rows dated on or after a day, applied to
