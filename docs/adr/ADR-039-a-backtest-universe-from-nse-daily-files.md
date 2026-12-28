@@ -866,9 +866,10 @@ after that morning's orders.
 ## Implementation Status
 
 Accepted by the owner on 2026-12-27, after three reviews and the
-owner's answers to the twelve questions in Notes. Steps 1 to 5 of
-eight are built, and the first three of step 6's four parts.
-The ADR stays Accepted until step 8.
+owner's answers to the twelve questions in Notes. Steps 1 to 6 of
+eight are built. Three follow-ups of step 6 are open, and the
+end of this section names them. The ADR stays Accepted until
+step 8.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -3248,6 +3249,88 @@ share that is back has not been looked at. Its last wording
 is the next slice, with the owner's word on when a figure may
 be quoted. No return is quoted here, and nothing is claimed
 of the time a replay takes.
+
+**Accepted by the owner on 2026-12-28: the sale of a share
+that is back stays as built.** No rule is changed. No sale
+was made for the five sessions alone among 50,531 trades, and
+the owner took that as enough. It closes what was left open
+for step 6 when the owner first accepted that sale. Three
+limits are recorded beside it, as the owner asked:
+
+- **The 67 exit orders are a possible divergence from live
+  trading.** They are those of five replays of the whole
+  range, at the default settings, on the store `b750fa22…`.
+  Other settings and another store were not replayed.
+- **What the weekly run's other rules would have decided is
+  not measured**: its rank cut-off and its trailing stop, for
+  a holding the replay asked to leave.
+- **Whether a share that is back would have been bought is
+  not measured.** The replay does not rank it on the run date
+  on which it first trades again.
+
+**Step 6, fourth part, third slice: the note's last
+wording.** The note that a store's summary carries is
+reworded. Nothing else is changed: no rule, no field, and
+nothing a replay writes but the note in `summary.json`.
+
+- **Its lead is "Not validated yet"**, in place of "Not a
+  result yet". The account between two runs is built. What a
+  figure still waits for is step 8, none of whose five checks
+  has been run.
+- **Its body is as it was**: each date's own companies, the
+  share count, the cash of a rights issue and of a demerger,
+  the write-down and the write-off at a recovery that is an
+  assumption, and what the summary counts.
+- **One sentence is new**, in place of the one that said the
+  sale of a share that is back had not been looked at. It
+  gives the rule and not the measurement above, since the
+  note goes with every replay, at any settings: a company
+  that traded in none of the five sessions is not bought and,
+  if held, is asked to leave, a rule the weekly run does not
+  have. The sentence points at no file. An `unranked` reason
+  in `trades.csv` is not that rule's mark: all 23 such sales
+  of the five replays were short of history, which the weekly
+  run sells too. The second slice says how each cause reads.
+- **Its last sentence is "Quote a figure of this summary only
+  with this note"**, in place of "Quote no figure of this
+  summary".
+
+**Put to the owner: the last sentence.** The owner deferred
+the reporting of a return three times: twice until step 6 was
+complete, once without a term, and never to step 8. With this
+slice the four parts of step 6 are built. So the note no
+longer forbids a figure. It asks that one be quoted with the
+note, whose lead says that the store is not validated. If the
+owner would keep every figure back until step 8, the last
+sentence goes back to what it was, and the lead stays.
+
+**No figure is quoted here.** The five replays of the second
+slice carry the old note, and Wednesday's is of the earlier
+code. A figure, once the owner asks for one, comes from a
+replay of the code as pushed.
+
+**The suite**: 1,292 tests pass, as many as before, with
+`ruff`, `ty` and the hooks. The test of the note pins its
+lead, each sentence of its body and its last sentence, and
+that the three old wordings are gone. The table `run` prints,
+`compare` and both pages of the console are tested on the new
+lead. No replay of the owner's files was made for this slice:
+it changes one constant.
+
+**What step 6 leaves open.** Nothing of the plan's. Three
+follow-ups stand, none of them built:
+
+- the count of new shares sold too soon is too low where a
+  second rise falls within seven sessions of a first, which
+  the owner asked to have kept;
+- a holding that a link carried past a session whose record
+  was first published after the link is not listed;
+- nothing yet guards a replay of one source against writing
+  over the results of another. It is to be closed before
+  step 8.
+
+The reporting of returns and the time a replay takes come
+next. The owner deferred both until step 6 was done.
 
 ## Notes
 

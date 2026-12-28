@@ -46,10 +46,10 @@ Three commands behind ``python -m stocks_on_the_move.backtest``:
 ADR-023 is the harness, ADR-038 its fills and marks, ADR-039 the store. Over
 the cache the universe is today's constituents over the whole range, with no
 company that has since been delisted. Over a store it is each date's own,
-and until the account between two runs is built whole (ADR-039, step 6) a
-summary is no result: its note says so. The fill conventions are
-assumptions, and the summary names the ones it was made with: the numbers
-compare variants, they do not predict live returns.
+and until the store is validated (ADR-039, step 8) a summary's note says so:
+a figure of it is quoted with that note and not without. The fill
+conventions are assumptions, and the summary names the ones it was made
+with: the numbers compare variants, they do not predict live returns.
 """
 
 from __future__ import annotations
@@ -97,15 +97,16 @@ IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENTS_FILE = "instruments-nse.csv"
 CHUNK_DAYS = 1900  # Kite serves at most 2,000 days of daily candles per request
 SUMMARY_NOTE = "Relative comparison only: today's constituents over the whole range (survivorship bias), no delistings."
-# What a replay over a store of NSE's daily files says until the account between two runs is built whole
-# (ADR-039, step 6): what is built of it, and what is still missing.
+# What a replay over a store of NSE's daily files says of itself until the store is validated (ADR-039,
+# step 8): what its figures rest on, where it parts from the weekly run, and how a figure of it is quoted.
 STORE_NOTE = (
-    "Not a result yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
+    "Not validated yet: NSE's daily files, each run date ranking the companies that traded in the five sessions "
     "before it. A holding's share count follows a split, a consolidation and a bonus, and it is paid in cash "
     "what a rights issue or a demerger took out of its price. A share that stops trading is written down and "
     "then written off at a recovery that is an assumption, not a measurement. The summary counts the "
-    "holdings held through an action that NSE's records did not establish, and events.csv lists them. How "
-    "a share that is back from a halt is sold has not been looked at yet. Quote no figure of this summary."
+    "holdings held through an action that NSE's records did not establish, and events.csv lists them. A "
+    "company that traded in none of those five sessions is not bought and, if held, is asked to leave, a "
+    "rule the weekly run does not have. Quote a figure of this summary only with this note."
 )
 INSTRUMENT_COLUMNS = ["instrument_token", "tradingsymbol", "exchange", "segment", "instrument_type"]
 REFUSAL_COLUMNS = ["date", "side", "symbol", "qty", "reason", "refusal", "price", "prev_close"]
@@ -2050,7 +2051,7 @@ OPTIONAL_FIELDS = [
 def notes(summaries: Sequence[Mapping[str, Any]]) -> list[str]:
     """Each distinct note of the summaries, with the labels that carry it where there is more than one.
 
-    A summary's own note says what it is: a replay of the cache, or of a store that is no result yet
+    A summary's own note says what it is: a replay of the cache, or of a store that is not validated yet
     (ADR-039). One with no note is read as a replay of the cache.
     """
     grouped: dict[str, list[str]] = {}
