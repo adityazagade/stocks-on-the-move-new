@@ -4022,6 +4022,180 @@ figures, on 2026-12-24: 4,213 sessions where the plan says
   Over the symbols both hold, 3,232 companies are of the
   same symbols in both.
 
+**Step 8, seventh part: the differences, explained.** The
+fourth of the five checks, run in scratch on the source of
+`723e8a5` and store `b750fa22`. Nothing is added to the
+package. Trades are counted here, and no return is quoted.
+
+- **The plan's run cannot be made on the owner's cache.** No
+  share of it holds 127 candles before 2021-12-01, and 391
+  do by 2022-04-01. So Kite's side read a scratch cache
+  made of the research kit's copy of Kite's candles,
+  fetched up to 2026-12-23 and reaching back to 2005: the
+  index, and the 2,659 names of the owner's list of
+  2026-12-27 that the kit has candles for. That is my
+  reading of the step.
+- **The plan's 1.7% is of another universe**: the 500 most
+  traded names, which the package does not replay. What
+  was replayed is every company against the saved list. Of
+  the 1,774 companies the store lists on 2021-12-01, the
+  Kite cache has no candles for 144, or 8.1%. Of 2,006 on
+  2024-06-12 it lacks 69, and of 2,663 on 2026-12-23 ten.
+  The other way: of 1,664 shares with a Kite candle in the
+  five sessions before 2021-12-01, the store lists no
+  company for 41. Of 1,965 on 2024-06-12 it lists none for
+  32, and at the end it lists one for each.
+- **The two replays**, by the command on the defaults with
+  Rs 10 lakh, on Wednesdays from 2021-12-01 to 2026-12-23:
+  265 run dates each, and the same regime on every one.
+  Kite's makes 3,214 trades and the store's 3,124. A trade
+  is matched by run date, company and side. 2,617 are in
+  both. 507 are the store's alone and 597 Kite's alone.
+- **Of the 2,617, 380 are of the same share count.** The
+  two accounts part on the first date, and a count follows
+  the account's equity and the share basis. Agreement to
+  rounding is not asked for, and none is claimed.
+- **Each of the 1,104 is put down by its company's
+  candles**: the 127 before the run date, as each source
+  gives them. The tests, in order: Kite has no candles for
+  the company; one source has it from a later day than the
+  other; the series of the two names falls on either side
+  of the `BZ` rule; the ratio of the two closes steps, at a
+  factor of the store's, at a move in the store's lists, at
+  a change of series, or at a dividend in NSE's records;
+  the ratio is a constant other than one; a field differs.
+  A trade is put to the first that holds. It might have
+  differed without it: the two are not told apart.
+
+| Put down to | The store's alone | Kite's alone | Companies |
+|---|---|---|---|
+| Kite's list lacks the company | 90 | 0 | 17 |
+| Kite's candles for it begin later | 10 | 0 | 2 |
+| The store lacks its SME period | 0 | 185 | 20 |
+| The `BZ` rule, read from the name of another day | 20 | 34 | 8 |
+| A step in Kite's candles at a change of series | 20 | 0 | 3 |
+| A factor only one source applies | 16 | 3 | 6 |
+| A later factor lifts Kite's volume over the floor | 0 | 33 | 7 |
+| A move the store leaves in the price | 5 | 10 | 3 |
+| A dividend Kite takes out of the price | 3 | 1 | 1 |
+| A constant between the two, and nothing else | 86 | 133 | 69 |
+| The candles agree in every field | 257 | 198 | 161 |
+| All | 507 | 597 | |
+
+- **Kite's list lacks 17 companies**: AURIGROW, CIGNITITEC,
+  HINDMOTORS, ISMTLTD, IWEL, JSLHISAR, LGBFORGE,
+  MANGCHEFER, MARSHALL, MCDHOLDING, MERCATOR, PRESSMN,
+  SABEVENTS, SINTEX, SPTL, SRPL and TECHIN. Each last
+  trades in the store between 2022-09-05 and 2026-08-10,
+  and the list of 2026-12-27 does not name it. For two
+  more, Kite's candles begin on the day the share came
+  back: BURNPUR on 2026-08-11, after 378 sessions away, and
+  VERTOZ on 2025-07-11, with its consolidation.
+- **The store lacks the SME period of 20**: ANNAPURNA,
+  ARHAM, BAHETI, BCONCEPTS, INFINIUM, KRISHNADEF, LEMERITE,
+  NPST, OLIL, OSWALSEEDS, PAR, PARIN, PRITI, QMSMEDI,
+  RMDRIP, SARVESHWAR, SOLEX, SWARAJ, VIVIANA and ZODIAC.
+  NSE's price file gives each the series `SM` or `ST` on
+  its last day there before the store first has it. The
+  store keeps `EQ`, `BE` and `BZ`, by the Decision. Kite's
+  candles of a share that moved to the main board run back
+  through its SME period, and Kite's replay ranks and
+  trades it there.
+- **The `BZ` rule, 8 companies.** A share in `BZ` is never
+  bought. The store names a share by its series on the run
+  date, Kite's list by the series of the day it was saved.
+  ANKITMETAL, RHFL, SETUINFRA and SUPREMEENG were in `EQ` or
+  `BE` then and are in `BZ` in the list: only the store's
+  replay could buy them. ASMS, SUPREMEINF, TIL and UNITECH
+  were in `BZ` then and are not in the list: only Kite's
+  could.
+- **A step at a change of series, 3 companies.** Kite's
+  candles hold a move the market did not make. GLOBAL went
+  from `EQ` to `BE` on 2022-06-21: NSE's close goes from
+  119.55 to 125.00 and Kite's from 23.90 to 50.00, and back
+  the same way on 2022-09-13. Kite's `BE` days carry one
+  of the two later splits and not the other. GVPTECH on
+  2022-12-06 goes from 87.60 to 17.82 in Kite's and from
+  91.20 to 92.80 in NSE's. LANDSMILL on 2021-10-12 goes
+  from 3.20 to 0.20 in Kite's, and is still at 0.20 three
+  sessions later.
+- **A factor only one source applies, 6 companies.** Four
+  are schemes for which the store rebases the earlier
+  prices. Kite's candles do not for KAMDHENU on 2022-09-06,
+  NDLVENTURE on 2022-11-22 and BHAGYANGR on 2026-10-08, and
+  do by another ratio for VEDL on 2026-04-30. SHEKHAWATI's
+  consolidation of ten into one on 2024-09-10 is not in
+  Kite's candles. VIJIFIN's rights issue of 2024-05-15 is
+  in both prices. Kite's also scales the volume by it,
+  0.7430, which the store does for a count alone, and
+  rounds a price of Rs 2 to five paise.
+- **A later factor over the volume floor, 7 companies.** A
+  purchase asks for 10,000 shares a day over 20 sessions.
+  Kite's candles are on today's share count, so a split
+  after the run date multiplies the volume before it.
+  AQYLON, DIACABS, GRPLTD, INDOTHAI, MBAPL, VISHNU and WEL
+  were under the floor on the day in the store and over it
+  in Kite's, by 4 to 20 times. Kite's replay bought what
+  the rule refuses on the day.
+- **A move the store leaves in the price, 3 companies, and
+  a dividend.** DOLPHIN on 2024-01-29 is in `unexplained`:
+  Kite's basis changes by ten there. DUCON's bonus of
+  2022-04-18, which failed at the open, and HILTON's rights
+  issue of 2022-10-20, with no face value, are in
+  `unresolved`. VEDL's dividends of Rs 11 on 2023-12-27 and
+  of Rs 16 on 2025-08-26 are taken out of Kite's earlier
+  prices. The store leaves a dividend in the price, by the
+  Decision.
+- **Not explained one by one: 674.** 219 are in 69
+  companies whose candles differ by a constant and nothing
+  else. The rules read ratios of prices, so a constant
+  reaches a trade only through the whole shares of a
+  position and the rounding of a rebased price. Which
+  trade it reached is not shown. 455 are in 161 companies whose
+  candles agree in every field: the prices to 1% and three
+  paise and the volume to 5%, on 95 days of 100. Such a
+  trade can differ only through the ranking around it or
+  through the account.
+- **The first date shows how.** Each replay makes 25
+  purchases, the cap. 21 are of the same companies. One
+  neighbouring pair of them changes places, LSIL and
+  21STCENMGM: the store's closes of 21STCENMGM stand
+  between 1.04 and 1.20 of Kite's over the window. Eight
+  of the 21 fill at another price in Kite's, whose candles
+  are rebased for what came later. The store's other four
+  are ANKITMETAL, by the `BZ` rule, and MCDHOLDING, SINTEX
+  and SPTL, which Kite lacks. Kite's other four are PAR, in
+  its SME period until 2021-09-16, and the last three it
+  makes: TI, ARVSMART and DCM, which the cap leaves out of
+  the store's. From there the two accounts are not the
+  same, and what follows from that is not traced.
+- **The constant, beside the store's own factors.** Over
+  the 69 companies and the seven of the volume floor there
+  are 260 pairs of a date and a company. On 232 the
+  constant is the product of the store's later factors. The
+  other 28 are of seven companies. WEL on 2024-11-12 and
+  LANCER on 2026-08-17 are in `unexplained`: Kite's basis
+  changes by 10 and by 3. OSWALSEEDS's bonus of 2024-02-02
+  and MAGNUM's rights issue of 2024-01-25 are in
+  `unresolved`. GNFC's dividends of Rs 30, Rs 16.50 and
+  Rs 18 are out of Kite's prices. GNFC on 2026-09-09,
+  RSYSTEMS on 2026-10-01 and INDUSTOWER on 2026-08-10 step
+  by 3% to 4%, with no record of that ex-date in the
+  bundles of the eleven days before.
+- **A stopped holding and a link.** The store's replay
+  wrote one holding down and off: JSLHISAR, which Kite's
+  list lacks. NSE's record for it is a merger, dated
+  2023-03-09. No differing trade is put down to a link.
+- **The rows** are in `docs/adr-039-differing-trades.csv`:
+  1,104, each with its cause and what was seen. Keeping
+  that file is my choice. The plan asks for what is left to
+  be listed here, and 674 rows are too many for this page.
+- **What it does not show.** A company's candles are
+  compared only where a trade differs. Kite's candles are
+  the kit's copy and not the owner's cache. Whether the
+  weekly run's candles hold the same steps and dividends
+  was not looked at.
+
 ## Notes
 
 **Revised on 2026-12-27 after a review** by another agent, which the

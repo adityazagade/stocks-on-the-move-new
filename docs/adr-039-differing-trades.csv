@@ -1,0 +1,1105 @@
+date,only_in,side,symbol,reason,cause,seen
+2021-12-01,kite,BUY,ARVSMART,new_position,candles_agree,ARVSMART: the 127 candles before the date agree in every field
+2021-12-01,kite,BUY,DCM,new_position,candles_agree,DCM: the 127 candles before the date agree in every field
+2021-12-01,kite,BUY,PAR,new_position,store_lacks_sme_period,"PAR: the store from 2021-09-16 (51 candles), Kite from 2019-05-16"
+2021-12-01,kite,BUY,TI,new_position,candles_agree,TI: the 127 candles before the date agree in every field
+2021-12-01,store,BUY,ANKITMETAL-BE,new_position,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2021-12-01,store,BUY,MCDHOLDING-BE,new_position,kite_lacks_company,MCDHOLDING: not in Kite's list of 2026-12-27
+2021-12-01,store,BUY,SINTEX-BE,new_position,kite_lacks_company,SINTEX: not in Kite's list of 2026-12-27
+2021-12-01,store,BUY,SPTL,new_position,kite_lacks_company,SPTL: not in Kite's list of 2026-12-27
+2021-12-08,kite,SELL,PAR,exit,store_lacks_sme_period,"PAR: the store from 2021-09-16 (56 candles), Kite from 2019-05-16"
+2021-12-08,store,BUY,TI-BE,new_position,candles_agree,TI: the 127 candles before the date agree in every field
+2021-12-08,store,SELL,ANKITMETAL-BE,exit,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2021-12-08,store,SELL,MCDHOLDING-BE,exit,kite_lacks_company,MCDHOLDING: not in Kite's list of 2026-12-27
+2021-12-15,kite,BUY,ARVSMART,resize,candles_agree,ARVSMART: the 127 candles before the date agree in every field
+2021-12-15,kite,BUY,EQUIPPP-BE,new_position,candles_agree,EQUIPPP: the 127 candles before the date agree in every field
+2021-12-15,kite,SELL,DCM,resize,candles_agree,DCM: the 127 candles before the date agree in every field
+2021-12-15,store,BUY,ANKITMETAL-BE,new_position,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2021-12-15,store,BUY,SANGAMIND,resize,candles_agree,SANGAMIND: the 127 candles before the date agree in every field
+2021-12-15,store,SELL,GANESHHOUC,resize,candles_agree,GANESHHOU: the 127 candles before the date agree in every field
+2021-12-15,store,SELL,SINTEX-BE,resize,kite_lacks_company,SINTEX: not in Kite's list of 2026-12-27
+2021-12-15,store,SELL,SPTL,resize,kite_lacks_company,SPTL: not in Kite's list of 2026-12-27
+2021-12-29,kite,BUY,ARVSMART,resize,candles_agree,ARVSMART: the 127 candles before the date agree in every field
+2021-12-29,kite,SELL,ALMONDZ-BE,resize,constant_only,ALMONDZ store/kite a constant 6.0000
+2021-12-29,kite,SELL,DCM,resize,candles_agree,DCM: the 127 candles before the date agree in every field
+2021-12-29,kite,SELL,EQUIPPP-BE,resize,candles_agree,EQUIPPP: the 127 candles before the date agree in every field
+2021-12-29,store,BUY,ALMONDZ,resize,constant_only,ALMONDZ store/kite a constant 6.0000
+2021-12-29,store,BUY,IEX,resize,candles_agree,IEX: the 127 candles before the date agree in every field
+2021-12-29,store,SELL,ANKITMETAL-BE,resize,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2021-12-29,store,SELL,SINTEX-BE,resize,kite_lacks_company,SINTEX: not in Kite's list of 2026-12-27
+2021-12-29,store,SELL,SPTL,resize,kite_lacks_company,SPTL: not in Kite's list of 2026-12-27
+2022-01-12,kite,BUY,ARVSMART,resize,candles_agree,ARVSMART: the 127 candles before the date agree in every field
+2022-01-12,kite,BUY,DCM,resize,candles_agree,DCM: the 127 candles before the date agree in every field
+2022-01-12,kite,BUY,EQUIPPP-BE,resize,candles_agree,EQUIPPP: the 127 candles before the date agree in every field
+2022-01-12,store,BUY,SPTL,resize,kite_lacks_company,SPTL: not in Kite's list of 2026-12-27
+2022-01-12,store,SELL,ANKITMETAL-BE,resize,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2022-01-19,kite,SELL,EQUIPPP-BE,exit,candles_agree,EQUIPPP: the 127 candles before the date agree in every field
+2022-01-19,store,SELL,SPTL,exit,kite_lacks_company,SPTL: not in Kite's list of 2026-12-27
+2022-01-27,kite,BUY,LCCINFOTEC,new_position,candles_agree,LCCINFOTEC: the 127 candles before the date agree in every field
+2022-01-27,kite,BUY,LYKALABS,new_position,candles_agree,LYKALABS: the 127 candles before the date agree in every field
+2022-01-27,kite,SELL,ARVSMART,exit,candles_agree,ARVSMART: the 127 candles before the date agree in every field
+2022-01-27,kite,SELL,DCM,resize,candles_agree,DCM: the 127 candles before the date agree in every field
+2022-01-27,store,BUY,EXCEL-BE,new_position,kite_step_at_series_change,LANDSMILL 2021-10-12 BE to EQ store/kite 1.0 -> 16.5
+2022-02-02,kite,BUY,STEELXIND,new_position,constant_only,STEELXIND store/kite a constant 10.0040
+2022-02-02,kite,SELL,LYKALABS,exit,candles_agree,LYKALABS: the 127 candles before the date agree in every field
+2022-02-02,store,BUY,LCCINFOTEC-BE,new_position,candles_agree,LCCINFOTEC: the 127 candles before the date agree in every field
+2022-02-02,store,SELL,ANKITMETAL-BE,exit,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2022-02-09,kite,BUY,DCM,resize,candles_agree,DCM: the 127 candles before the date agree in every field
+2022-02-09,kite,BUY,HAVISHA,new_position,candles_agree,HAVISHA: the 127 candles before the date agree in every field
+2022-02-09,kite,SELL,OLECTRA,resize,candles_agree,OLECTRA: the 127 candles before the date agree in every field
+2022-02-09,store,BUY,ANKITMETAL-BE,new_position,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2022-02-09,store,SELL,EXCEL-BE,resize,kite_step_at_series_change,LANDSMILL 2021-10-12 BE to EQ store/kite 1.0 -> 16.5
+2022-02-09,store,SELL,SINTEX,exit,kite_lacks_company,SINTEX: not in Kite's list of 2026-12-27
+2022-02-16,kite,BUY,BLBLIMITED,new_position,candles_agree,BLBLIMITED: the 127 candles before the date agree in every field
+2022-02-16,kite,BUY,EKC,new_position,candles_agree,EKC: the 127 candles before the date agree in every field
+2022-02-16,kite,SELL,HAVISHA,exit,candles_agree,HAVISHA: the 127 candles before the date agree in every field
+2022-02-16,store,BUY,GODHA-BE,new_position,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-02-16,store,BUY,LGBFORGE-BE,new_position,kite_lacks_company,LGBFORGE: not in Kite's list of 2026-12-27
+2022-02-16,store,BUY,SETUINFRA-BE,new_position,series_rule,"SETUINFRA: BE on the date, BZ in Kite's list"
+2022-02-16,store,SELL,ANKITMETAL-BE,exit,series_rule,"ANKITMETAL: BE on the date, BZ in Kite's list"
+2022-02-16,store,SELL,EXCEL-BE,exit,kite_step_at_series_change,LANDSMILL 2021-10-12 BE to EQ store/kite 1.0 -> 16.5
+2022-02-23,kite,BUY,COUNCODOS,new_position,candles_agree,COUNCODOS: the 127 candles before the date agree in every field
+2022-02-23,kite,BUY,FLEXITUFF-BE,new_position,candles_agree,FLEXITUFF: the 127 candles before the date agree in every field
+2022-02-23,kite,BUY,HUBTOWN,new_position,candles_agree,HUBTOWN: the 127 candles before the date agree in every field
+2022-02-23,kite,BUY,INDOTHAI,new_position,volume_floor,INDOTHAI store/kite 9.9974 volume 9318 against 93185
+2022-02-23,kite,BUY,SARVESHWAR,new_position,store_lacks_sme_period,"SARVESHWAR: Kite from 2018-03-15, the store from 2022-12-08"
+2022-02-23,kite,SELL,BLBLIMITED,exit,candles_agree,BLBLIMITED: the 127 candles before the date agree in every field
+2022-02-23,kite,SELL,DCM,exit,candles_agree,DCM: the 127 candles before the date agree in every field
+2022-02-23,kite,SELL,EKC,exit,candles_agree,EKC: the 127 candles before the date agree in every field
+2022-02-23,kite,SELL,XPROINDIA,resize,constant_only,XPROINDIA store/kite a constant 1.5000
+2022-02-23,store,BUY,BLBLIMITED-BE,new_position,candles_agree,BLBLIMITED: the 127 candles before the date agree in every field
+2022-02-23,store,BUY,BURNPUR-BE,new_position,kite_begins_later,BURNPUR: Kite's first candle is 2026-08-11
+2022-02-23,store,BUY,EXCEL-BE,new_position,kite_step_at_series_change,LANDSMILL 2021-10-12 BE to EQ store/kite 1.0 -> 16.5
+2022-02-23,store,BUY,MERCATOR-BE,new_position,kite_lacks_company,MERCATOR: not in Kite's list of 2026-12-27
+2022-02-23,store,SELL,GODHA-BE,resize,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-02-23,store,SELL,LGBFORGE-BE,exit,kite_lacks_company,LGBFORGE: not in Kite's list of 2026-12-27
+2022-02-23,store,SELL,SETUINFRA-BE,exit,series_rule,"SETUINFRA: BE on the date, BZ in Kite's list"
+2022-03-02,kite,SELL,COUNCODOS,exit,candles_agree,COUNCODOS: the 127 candles before the date agree in every field
+2022-03-02,kite,SELL,FLEXITUFF-BE,exit,candles_agree,FLEXITUFF: the 127 candles before the date agree in every field
+2022-03-02,kite,SELL,INDOTHAI,exit,volume_floor,INDOTHAI store/kite 9.9974 volume 7686 against 76865
+2022-03-02,store,SELL,BLBLIMITED-BE,exit,candles_agree,BLBLIMITED: the 127 candles before the date agree in every field
+2022-03-02,store,SELL,EXCEL-BE,exit,kite_step_at_series_change,LANDSMILL 2021-10-12 BE to EQ store/kite 1.0 -> 16.5
+2022-03-02,store,SELL,MERCATOR-BE,exit,kite_lacks_company,MERCATOR: not in Kite's list of 2026-12-27
+2022-03-09,kite,SELL,HUBTOWN,exit,candles_agree,HUBTOWN: the 127 candles before the date agree in every field
+2022-03-09,kite,SELL,JINDWORLD,resize,constant_only,JINDWORLD store/kite a constant 5.0000
+2022-03-09,kite,SELL,SARVESHWAR,exit,store_lacks_sme_period,"SARVESHWAR: Kite from 2018-03-15, the store from 2022-12-08"
+2022-03-09,kite,SELL,STEELXIND,resize,constant_only,STEELXIND store/kite a constant 10.0043
+2022-03-09,store,SELL,BURNPUR-BE,resize,kite_begins_later,BURNPUR: Kite's first candle is 2026-08-11
+2022-03-09,store,SELL,GODHA-BE,resize,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-03-23,kite,BUY,INDOTHAI,new_position,volume_floor,INDOTHAI store/kite 9.9984 volume 5879 against 58793
+2022-03-23,kite,BUY,ORBTEXP,new_position,candles_agree,ORBTEXP: the 127 candles before the date agree in every field
+2022-03-23,kite,BUY,SHAHALLOYS,new_position,candles_agree,SHAHALLOYS: the 127 candles before the date agree in every field
+2022-03-23,kite,BUY,ZODIAC,new_position,store_lacks_sme_period,"ZODIAC: the store from 2021-12-14 (68 candles), Kite from 2017-12-05"
+2022-03-23,store,BUY,BURNPUR-BE,resize,kite_begins_later,BURNPUR: Kite's first candle is 2026-08-11
+2022-03-23,store,BUY,SETUINFRA-BE,new_position,series_rule,"SETUINFRA: BE on the date, BZ in Kite's list"
+2022-03-23,store,BUY,SRPL-BE,new_position,kite_lacks_company,SRPL: not in Kite's list of 2026-12-27
+2022-03-23,store,SELL,GODHA-BE,resize,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-03-30,kite,BUY,BCONCEPTS,new_position,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (53 candles), Kite from 2018-01-10"
+2022-03-30,kite,BUY,VISHNU,new_position,volume_floor,VISHNU store/kite 5.0000 volume 9714 against 48572
+2022-03-30,kite,SELL,ZODIAC,exit,store_lacks_sme_period,"ZODIAC: the store from 2021-12-14 (73 candles), Kite from 2017-12-05"
+2022-03-30,store,BUY,BIGBLOC,new_position,constant_only,BIGBLOC store/kite a constant 2.0000
+2022-03-30,store,BUY,ORBTEXP,new_position,candles_agree,ORBTEXP: the 127 candles before the date agree in every field
+2022-03-30,store,BUY,SHAHALLOYS,new_position,candles_agree,SHAHALLOYS: the 127 candles before the date agree in every field
+2022-03-30,store,SELL,BURNPUR,exit,kite_begins_later,BURNPUR: Kite's first candle is 2026-08-11
+2022-03-30,store,SELL,SETUINFRA,exit,series_rule,"SETUINFRA: EQ on the date, BZ in Kite's list"
+2022-04-06,kite,BUY,GNFC,resize,constant_only,GNFC store/kite a constant 1.1915
+2022-04-06,kite,BUY,INDOTHAI,resize,volume_floor,INDOTHAI store/kite 9.9979 volume 8893 against 88932
+2022-04-06,kite,BUY,ORBTEXP,resize,candles_agree,ORBTEXP: the 127 candles before the date agree in every field
+2022-04-06,kite,BUY,VISHNU,resize,constant_only,VISHNU store/kite a constant 5.0000
+2022-04-06,kite,SELL,BCONCEPTS,resize,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (58 candles), Kite from 2018-01-10"
+2022-04-06,store,BUY,SRPL,resize,kite_lacks_company,SRPL: not in Kite's list of 2026-12-27
+2022-04-06,store,SELL,BIGBLOC,resize,constant_only,BIGBLOC store/kite a constant 2.0000
+2022-04-06,store,SELL,ORBTEXP,resize,candles_agree,ORBTEXP: the 127 candles before the date agree in every field
+2022-04-20,kite,SELL,BCONCEPTS,resize,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (66 candles), Kite from 2018-01-10"
+2022-04-20,kite,SELL,INDOTHAI,resize,constant_only,INDOTHAI store/kite a constant 9.9987
+2022-04-20,kite,SELL,XPROINDIA,resize,constant_only,XPROINDIA store/kite a constant 1.5000
+2022-04-20,store,SELL,BIGBLOC,resize,constant_only,BIGBLOC store/kite a constant 2.0000
+2022-04-20,store,SELL,GODHA-BE,resize,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-04-20,store,SELL,SRPL,resize,kite_lacks_company,SRPL: not in Kite's list of 2026-12-27
+2022-04-27,kite,SELL,INDOTHAI,exit,constant_only,INDOTHAI store/kite a constant 10.0000
+2022-05-04,kite,SELL,BCONCEPTS,resize,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (75 candles), Kite from 2018-01-10"
+2022-05-04,kite,SELL,INFOBEAN,resize,constant_only,INFOBEAN store/kite a constant 4.0000
+2022-05-04,store,SELL,BIGBLOC-BE,resize,constant_only,BIGBLOC store/kite a constant 2.0000
+2022-05-04,store,SELL,SRPL,resize,kite_lacks_company,SRPL: not in Kite's list of 2026-12-27
+2022-05-11,store,SELL,BIGBLOC-BE,exit,constant_only,BIGBLOC store/kite a constant 2.0000
+2022-05-11,store,SELL,DUCON,exit,move_left_in_store,DUCON 2022-04-18 count_test store/kite 1.6856 -> 1.531
+2022-05-11,store,SELL,SRPL,exit,kite_lacks_company,SRPL: not in Kite's list of 2026-12-27
+2022-05-18,kite,SELL,BCONCEPTS,resize,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (85 candles), Kite from 2018-01-10"
+2022-05-18,kite,SELL,DUCON,exit,move_left_in_store,DUCON 2022-04-18 count_test store/kite 1.6856 -> 1.531
+2022-05-18,store,SELL,GODHA-BE,exit,kite_lacks_company,AURIGROW: not in Kite's list of 2026-12-27
+2022-06-01,kite,SELL,BCONCEPTS,exit,store_lacks_sme_period,"BCONCEPTS: the store from 2022-01-11 (95 candles), Kite from 2018-01-10"
+2022-06-29,kite,SELL,VISHNU,exit,volume_floor,VISHNU store/kite 5.0000 volume 9173 against 45863
+2022-08-03,kite,BUY,MBAPL,new_position,volume_floor,MBAPL store/kite 20.0050 volume 9289 against 185779
+2022-08-03,kite,BUY,PRITI,new_position,store_lacks_sme_period,"PRITI: the store from 2022-03-02 (106 candles), Kite from 2018-06-21"
+2022-08-03,store,BUY,GLOBAL-BE,new_position,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-08-03,store,BUY,HINDMOTORS-BE,new_position,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-08-10,kite,BUY,PRITI,resize,store_lacks_sme_period,"PRITI: the store from 2022-03-02 (110 candles), Kite from 2018-06-21"
+2022-08-10,kite,SELL,MBAPL,resize,constant_only,MBAPL store/kite a constant 20.0049
+2022-08-10,kite,SELL,ROLEXRINGS,resize,constant_only,ROLEXRINGS store/kite a constant 10.0003
+2022-08-10,store,BUY,AIAENG,resize,candles_agree,AIAENG: the 127 candles before the date agree in every field
+2022-08-10,store,BUY,GLOBAL-BE,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-08-10,store,BUY,MBAPL-BE,new_position,constant_only,MBAPL store/kite a constant 20.0049
+2022-08-10,store,SELL,HINDMOTORS-BE,exit,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-08-17,kite,BUY,RAJRATAN,new_position,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-08-17,store,BUY,HINDMOTORS-BE,new_position,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-08-24,kite,BUY,RAJRATAN,resize,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-08-24,kite,BUY,VADILALIND,resize,candles_agree,VADILALIND: the 127 candles before the date agree in every field
+2022-08-24,kite,SELL,PRITI,resize,store_lacks_sme_period,"PRITI: the store from 2022-03-02 (119 candles), Kite from 2018-06-21"
+2022-08-24,store,BUY,GLOBAL-BE,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-08-24,store,SELL,HINDMOTORS-BE,resize,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-09-07,kite,BUY,KECL,new_position,candles_agree,KECL: the 127 candles before the date agree in every field
+2022-09-07,kite,BUY,TDPOWERSYS,resize,constant_only,TDPOWERSYS store/kite a constant 10.0022
+2022-09-07,kite,SELL,LUMAXIND,resize,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2022-09-07,kite,SELL,PRITI,resize,candles_agree,PRITI: the 127 candles before the date agree in every field
+2022-09-07,kite,SELL,RAJRATAN,resize,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-09-07,store,BUY,HINDMOTORS-BE,resize,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-09-07,store,BUY,PRITI,new_position,candles_agree,PRITI: the 127 candles before the date agree in every field
+2022-09-07,store,SELL,GLOBAL-BE,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-09-14,store,BUY,KECL,new_position,candles_agree,KECL: the 127 candles before the date agree in every field
+2022-09-14,store,SELL,HINDMOTORS,exit,kite_lacks_company,HINDMOTORS: not in Kite's list of 2026-12-27
+2022-09-21,kite,BUY,MBAPL,resize,volume_floor,MBAPL store/kite 20.0024 volume 8963 against 179256
+2022-09-21,kite,SELL,RAJRATAN,resize,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-09-21,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-09-21,store,SELL,LUMAXIND,resize,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2022-10-06,kite,BUY,ADANIENSOL,new_position,candles_agree,ADANIENSOL: the 127 candles before the date agree in every field
+2022-10-06,kite,BUY,MBAPL,resize,volume_floor,MBAPL store/kite 20.0031 volume 8873 against 177461
+2022-10-06,kite,SELL,RAJRATAN,resize,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-10-06,kite,SELL,ROLEXRINGS,resize,constant_only,ROLEXRINGS store/kite a constant 10.0000
+2022-10-06,store,BUY,LUMAXIND,resize,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2022-10-06,store,BUY,RAJRATAN,new_position,candles_agree,RAJRATAN: the 127 candles before the date agree in every field
+2022-10-06,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 5.0021 -> 2.5
+2022-10-06,store,SELL,PRITI,resize,candles_agree,PRITI: the 127 candles before the date agree in every field
+2022-10-19,kite,SELL,KKCL,resize,candles_agree,KKCL: the 127 candles before the date agree in every field
+2022-10-19,kite,SELL,TDPOWERSYS,resize,constant_only,TDPOWERSYS store/kite a constant 10.0000
+2022-10-19,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-10-27,kite,BUY,DATAPATTNS,new_position,candles_agree,DATAPATTNS: the 127 candles before the date agree in every field
+2022-10-27,kite,BUY,GRSE,new_position,candles_agree,GRSE: the 127 candles before the date agree in every field
+2022-10-27,kite,SELL,ADANIENSOL,exit,candles_agree,ADANIENSOL: the 127 candles before the date agree in every field
+2022-10-27,store,BUY,IWEL,new_position,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2022-11-02,kite,BUY,GRSE,resize,candles_agree,GRSE: the 127 candles before the date agree in every field
+2022-11-02,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-11-02,store,SELL,IWEL,resize,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2022-11-09,kite,BUY,DBREALTY,new_position,candles_agree,DBREALTY: the 127 candles before the date agree in every field
+2022-11-09,kite,BUY,RKDL,new_position,candles_agree,RKDL: the 127 candles before the date agree in every field
+2022-11-09,kite,SELL,VBL,exit,constant_only,VBL store/kite a constant 5.0000
+2022-11-09,store,BUY,DATAPATTNS,new_position,candles_agree,DATAPATTNS: the 127 candles before the date agree in every field
+2022-11-16,kite,BUY,FOCUS,new_position,constant_only,FOCUS store/kite a constant 5.0000
+2022-11-16,kite,SELL,DBREALTY,exit,candles_agree,DBREALTY: the 127 candles before the date agree in every field
+2022-11-16,kite,SELL,RKDL,resize,candles_agree,RKDL: the 127 candles before the date agree in every field
+2022-11-16,store,SELL,DATAPATTNS,resize,candles_agree,DATAPATTNS: the 127 candles before the date agree in every field
+2022-11-16,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-11-16,store,SELL,VBL,exit,constant_only,VBL store/kite a constant 5.0000
+2022-11-23,kite,BUY,JPOLYINVST,new_position,candles_agree,JPOLYINVST: the 127 candles before the date agree in every field
+2022-11-23,kite,BUY,LANCER,new_position,constant_only,LANCER store/kite a constant 6.0012
+2022-11-23,kite,SELL,RKDL,exit,candles_agree,RKDL: the 127 candles before the date agree in every field
+2022-11-23,store,BUY,FOCUS,new_position,constant_only,FOCUS store/kite a constant 5.0000
+2022-11-30,kite,BUY,JPOLYINVST,resize,candles_agree,JPOLYINVST: the 127 candles before the date agree in every field
+2022-11-30,kite,BUY,LANCER,resize,constant_only,LANCER store/kite a constant 6.0012
+2022-11-30,kite,SELL,BSHSL,resize,candles_agree,BSHSL: the 127 candles before the date agree in every field
+2022-11-30,store,SELL,GLOBAL,resize,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-12-07,store,BUY,LANCER,new_position,constant_only,LANCER store/kite a constant 6.0013
+2022-12-07,store,SELL,HILTON,exit,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2022-12-14,kite,BUY,HILTON,resize,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2022-12-14,kite,SELL,FOCUS,resize,constant_only,FOCUS store/kite a constant 5.0008
+2022-12-14,kite,SELL,JPOLYINVST,exit,candles_agree,JPOLYINVST: the 127 candles before the date agree in every field
+2022-12-14,store,BUY,SAKAR,resize,candles_agree,SAKAR: the 127 candles before the date agree in every field
+2022-12-14,store,SELL,GLOBAL,exit,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-12-21,kite,BUY,INDOTHAI,new_position,constant_only,INDOTHAI store/kite a constant 10.0029
+2022-12-21,kite,BUY,JAIPURKURT,new_position,constant_only,JAIPURKURT store/kite a constant 1.1569
+2022-12-21,kite,SELL,HILTON,exit,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2022-12-21,store,BUY,GLOBAL,new_position,kite_step_at_series_change,GLOBAL 2022-06-21 EQ to BE store/kite 2.501 -> 1.25
+2022-12-21,store,BUY,KAMDHENU,new_position,factor,KAMDHENU 2022-09-06 scheme store/kite 5.0938 -> 9.9897
+2022-12-21,store,SELL,IWEL,exit,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2022-12-28,kite,SELL,INDOTHAI,resize,volume_floor,INDOTHAI store/kite 10.0030 volume 9899 against 98994
+2022-12-28,kite,SELL,JAIPURKURT,resize,constant_only,JAIPURKURT store/kite a constant 1.1569
+2022-12-28,kite,SELL,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2022-12-28,store,BUY,JAIPURKURT-BE,new_position,constant_only,JAIPURKURT store/kite a constant 1.1569
+2022-12-28,store,SELL,GLOBAL,exit,kite_step_at_series_change,GLOBAL 2022-09-13 BE to EQ store/kite 1.25 -> 2.5
+2022-12-28,store,SELL,KAMDHENU,resize,factor,KAMDHENU 2022-09-06 scheme store/kite 5.0938 -> 9.9897
+2023-01-11,kite,BUY,INDOTHAI,resize,volume_floor,INDOTHAI store/kite 10.0030 volume 5382 against 53824
+2023-01-11,kite,BUY,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-01-11,kite,BUY,RAMASTEEL,new_position,constant_only,RAMASTEEL store/kite a constant 3.0000
+2023-01-11,store,BUY,NXTDIGITAL-BE,new_position,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-01-18,kite,BUY,KAMDHENU,new_position,factor,KAMDHENU 2022-09-06 scheme store/kite 5.0938 -> 9.9897
+2023-01-18,kite,BUY,KRISHNADEF,new_position,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-01-18,kite,SELL,INDOTHAI,exit,volume_floor,INDOTHAI store/kite 10.0030 volume 3305 against 33048
+2023-01-18,store,BUY,VERTOZ-BE,new_position,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-01-25,kite,BUY,INDOTHAI,new_position,volume_floor,INDOTHAI store/kite 10.0029 volume 3579 against 35792
+2023-01-25,kite,BUY,KAMDHENU,resize,factor,KAMDHENU 2022-09-06 scheme store/kite 5.0938 -> 9.9897
+2023-01-25,kite,BUY,KRISHNADEF,resize,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-01-25,kite,SELL,RAMASTEEL,resize,constant_only,RAMASTEEL store/kite a constant 3.0000
+2023-01-25,store,BUY,JSLHISAR,new_position,kite_lacks_company,JSLHISAR: not in Kite's list of 2026-12-27
+2023-01-25,store,BUY,NXTDIGITAL-BE,resize,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-01-25,store,BUY,VERTOZ-BE,resize,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-01-25,store,SELL,KAMDHENU,resize,factor,KAMDHENU 2022-09-06 scheme store/kite 5.0938 -> 9.9897
+2023-02-08,kite,BUY,AXITA,new_position,constant_only,AXITA store/kite a constant 1.9552
+2023-02-08,kite,BUY,KRISHNADEF,resize,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-02-08,kite,BUY,RAMASTEEL,resize,constant_only,RAMASTEEL store/kite a constant 3.0000
+2023-02-08,kite,SELL,GODFRYPHLP,resize,constant_only,GODFRYPHLP store/kite a constant 2.9997
+2023-02-08,kite,SELL,INDOTHAI,resize,constant_only,INDOTHAI store/kite a constant 10.0030
+2023-02-08,store,BUY,INDOTHAI-BE,new_position,constant_only,INDOTHAI store/kite a constant 10.0030
+2023-02-08,store,BUY,NXTDIGITAL-BE,resize,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-02-08,store,BUY,VERTOZ-BE,resize,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-02-08,store,SELL,JSLHISAR,resize,kite_lacks_company,JSLHISAR: not in Kite's list of 2026-12-27
+2023-02-15,kite,BUY,DSSL,new_position,candles_agree,DSSL: the 127 candles before the date agree in every field
+2023-02-15,kite,BUY,TEMBO,new_position,constant_only,TEMBO store/kite a constant 10.0000
+2023-02-15,kite,SELL,KRISHNADEF,exit,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-02-15,store,BUY,AXITA,new_position,constant_only,AXITA store/kite a constant 1.9552
+2023-02-22,kite,BUY,GRPLTD,new_position,volume_floor,GRPLTD store/kite 4.0000 volume 3627 against 14509
+2023-02-22,kite,BUY,KRISHNADEF,new_position,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-02-22,kite,BUY,OSWALSEEDS,new_position,store_lacks_sme_period,"OSWALSEEDS: Kite from 2018-06-20, the store from 2023-02-28"
+2023-02-22,kite,BUY,RAMASTEEL,resize,constant_only,RAMASTEEL store/kite a constant 3.0000
+2023-02-22,store,BUY,JSLHISAR,resize,kite_lacks_company,JSLHISAR: not in Kite's list of 2026-12-27
+2023-02-22,store,BUY,SKMEGGPROD,new_position,constant_only,SKMEGGPROD store/kite a constant 2.0000
+2023-02-22,store,BUY,VERTOZ-BE,resize,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-02-22,store,SELL,NXTDIGITAL-BE,resize,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-03-01,kite,SELL,KRISHNADEF,exit,store_lacks_sme_period,"KRISHNADEF: Kite from 2022-04-06, the store from 2025-12-30"
+2023-03-01,kite,SELL,RAMASTEEL,exit,constant_only,RAMASTEEL store/kite a constant 3.0000
+2023-03-01,store,SELL,SKMEGGPROD,exit,constant_only,SKMEGGPROD store/kite a constant 2.0000
+2023-03-08,kite,BUY,HILTON,new_position,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2023-03-08,kite,SELL,GRPLTD,resize,volume_floor,GRPLTD store/kite 4.0000 volume 3027 against 12107
+2023-03-08,kite,SELL,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (5 candles), Kite from 2018-06-20"
+2023-03-08,store,BUY,JSLHISAR,resize,kite_lacks_company,JSLHISAR: not in Kite's list of 2026-12-27
+2023-03-08,store,BUY,NXTDIGITAL,resize,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-03-08,store,BUY,VERTOZ,resize,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-03-22,kite,SELL,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (15 candles), Kite from 2018-06-20"
+2023-03-22,store,SELL,ARROWGREEN,resize,candles_agree,ARROWGREEN: the 127 candles before the date agree in every field
+2023-03-29,store,SELL,NXTDIGITAL,exit,factor,NDLVENTURE 2022-11-22 scheme store/kite 0.1503 -> 1.0
+2023-03-29,store,SELL,VERTOZ,exit,kite_begins_later,VERTOZ: Kite's first candle is 2025-07-11
+2023-04-12,kite,BUY,HGINFRA,new_position,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-04-12,kite,BUY,MAGNUM,new_position,constant_only,MAGNUM store/kite a constant 1.0487
+2023-04-12,kite,BUY,STERTOOLS,new_position,candles_agree,STERTOOLS: the 127 candles before the date agree in every field
+2023-04-12,kite,BUY,VSSL,new_position,constant_only,VSSL store/kite a constant 2.0000
+2023-04-12,store,BUY,4THDIM-BE,new_position,kite_step_at_series_change,GVPTECH 2022-12-06 EQ to BE store/kite 0.2082 -> 1.0415
+2023-04-12,store,BUY,CIGNITITEC,new_position,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-04-12,store,BUY,HILTON-BE,new_position,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2023-04-12,store,BUY,ISMTLTD,new_position,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-04-12,store,BUY,MARSHALL-BE,new_position,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-04-12,store,BUY,PRESSMN,new_position,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-04-19,kite,BUY,FINCABLES,resize,candles_agree,FINCABLES: the 127 candles before the date agree in every field
+2023-04-19,kite,BUY,HGINFRA,resize,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-04-19,kite,BUY,HILTON,resize,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2023-04-19,kite,BUY,MAGNUM,resize,constant_only,MAGNUM store/kite a constant 1.0488
+2023-04-19,kite,BUY,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (31 candles), Kite from 2018-06-20"
+2023-04-19,kite,BUY,TARMAT,new_position,candles_agree,TARMAT: the 127 candles before the date agree in every field
+2023-04-19,kite,SELL,VSSL,resize,constant_only,VSSL store/kite a constant 2.0000
+2023-04-19,store,BUY,ISMTLTD,resize,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-04-19,store,SELL,HILTON-BE,resize,move_left_in_store,HILTON 2022-10-20 no_face_value store/kite 1.2643 -> 1.189
+2023-04-19,store,SELL,KIRLFER,resize,candles_agree,KIRLFER: the 127 candles before the date agree in every field
+2023-04-19,store,SELL,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-04-19,store,SELL,PRESSMN,resize,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-05-03,kite,BUY,HARIOMPIPE,resize,candles_agree,HARIOMPIPE: the 127 candles before the date agree in every field
+2023-05-03,kite,BUY,JBMA,resize,constant_only,JBMA store/kite a constant 2.0000
+2023-05-03,kite,BUY,RMDRIP,new_position,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-05-03,kite,BUY,TARMAT,resize,candles_agree,TARMAT: the 127 candles before the date agree in every field
+2023-05-03,kite,BUY,VSSL,resize,constant_only,VSSL store/kite a constant 2.0000
+2023-05-03,kite,SELL,MAGNUM,resize,constant_only,MAGNUM store/kite a constant 1.0487
+2023-05-03,kite,SELL,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (40 candles), Kite from 2018-06-20"
+2023-05-03,store,BUY,CAREERP,new_position,candles_agree,CPCAP: the 127 candles before the date agree in every field
+2023-05-03,store,BUY,ISMTLTD,resize,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-05-03,store,SELL,CIGNITITEC,resize,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-05-03,store,SELL,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-05-03,store,SELL,PRESSMN,resize,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-05-10,kite,BUY,ANNAPURNA,new_position,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-05-10,kite,BUY,CPCAP-BE,new_position,candles_agree,CPCAP: the 127 candles before the date agree in every field
+2023-05-10,store,BUY,ANMOL,new_position,constant_only,ANMOL store/kite a constant 5.0000
+2023-05-10,store,BUY,ANURAS,new_position,candles_agree,ANURAS: the 127 candles before the date agree in every field
+2023-05-10,store,BUY,DCAL,new_position,candles_agree,DCAL: the 127 candles before the date agree in every field
+2023-05-10,store,SELL,4THDIM-BE,exit,kite_step_at_series_change,GVPTECH 2022-12-06 EQ to BE store/kite 0.2082 -> 1.0415
+2023-05-17,kite,BUY,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-05-17,kite,BUY,JBMA,resize,constant_only,JBMA store/kite a constant 2.0000
+2023-05-17,kite,BUY,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (50 candles), Kite from 2018-06-20"
+2023-05-17,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-05-17,kite,BUY,TARMAT,resize,candles_agree,TARMAT: the 127 candles before the date agree in every field
+2023-05-17,kite,SELL,HGINFRA,resize,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-05-17,kite,SELL,MAGNUM,exit,constant_only,MAGNUM store/kite a constant 1.0487
+2023-05-17,kite,SELL,VSSL,resize,constant_only,VSSL store/kite a constant 2.0000
+2023-05-17,store,BUY,CIGNITITEC,resize,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-05-17,store,SELL,ANMOL,resize,constant_only,ANMOL store/kite a constant 5.0000
+2023-05-17,store,SELL,DCAL,resize,candles_agree,DCAL: the 127 candles before the date agree in every field
+2023-05-17,store,SELL,ISMTLTD,resize,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-05-17,store,SELL,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-05-17,store,SELL,PRESSMN,resize,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-05-31,kite,BUY,ANMOL,new_position,constant_only,ANMOL store/kite a constant 5.0000
+2023-05-31,kite,BUY,HGINFRA,resize,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-05-31,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-05-31,kite,BUY,TARMAT,resize,candles_agree,TARMAT: the 127 candles before the date agree in every field
+2023-05-31,kite,SELL,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-05-31,kite,SELL,OSWALSEEDS,resize,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (60 candles), Kite from 2018-06-20"
+2023-05-31,kite,SELL,VSSL,resize,candles_agree,VSSL: the 127 candles before the date agree in every field
+2023-05-31,store,BUY,ANURAS,resize,candles_agree,ANURAS: the 127 candles before the date agree in every field
+2023-05-31,store,BUY,CIGNITITEC,resize,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-05-31,store,BUY,DCAL,resize,candles_agree,DCAL: the 127 candles before the date agree in every field
+2023-05-31,store,BUY,ISMTLTD,resize,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-05-31,store,BUY,MARSHALL,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-05-31,store,BUY,PRESSMN,resize,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-05-31,store,BUY,TWL,new_position,candles_agree,TITAGARH: the 127 candles before the date agree in every field
+2023-05-31,store,SELL,ANMOL,resize,constant_only,ANMOL store/kite a constant 5.0000
+2023-06-07,kite,BUY,NPST,new_position,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-06-07,kite,BUY,TITAGARH,new_position,candles_agree,TITAGARH: the 127 candles before the date agree in every field
+2023-06-07,kite,SELL,RMDRIP,exit,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-06-07,store,BUY,BHARATWIRE,new_position,candles_agree,BHARATWIRE: the 127 candles before the date agree in every field
+2023-06-07,store,BUY,POWERMECH,new_position,constant_only,POWERMECH store/kite a constant 2.0000
+2023-06-07,store,SELL,ISMTLTD,exit,kite_lacks_company,ISMTLTD: not in Kite's list of 2026-12-27
+2023-06-14,kite,BUY,CPCAP-BE,resize,candles_agree,CPCAP: the 127 candles before the date agree in every field
+2023-06-14,kite,BUY,HGINFRA,resize,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-06-14,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-06-14,kite,BUY,VSSL,resize,candles_agree,VSSL: the 127 candles before the date agree in every field
+2023-06-14,kite,SELL,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-06-14,kite,SELL,OSWALSEEDS,exit,store_lacks_sme_period,"OSWALSEEDS: the store from 2023-02-28 (70 candles), Kite from 2018-06-20"
+2023-06-14,kite,SELL,TARMAT,exit,candles_agree,TARMAT: the 127 candles before the date agree in every field
+2023-06-14,store,BUY,CIGNITITEC,resize,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-06-14,store,BUY,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-06-14,store,SELL,DCAL,exit,candles_agree,DCAL: the 127 candles before the date agree in every field
+2023-06-14,store,SELL,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-06-14,store,SELL,PRESSMN-BE,resize,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-06-21,kite,BUY,GATECHDVR,new_position,constant_only,GATECHDVR store/kite a constant 1.5272
+2023-06-21,kite,BUY,RMDRIP,new_position,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-06-21,kite,SELL,GRPLTD,exit,constant_only,GRPLTD store/kite a constant 4.0000
+2023-06-21,kite,SELL,VSSL,exit,candles_agree,VSSL: the 127 candles before the date agree in every field
+2023-06-28,kite,BUY,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-06-28,kite,BUY,MANINDS,new_position,candles_agree,MANINDS: the 127 candles before the date agree in every field
+2023-06-28,kite,BUY,SONATSOFTW,resize,constant_only,SONATSOFTW store/kite a constant 2.0000
+2023-06-28,kite,SELL,GATECHDVR,resize,constant_only,GATECHDVR store/kite a constant 1.5273
+2023-06-28,kite,SELL,HARIOMPIPE,resize,candles_agree,HARIOMPIPE: the 127 candles before the date agree in every field
+2023-06-28,kite,SELL,HGINFRA,exit,candles_agree,HGINFRA: the 127 candles before the date agree in every field
+2023-06-28,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-06-28,store,BUY,IWEL,new_position,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2023-06-28,store,BUY,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-06-28,store,SELL,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-06-28,store,SELL,CIGNITITEC,exit,kite_lacks_company,CIGNITITEC: not in Kite's list of 2026-12-27
+2023-06-28,store,SELL,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-07-05,kite,BUY,SURYODAY,new_position,candles_agree,SURYODAY: the 127 candles before the date agree in every field
+2023-07-05,store,BUY,MANINDS,new_position,candles_agree,MANINDS: the 127 candles before the date agree in every field
+2023-07-12,kite,BUY,ELECTCAST,new_position,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-07-12,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-07-12,kite,BUY,SHRIPISTON,new_position,constant_only,SHRIPISTON store/kite a constant 2.0000
+2023-07-12,kite,BUY,TALBROAUTO,new_position,constant_only,TALBROAUTO store/kite a constant 5.0000
+2023-07-12,kite,SELL,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-07-12,kite,SELL,GATECHDVR,exit,constant_only,GATECHDVR store/kite a constant 1.5272
+2023-07-12,kite,SELL,RMDRIP,exit,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2023-07-12,kite,SELL,SURYODAY,resize,candles_agree,SURYODAY: the 127 candles before the date agree in every field
+2023-07-12,store,BUY,MARSHALL-BE,resize,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-07-12,store,BUY,SURYODAY,new_position,candles_agree,SURYODAY: the 127 candles before the date agree in every field
+2023-07-12,store,SELL,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-07-19,kite,BUY,CAPACITE,new_position,candles_agree,CAPACITE: the 127 candles before the date agree in every field
+2023-07-19,kite,BUY,JWL,new_position,candles_agree,JWL: the 127 candles before the date agree in every field
+2023-07-19,store,BUY,SHRIPISTON,new_position,constant_only,SHRIPISTON store/kite a constant 2.0000
+2023-07-19,store,BUY,TALBROAUTO,new_position,constant_only,TALBROAUTO store/kite a constant 5.0000
+2023-07-26,kite,BUY,CAPACITE,resize,candles_agree,CAPACITE: the 127 candles before the date agree in every field
+2023-07-26,kite,BUY,ELECTCAST,resize,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-07-26,kite,SELL,ANNAPURNA,resize,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-07-26,kite,SELL,ANUP,resize,constant_only,ANUP store/kite a constant 2.0000
+2023-07-26,kite,SELL,JWL,resize,candles_agree,JWL: the 127 candles before the date agree in every field
+2023-07-26,kite,SELL,SHRIPISTON,resize,candles_agree,SHRIPISTON: the 127 candles before the date agree in every field
+2023-07-26,store,BUY,IWEL,resize,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2023-07-26,store,BUY,JWL,new_position,candles_agree,JWL: the 127 candles before the date agree in every field
+2023-07-26,store,BUY,SHRIPISTON,resize,candles_agree,SHRIPISTON: the 127 candles before the date agree in every field
+2023-07-26,store,BUY,TEXRAIL,new_position,candles_agree,TEXRAIL: the 127 candles before the date agree in every field
+2023-07-26,store,SELL,MARSHALL-BE,exit,kite_lacks_company,MARSHALL: not in Kite's list of 2026-12-27
+2023-07-26,store,SELL,PRESSMN-BE,exit,kite_lacks_company,PRESSMN: not in Kite's list of 2026-12-27
+2023-08-02,kite,BUY,TEXRAIL,new_position,candles_agree,TEXRAIL: the 127 candles before the date agree in every field
+2023-08-02,kite,SELL,ANNAPURNA,exit,store_lacks_sme_period,"ANNAPURNA: Kite from 2022-09-27, the store from 2026-08-12"
+2023-08-09,kite,BUY,CAPACITE,resize,candles_agree,CAPACITE: the 127 candles before the date agree in every field
+2023-08-09,kite,BUY,ELECTCAST,resize,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-08-09,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-08-09,store,SELL,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-08-16,kite,BUY,RSYSTEMS,new_position,constant_only,RSYSTEMS store/kite a constant 1.0294
+2023-08-16,kite,SELL,NPST,exit,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-08-23,kite,SELL,ELECTCAST,resize,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-08-23,kite,SELL,RSYSTEMS,resize,constant_only,RSYSTEMS store/kite a constant 1.0294
+2023-08-23,store,SELL,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-08-30,kite,BUY,ASMS,new_position,series_rule,"ASMS: BZ on the date, EQ in Kite's list"
+2023-08-30,kite,BUY,TIL,new_position,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-08-30,store,BUY,RSYSTEMS,new_position,constant_only,RSYSTEMS store/kite a constant 1.0294
+2023-08-30,store,BUY,SATINDLTD,new_position,candles_agree,AEROENTER: the 127 candles before the date agree in every field
+2023-09-06,kite,BUY,JBMA,resize,constant_only,JBMA store/kite a constant 2.0000
+2023-09-06,kite,BUY,JITFINFRA,new_position,candles_agree,JITFINFRA: the 127 candles before the date agree in every field
+2023-09-06,kite,BUY,SAKSOFT,resize,constant_only,SAKSOFT store/kite a constant 1.2500
+2023-09-06,kite,SELL,ASMS,resize,series_rule,"ASMS: BZ on the date, EQ in Kite's list"
+2023-09-06,kite,SELL,CAPACITE,exit,candles_agree,CAPACITE: the 127 candles before the date agree in every field
+2023-09-06,kite,SELL,ELECTCAST,resize,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-09-06,store,BUY,POWERMECH,resize,constant_only,POWERMECH store/kite a constant 2.0000
+2023-09-06,store,SELL,SATINDLTD,resize,candles_agree,AEROENTER: the 127 candles before the date agree in every field
+2023-09-13,kite,BUY,NPST,new_position,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-09-13,kite,SELL,ASMS,exit,series_rule,"ASMS: BZ on the date, EQ in Kite's list"
+2023-09-13,store,BUY,JITFINFRA-BE,new_position,candles_agree,JITFINFRA: the 127 candles before the date agree in every field
+2023-09-13,store,SELL,POWERMECH,exit,constant_only,POWERMECH store/kite a constant 2.0000
+2023-09-20,kite,BUY,BSE,new_position,constant_only,BSE store/kite a constant 2.9996
+2023-09-20,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-09-20,kite,SELL,ANUP,resize,constant_only,ANUP store/kite a constant 2.0000
+2023-09-20,kite,SELL,ELECTCAST,exit,candles_agree,ELECTCAST: the 127 candles before the date agree in every field
+2023-09-20,kite,SELL,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-09-20,store,BUY,HBLPOWER,resize,candles_agree,HBLENGINE: the 127 candles before the date agree in every field
+2023-09-20,store,BUY,JITFINFRA-BE,resize,candles_agree,JITFINFRA: the 127 candles before the date agree in every field
+2023-09-20,store,BUY,SATINDLTD,resize,candles_agree,AEROENTER: the 127 candles before the date agree in every field
+2023-09-27,store,BUY,BSE,new_position,constant_only,BSE store/kite a constant 2.9996
+2023-09-27,store,SELL,SATINDLTD,exit,candles_agree,AEROENTER: the 127 candles before the date agree in every field
+2023-10-04,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-10-04,kite,SELL,AURIONPRO,exit,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-10-04,kite,SELL,BSE,resize,constant_only,BSE store/kite a constant 2.9997
+2023-10-04,kite,SELL,SKMEGGPROD,resize,constant_only,SKMEGGPROD store/kite a constant 2.0000
+2023-10-04,kite,SELL,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-10-04,store,BUY,BSE,resize,constant_only,BSE store/kite a constant 2.9997
+2023-10-04,store,SELL,IWEL,exit,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2023-10-18,kite,BUY,GVT&D,resize,candles_agree,GVT&D: the 127 candles before the date agree in every field
+2023-10-18,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-10-18,kite,SELL,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-10-25,kite,BUY,INFINIUM-BE,new_position,store_lacks_sme_period,"INFINIUM: Kite from 2023-04-17, the store from 2026-12-02"
+2023-10-25,kite,BUY,UNITECH,new_position,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2023-10-25,kite,SELL,WELENT,exit,candles_agree,WELENT: the 127 candles before the date agree in every field
+2023-10-25,store,BUY,TREJHARA-BE,new_position,candles_agree,TREJHARA: the 127 candles before the date agree in every field
+2023-11-01,kite,BUY,INFINIUM-BE,resize,store_lacks_sme_period,"INFINIUM: Kite from 2023-04-17, the store from 2026-12-02"
+2023-11-01,kite,BUY,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-11-01,kite,BUY,TREJHARA,new_position,candles_agree,TREJHARA: the 127 candles before the date agree in every field
+2023-11-01,kite,SELL,ANANDRATHI,resize,constant_only,ANANDRATHI store/kite a constant 4.0000
+2023-11-01,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-11-01,kite,SELL,UNITECH,exit,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2023-11-01,store,BUY,JINDRILL,new_position,candles_agree,JINDRILL: the 127 candles before the date agree in every field
+2023-11-01,store,SELL,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-11-01,store,SELL,WELENT,exit,candles_agree,WELENT: the 127 candles before the date agree in every field
+2023-11-08,kite,BUY,JINDRILL,new_position,candles_agree,JINDRILL: the 127 candles before the date agree in every field
+2023-11-08,kite,BUY,SUZLON,new_position,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2023-11-08,kite,SELL,INFINIUM-BE,exit,store_lacks_sme_period,"INFINIUM: Kite from 2023-04-17, the store from 2026-12-02"
+2023-11-08,kite,SELL,TIL,exit,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2023-11-15,kite,SELL,JINDRILL,resize,candles_agree,JINDRILL: the 127 candles before the date agree in every field
+2023-11-15,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-11-15,kite,SELL,SUZLON,resize,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2023-11-15,store,BUY,JINDRILL,resize,candles_agree,JINDRILL: the 127 candles before the date agree in every field
+2023-11-15,store,SELL,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-11-22,kite,BUY,MBLINFRA,new_position,candles_agree,MBLINFRA: the 127 candles before the date agree in every field
+2023-11-22,store,BUY,SUZLON-BE,new_position,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2023-11-29,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-11-29,kite,SELL,BSE,resize,constant_only,BSE store/kite a constant 2.9999
+2023-11-29,kite,SELL,MBLINFRA,resize,candles_agree,MBLINFRA: the 127 candles before the date agree in every field
+2023-11-29,store,BUY,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-11-29,store,BUY,EMIL,resize,candles_agree,EMIL: the 127 candles before the date agree in every field
+2023-11-29,store,SELL,JINDRILL,resize,candles_agree,JINDRILL: the 127 candles before the date agree in every field
+2023-12-13,kite,BUY,MCX,new_position,constant_only,MCX store/kite a constant 4.9999
+2023-12-13,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-12-13,store,BUY,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-12-27,kite,BUY,AURIONPRO,new_position,constant_only,AURIONPRO store/kite a constant 2.0000
+2023-12-27,kite,BUY,UNITECH,new_position,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2023-12-27,kite,SELL,EIMCOELECO,resize,candles_agree,EIMCOELECO: the 127 candles before the date agree in every field
+2023-12-27,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2023-12-27,kite,SELL,PGIL,resize,constant_only,PGIL store/kite a constant 4.0000
+2023-12-27,kite,SELL,THOMASCOTT-BE,resize,candles_agree,THOMASCOTT: the 127 candles before the date agree in every field
+2023-12-27,store,BUY,GPTINFRA-BE,new_position,constant_only,GPTINFRA store/kite a constant 2.0000
+2023-12-27,store,SELL,AURIONPRO-BE,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2024-01-10,kite,BUY,ANANDRATHI,resize,constant_only,ANANDRATHI store/kite a constant 4.0000
+2024-01-10,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-01-10,kite,SELL,UNITECH,resize,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-01-10,store,BUY,GPTINFRA-BE,resize,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-01-17,kite,BUY,SUPREMEINF,new_position,series_rule,"SUPREMEINF: BZ on the date, EQ in Kite's list"
+2024-01-17,store,BUY,IWEL-BE,new_position,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2024-01-24,kite,BUY,AURIONPRO,resize,constant_only,AURIONPRO store/kite a constant 2.0000
+2024-01-24,kite,BUY,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-01-24,kite,BUY,SUMIT,new_position,candles_agree,SUMIT: the 127 candles before the date agree in every field
+2024-01-24,kite,SELL,UNITECH,resize,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-01-24,store,BUY,RHFL-BE,new_position,series_rule,"RHFL: BE on the date, BZ in Kite's list"
+2024-01-24,store,SELL,GPTINFRA-BE,resize,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-01-31,kite,BUY,WOCKPHARMA,new_position,candles_agree,WOCKPHARMA: the 127 candles before the date agree in every field
+2024-01-31,kite,SELL,SUMIT,exit,candles_agree,SUMIT: the 127 candles before the date agree in every field
+2024-02-07,kite,BUY,V2RETAIL,new_position,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-02-07,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-02-07,kite,SELL,SUPREMEINF,resize,series_rule,"SUPREMEINF: BZ on the date, EQ in Kite's list"
+2024-02-07,kite,SELL,UNITECH,resize,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-02-07,store,BUY,IWEL-BE,resize,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2024-02-07,store,SELL,CROWN-BE,resize,candles_agree,CROWN: the 127 candles before the date agree in every field
+2024-02-07,store,SELL,GPTINFRA-BE,resize,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-02-14,kite,BUY,VIVIANA,new_position,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-02-14,store,BUY,TECHIN-BE,new_position,kite_lacks_company,TECHIN: not in Kite's list of 2026-12-27
+2024-02-21,kite,BUY,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-02-21,kite,SELL,JAIBALAJI,resize,constant_only,JAIBALAJI store/kite a constant 5.0000
+2024-02-21,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-02-21,kite,SELL,SUPREMEINF,resize,series_rule,"SUPREMEINF: BZ on the date, EQ in Kite's list"
+2024-02-21,kite,SELL,UNITECH,resize,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-02-21,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-02-21,store,SELL,GPTINFRA-BE,resize,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-02-21,store,SELL,IWEL-BE,resize,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2024-02-21,store,SELL,RHFL-BE,exit,series_rule,"RHFL: BE on the date, BZ in Kite's list"
+2024-02-28,kite,BUY,CUPID,new_position,constant_only,CUPID store/kite a constant 100.0138
+2024-02-28,kite,SELL,UNITECH,exit,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-02-28,store,BUY,OILCOUNTUB-BE,new_position,candles_agree,OILCOUNTUB: the 127 candles before the date agree in every field
+2024-02-28,store,SELL,AURIONPRO-BE,exit,constant_only,AURIONPRO store/kite a constant 2.0000
+2024-03-06,kite,BUY,SUPREMEINF,resize,series_rule,"SUPREMEINF: BZ on the date, EQ in Kite's list"
+2024-03-06,kite,BUY,UNITECH,new_position,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-03-06,kite,BUY,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-03-06,kite,BUY,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-03-06,kite,SELL,CUPID,resize,constant_only,CUPID store/kite a constant 100.0138
+2024-03-06,kite,SELL,NPST,resize,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-03-06,store,BUY,CUPID-BE,new_position,constant_only,CUPID store/kite a constant 100.0138
+2024-03-06,store,BUY,GLFL-BE,new_position,candles_agree,GLFL: the 127 candles before the date agree in every field
+2024-03-06,store,SELL,GPTINFRA,resize,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-03-06,store,SELL,OILCOUNTUB-BE,exit,candles_agree,OILCOUNTUB: the 127 candles before the date agree in every field
+2024-03-13,kite,SELL,UNITECH,exit,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-03-13,store,BUY,GTLINFRA,new_position,candles_agree,GTLINFRA: the 127 candles before the date agree in every field
+2024-03-13,store,SELL,TECHIN-BE,exit,kite_lacks_company,TECHIN: not in Kite's list of 2026-12-27
+2024-03-20,kite,BUY,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-03-20,kite,SELL,NPST,exit,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-03-20,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-03-20,store,BUY,NETWEB,new_position,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-03-20,store,BUY,SCHNEIDER-BE,new_position,candles_agree,SCHNEIDER: the 127 candles before the date agree in every field
+2024-03-20,store,SELL,GPTINFRA,exit,constant_only,GPTINFRA store/kite a constant 2.0000
+2024-03-20,store,SELL,GTLINFRA,exit,candles_agree,GTLINFRA: the 127 candles before the date agree in every field
+2024-03-20,store,SELL,IWEL-BE,exit,kite_lacks_company,IWEL: not in Kite's list of 2026-12-27
+2024-03-27,kite,BUY,SWARAJ,new_position,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-03-27,kite,BUY,UNITECH,new_position,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-03-27,kite,SELL,SUPREMEINF,exit,series_rule,"SUPREMEINF: BZ on the date, EQ in Kite's list"
+2024-03-27,store,BUY,SAKUMA,new_position,constant_only,SAKUMA store/kite a constant 5.0302
+2024-04-03,kite,BUY,SCHNEIDER,new_position,candles_agree,SCHNEIDER: the 127 candles before the date agree in every field
+2024-04-03,kite,BUY,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-04-03,kite,SELL,UNITECH,exit,series_rule,"UNITECH: BZ on the date, EQ in Kite's list"
+2024-04-03,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-04-03,store,BUY,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-04-03,store,BUY,TAJGVK,new_position,candles_agree,KRISHNAGVK: the 127 candles before the date agree in every field
+2024-04-03,store,SELL,GLFL-BE,exit,candles_agree,GLFL: the 127 candles before the date agree in every field
+2024-04-03,store,SELL,SAKUMA,resize,constant_only,SAKUMA store/kite a constant 5.0302
+2024-04-03,store,SELL,SCHNEIDER-BE,resize,candles_agree,SCHNEIDER: the 127 candles before the date agree in every field
+2024-04-18,kite,BUY,DOLPHIN,new_position,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-04-18,kite,BUY,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-04-18,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-04-18,store,BUY,CUBEXTUB-BE,new_position,candles_agree,CUBEXTUB: the 127 candles before the date agree in every field
+2024-04-18,store,BUY,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-04-18,store,BUY,SAKUMA,resize,constant_only,SAKUMA store/kite a constant 5.0008
+2024-04-18,store,BUY,SOMATEX,new_position,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-05-02,kite,BUY,CUPID,resize,constant_only,CUPID store/kite a constant 5.0000
+2024-05-02,kite,BUY,DYNAMATECH,resize,candles_agree,DYNAMATECH: the 127 candles before the date agree in every field
+2024-05-02,kite,SELL,DOLPHIN,resize,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-05-02,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-05-02,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-05-02,store,BUY,SAKUMA,resize,constant_only,SAKUMA store/kite a constant 5.0005
+2024-05-02,store,BUY,SOMATEX-BE,resize,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-05-02,store,BUY,VIJIFIN-BE,new_position,constant_only,VIJIFIN store/kite a constant 1.3469
+2024-05-02,store,SELL,CUPID-BE,resize,constant_only,CUPID store/kite a constant 5.0000
+2024-05-02,store,SELL,KPIL,resize,candles_agree,KPIL: the 127 candles before the date agree in every field
+2024-05-15,kite,BUY,TIL,new_position,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-05-15,kite,BUY,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0010
+2024-05-15,kite,SELL,DOLPHIN,resize,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-05-15,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-05-15,store,BUY,INDUSTOWER,new_position,constant_only,INDUSTOWER store/kite a constant 1.0376
+2024-05-15,store,BUY,SAKUMA,resize,constant_only,SAKUMA store/kite a constant 5.0000
+2024-05-15,store,SELL,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-05-15,store,SELL,SOMATEX-BE,resize,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-05-15,store,SELL,VIJIFIN-BE,resize,factor,"VIJIFIN 2024-05-15 rights: Kite rescales the volume by the factor, store/kite 0.7430, and rounds a Rs 2 price to five paise"
+2024-05-29,kite,BUY,DIACABS,new_position,volume_floor,DIACABS store/kite 10.0000 volume 3822 against 38217
+2024-05-29,kite,BUY,KPIL,resize,candles_agree,KPIL: the 127 candles before the date agree in every field
+2024-05-29,kite,SELL,DOLPHIN,resize,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-05-29,kite,SELL,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-05-29,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-05-29,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-05-29,kite,SELL,WEL,resize,volume_floor,WEL store/kite 9.9995 volume 9716 against 97160
+2024-05-29,store,BUY,DJML-BE,new_position,constant_only,DJML store/kite a constant 3.0000
+2024-05-29,store,BUY,ELECTHERM-BE,new_position,candles_agree,ELECTHERM: the 127 candles before the date agree in every field
+2024-05-29,store,BUY,INDUSTOWER,resize,constant_only,INDUSTOWER store/kite a constant 1.0376
+2024-05-29,store,BUY,VIJIFIN-BE,resize,factor,"VIJIFIN 2024-05-15 rights: Kite rescales the volume by the factor, store/kite 0.7430, and rounds a Rs 2 price to five paise"
+2024-05-29,store,SELL,KPIGREEN,resize,constant_only,KPIGREEN store/kite a constant 3.0000
+2024-05-29,store,SELL,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-05-29,store,SELL,SAKUMA,exit,constant_only,SAKUMA store/kite a constant 5.0000
+2024-05-29,store,SELL,SOMATEX-BE,resize,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-06-05,kite,BUY,DJML,new_position,constant_only,DJML store/kite a constant 3.0000
+2024-06-05,kite,BUY,ELECTHERM,new_position,candles_agree,ELECTHERM: the 127 candles before the date agree in every field
+2024-06-05,store,BUY,ABB,new_position,candles_agree,ABB: the 127 candles before the date agree in every field
+2024-06-05,store,BUY,KIRLOSBROS,new_position,candles_agree,KIRLOSBROS: the 127 candles before the date agree in every field
+2024-06-05,store,BUY,RAJTV-BE,new_position,candles_agree,RAJTV: the 127 candles before the date agree in every field
+2024-06-05,store,BUY,VEDL,new_position,dividend,VEDL 2023-12-27 INTDIV - RS 11 PER SH store/kite 2.2609 -> 2.1656
+2024-06-05,store,SELL,INDUSTOWER,exit,constant_only,INDUSTOWER store/kite a constant 1.0376
+2024-06-05,store,SELL,VIJIFIN-BE,exit,factor,"VIJIFIN 2024-05-15 rights: Kite rescales the volume by the factor, store/kite 0.7430, and rounds a Rs 2 price to five paise"
+2024-06-12,kite,BUY,RAJTV-BE,new_position,candles_agree,RAJTV: the 127 candles before the date agree in every field
+2024-06-12,kite,BUY,WEL,new_position,volume_floor,WEL store/kite 9.9993 volume 6739 against 67391
+2024-06-12,kite,SELL,DIACABS,exit,volume_floor,DIACABS store/kite 9.9994 volume 9585 against 95848
+2024-06-12,kite,SELL,DOLPHIN,resize,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-06-12,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-06-12,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-06-12,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-06-12,store,BUY,AEGISLOG,new_position,candles_agree,AEGISLOG: the 127 candles before the date agree in every field
+2024-06-12,store,BUY,DOLPHIN-BE,new_position,move_left_in_store,DOLPHIN 2024-01-29 unexplained store/kite 10.0005 -> 1.0
+2024-06-12,store,BUY,SHAKTIPUMP-BE,new_position,constant_only,SHAKTIPUMP store/kite a constant 6.0000
+2024-06-12,store,BUY,SOMATEX-BE,resize,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-06-12,store,SELL,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-06-19,kite,BUY,AEGISLOG,new_position,candles_agree,AEGISLOG: the 127 candles before the date agree in every field
+2024-06-19,kite,BUY,SHAKTIPUMP,new_position,constant_only,SHAKTIPUMP store/kite a constant 6.0000
+2024-06-19,kite,SELL,WEL,exit,volume_floor,WEL store/kite 9.9992 volume 6128 against 61276
+2024-06-19,store,BUY,MANAKCOAT-BE,new_position,candles_agree,MANAKCOAT: the 127 candles before the date agree in every field
+2024-06-26,kite,BUY,AEGISLOG,resize,candles_agree,AEGISLOG: the 127 candles before the date agree in every field
+2024-06-26,kite,BUY,SHAKTIPUMP,resize,constant_only,SHAKTIPUMP store/kite a constant 6.0000
+2024-06-26,kite,BUY,WEBELSOLAR,resize,constant_only,WEBELSOLAR store/kite a constant 10.0000
+2024-06-26,kite,BUY,WEL,new_position,volume_floor,WEL store/kite 9.9994 volume 4374 against 43741
+2024-06-26,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-06-26,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 9.9991
+2024-06-26,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-06-26,store,BUY,MANAKCOAT-BE,resize,candles_agree,MANAKCOAT: the 127 candles before the date agree in every field
+2024-06-26,store,BUY,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-06-26,store,BUY,SOMATEX-BE,resize,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-06-26,store,BUY,TARAPUR-BE,new_position,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2024-06-26,store,SELL,ABB,resize,candles_agree,ABB: the 127 candles before the date agree in every field
+2024-06-26,store,SELL,WEBELSOLAR-BE,resize,constant_only,WEBELSOLAR store/kite a constant 10.0000
+2024-07-03,kite,BUY,LEMERITE-BE,new_position,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-07-03,kite,BUY,TARAPUR-BE,new_position,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2024-07-03,store,BUY,ATLANTAA-BE,new_position,candles_agree,ATLANTAA: the 127 candles before the date agree in every field
+2024-07-03,store,BUY,PGEL,new_position,constant_only,PGEL store/kite a constant 10.0000
+2024-07-03,store,BUY,RTNPOWER,new_position,candles_agree,RTNPOWER: the 127 candles before the date agree in every field
+2024-07-03,store,BUY,TIJARIA-BE,new_position,candles_agree,TIJARIA: the 127 candles before the date agree in every field
+2024-07-03,store,SELL,SOMATEX-BE,exit,candles_agree,SOMATEX: the 127 candles before the date agree in every field
+2024-07-03,store,SELL,TARAPUR-BE,exit,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2024-07-10,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-07-10,kite,BUY,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-07-10,kite,BUY,WEL,resize,volume_floor,WEL store/kite 9.9994 volume 4819 against 48194
+2024-07-10,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-07-10,kite,SELL,TARAPUR-BE,exit,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2024-07-10,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-07-10,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-07-10,store,BUY,ABB,resize,candles_agree,ABB: the 127 candles before the date agree in every field
+2024-07-10,store,BUY,BDL,new_position,candles_agree,BDL: the 127 candles before the date agree in every field
+2024-07-10,store,BUY,IRIS-BE,new_position,candles_agree,IRIS: the 127 candles before the date agree in every field
+2024-07-10,store,BUY,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-07-10,store,BUY,PGEL,resize,candles_agree,PGEL: the 127 candles before the date agree in every field
+2024-07-10,store,BUY,RAJTV-BE,new_position,candles_agree,RAJTV: the 127 candles before the date agree in every field
+2024-07-10,store,SELL,ATLANTAA-BE,exit,candles_agree,ATLANTAA: the 127 candles before the date agree in every field
+2024-07-10,store,SELL,KIRLOSBROS,resize,candles_agree,KIRLOSBROS: the 127 candles before the date agree in every field
+2024-07-10,store,SELL,MANAKCOAT-BE,exit,candles_agree,MANAKCOAT: the 127 candles before the date agree in every field
+2024-07-10,store,SELL,TIJARIA-BE,exit,candles_agree,TIJARIA: the 127 candles before the date agree in every field
+2024-07-18,kite,BUY,BDL,new_position,candles_agree,BDL: the 127 candles before the date agree in every field
+2024-07-18,kite,BUY,IRIS,new_position,candles_agree,IRIS: the 127 candles before the date agree in every field
+2024-07-18,kite,BUY,PGEL,new_position,candles_agree,PGEL: the 127 candles before the date agree in every field
+2024-07-18,kite,SELL,TIL,exit,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-07-18,store,BUY,GMRP&UI,new_position,candles_agree,GMRP&UI: the 127 candles before the date agree in every field
+2024-07-18,store,BUY,GPTINFRA-BE,new_position,candles_agree,GPTINFRA: the 127 candles before the date agree in every field
+2024-07-18,store,BUY,SARLAPOLY,new_position,candles_agree,SARLAPOLY: the 127 candles before the date agree in every field
+2024-07-18,store,SELL,RAJTV-BE,exit,candles_agree,RAJTV: the 127 candles before the date agree in every field
+2024-07-24,kite,BUY,GPTINFRA,new_position,candles_agree,GPTINFRA: the 127 candles before the date agree in every field
+2024-07-24,kite,BUY,GVT&D,resize,candles_agree,GVT&D: the 127 candles before the date agree in every field
+2024-07-24,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-07-24,kite,BUY,TARIL,resize,constant_only,TARIL store/kite a constant 2.0000
+2024-07-24,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-07-24,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-07-24,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-07-24,kite,SELL,WEL,resize,constant_only,WEL store/kite a constant 9.9995
+2024-07-24,store,BUY,E2E-BE,new_position,constant_only,E2E store/kite a constant 10.0000
+2024-07-24,store,BUY,JYOTICNC,new_position,candles_agree,JYOTICNC: the 127 candles before the date agree in every field
+2024-07-24,store,BUY,MICEL-BE,new_position,candles_agree,MICEL: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,ABB,exit,candles_agree,ABB: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,GMRP&UI,resize,candles_agree,GMRP&UI: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,GPTINFRA-BE,exit,candles_agree,GPTINFRA: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,NETWEB,resize,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,POWERINDIA,resize,candles_agree,POWERINDIA: the 127 candles before the date agree in every field
+2024-07-24,store,SELL,SARLAPOLY,resize,candles_agree,SARLAPOLY: the 127 candles before the date agree in every field
+2024-07-31,kite,BUY,DIACABS,new_position,constant_only,DIACABS store/kite a constant 9.9996
+2024-07-31,kite,BUY,ROLLT-BE,new_position,candles_agree,ROLLT: the 127 candles before the date agree in every field
+2024-07-31,kite,SELL,VIVIANA,exit,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-07-31,kite,SELL,WEL,exit,constant_only,WEL store/kite a constant 9.9994
+2024-08-07,kite,BUY,IRIS,resize,candles_agree,IRIS: the 127 candles before the date agree in every field
+2024-08-07,kite,BUY,SARLAPOLY,new_position,candles_agree,SARLAPOLY: the 127 candles before the date agree in every field
+2024-08-07,kite,BUY,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-08-07,kite,BUY,VIVIANA,new_position,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-08-07,kite,SELL,GPTINFRA,resize,candles_agree,GPTINFRA: the 127 candles before the date agree in every field
+2024-08-07,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-08-07,kite,SELL,ROLLT-BE,exit,candles_agree,ROLLT: the 127 candles before the date agree in every field
+2024-08-07,kite,SELL,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-08-07,store,BUY,DIACABS-BE,new_position,constant_only,DIACABS store/kite a constant 9.9996
+2024-08-07,store,BUY,GPTINFRA,new_position,candles_agree,GPTINFRA: the 127 candles before the date agree in every field
+2024-08-07,store,BUY,JYOTICNC,resize,candles_agree,JYOTICNC: the 127 candles before the date agree in every field
+2024-08-07,store,BUY,V2RETAIL-BE,new_position,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-08-07,store,SELL,IRIS-BE,resize,candles_agree,IRIS: the 127 candles before the date agree in every field
+2024-08-07,store,SELL,SARLAPOLY,resize,candles_agree,SARLAPOLY: the 127 candles before the date agree in every field
+2024-08-14,kite,BUY,NPST,new_position,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-08-14,kite,BUY,TIL,new_position,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-08-14,kite,SELL,VIVIANA,exit,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-08-14,store,BUY,DCI-BE,new_position,candles_agree,DCI: the 127 candles before the date agree in every field
+2024-08-21,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-08-21,kite,BUY,SHAKTIPUMP,resize,constant_only,SHAKTIPUMP store/kite a constant 6.0000
+2024-08-21,kite,BUY,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-08-21,kite,BUY,VIVIANA,new_position,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-08-21,kite,SELL,DIACABS,resize,constant_only,DIACABS store/kite a constant 10.0000
+2024-08-21,kite,SELL,SKYGOLD,resize,constant_only,SKYGOLD store/kite a constant 10.0000
+2024-08-21,kite,SELL,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-08-21,store,BUY,ALMONDZ-BE,new_position,candles_agree,ALMONDZ: the 127 candles before the date agree in every field
+2024-08-21,store,BUY,HUBTOWN-BE,new_position,candles_agree,HUBTOWN: the 127 candles before the date agree in every field
+2024-08-21,store,BUY,JYOTICNC,resize,candles_agree,JYOTICNC: the 127 candles before the date agree in every field
+2024-08-21,store,BUY,POWERINDIA,resize,candles_agree,POWERINDIA: the 127 candles before the date agree in every field
+2024-08-21,store,BUY,VMART,new_position,constant_only,VMART store/kite a constant 4.0000
+2024-08-21,store,SELL,NETWEB,exit,candles_agree,NETWEB: the 127 candles before the date agree in every field
+2024-08-28,kite,BUY,ALMONDZ-BE,new_position,candles_agree,ALMONDZ: the 127 candles before the date agree in every field
+2024-08-28,kite,BUY,HUBTOWN,new_position,candles_agree,HUBTOWN: the 127 candles before the date agree in every field
+2024-08-28,store,BUY,DEEPAKFERT,new_position,candles_agree,DEEPAKFERT: the 127 candles before the date agree in every field
+2024-08-28,store,BUY,SUZLON,new_position,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-09-04,kite,BUY,DIACABS,resize,volume_floor,DIACABS store/kite 10.0000 volume 7426 against 74264
+2024-09-04,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-09-04,kite,BUY,SKYGOLD,resize,constant_only,SKYGOLD store/kite a constant 10.0000
+2024-09-04,kite,BUY,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-09-04,kite,BUY,TIL,resize,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-09-04,kite,SELL,VIVIANA,resize,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-09-04,store,BUY,INDIACEM,new_position,candles_agree,INDIACEM: the 127 candles before the date agree in every field
+2024-09-04,store,BUY,SUZLON,resize,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-09-04,store,BUY,VMART,resize,constant_only,VMART store/kite a constant 4.0000
+2024-09-04,store,BUY,ZENTEC,new_position,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-09-04,store,SELL,E2E-BE,resize,constant_only,E2E store/kite a constant 10.0002
+2024-09-04,store,SELL,JYOTICNC,exit,candles_agree,JYOTICNC: the 127 candles before the date agree in every field
+2024-09-04,store,SELL,PGEL,resize,candles_agree,PGEL: the 127 candles before the date agree in every field
+2024-09-11,kite,BUY,HEXATRADEX,new_position,candles_agree,HEXATRADEX: the 127 candles before the date agree in every field
+2024-09-11,store,BUY,SHEKHAWATI-BE,new_position,factor,SHEKHAWATI 2024-09-10 count store/kite 10.0 -> 1.0
+2024-09-18,kite,BUY,E2E,new_position,constant_only,E2E store/kite a constant 10.0002
+2024-09-18,kite,BUY,HEXATRADEX,resize,candles_agree,HEXATRADEX: the 127 candles before the date agree in every field
+2024-09-18,kite,BUY,KERNEX,new_position,candles_agree,KERNEX: the 127 candles before the date agree in every field
+2024-09-18,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-09-18,kite,BUY,PLATIND,new_position,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-09-18,kite,SELL,SWARAJ,exit,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2024-09-18,kite,SELL,TIL,exit,series_rule,"TIL: BZ on the date, EQ in Kite's list"
+2024-09-18,kite,SELL,VIVIANA,exit,store_lacks_sme_period,"VIVIANA: Kite from 2022-09-16, the store from 2026-06-02"
+2024-09-18,store,BUY,DEEPAKFERT,resize,candles_agree,DEEPAKFERT: the 127 candles before the date agree in every field
+2024-09-18,store,BUY,SUZLON,resize,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-09-18,store,BUY,VMART,resize,constant_only,VMART store/kite a constant 4.0000
+2024-09-18,store,BUY,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-09-18,store,SELL,E2E-BE,resize,constant_only,E2E store/kite a constant 10.0002
+2024-09-18,store,SELL,INDIACEM,resize,candles_agree,INDIACEM: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,MSPL,new_position,candles_agree,MSPL: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,PGEL,resize,candles_agree,PGEL: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,SERVOTECH,new_position,candles_agree,SERVOTECH: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,SKYGOLD,resize,constant_only,SKYGOLD store/kite a constant 10.0000
+2024-10-03,kite,BUY,SUMIT,new_position,candles_agree,SUMIT: the 127 candles before the date agree in every field
+2024-10-03,kite,BUY,V2RETAIL,resize,constant_only,V2RETAIL store/kite a constant 10.0000
+2024-10-03,kite,SELL,E2E,resize,constant_only,E2E store/kite a constant 10.0001
+2024-10-03,kite,SELL,HEXATRADEX,resize,candles_agree,HEXATRADEX: the 127 candles before the date agree in every field
+2024-10-03,kite,SELL,KERNEX,exit,candles_agree,KERNEX: the 127 candles before the date agree in every field
+2024-10-03,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-10-03,kite,SELL,NPST,exit,store_lacks_sme_period,"NPST: Kite from 2021-08-10, the store from 2025-04-30"
+2024-10-03,store,BUY,KERNEX,new_position,candles_agree,KERNEX: the 127 candles before the date agree in every field
+2024-10-03,store,BUY,SUZLON,resize,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-10-03,store,BUY,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-10-03,store,SELL,INDIACEM,resize,candles_agree,INDIACEM: the 127 candles before the date agree in every field
+2024-10-03,store,SELL,VMART,resize,constant_only,VMART store/kite a constant 4.0000
+2024-10-09,kite,BUY,INDOTHAI,new_position,constant_only,INDOTHAI store/kite a constant 10.0000
+2024-10-09,kite,SELL,SUMIT,exit,candles_agree,SUMIT: the 127 candles before the date agree in every field
+2024-10-09,store,BUY,SUPREMEENG-BE,new_position,series_rule,"SUPREMEENG: BE on the date, BZ in Kite's list"
+2024-10-09,store,SELL,KERNEX,exit,candles_agree,KERNEX: the 127 candles before the date agree in every field
+2024-10-16,kite,BUY,E2E,resize,constant_only,E2E store/kite a constant 10.0000
+2024-10-16,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-10-16,kite,SELL,MSPL,resize,candles_agree,MSPL: the 127 candles before the date agree in every field
+2024-10-16,kite,SELL,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-10-16,kite,SELL,SERVOTECH,resize,candles_agree,SERVOTECH: the 127 candles before the date agree in every field
+2024-10-16,store,BUY,INDIACEM,resize,candles_agree,INDIACEM: the 127 candles before the date agree in every field
+2024-10-16,store,BUY,MSPL-BE,new_position,candles_agree,MSPL: the 127 candles before the date agree in every field
+2024-10-16,store,BUY,SUPREMEENG-BE,resize,series_rule,"SUPREMEENG: BE on the date, BZ in Kite's list"
+2024-10-16,store,SELL,SHEKHAWATI-BE,exit,factor,SHEKHAWATI 2024-09-10 count store/kite 10.0 -> 1.0
+2024-10-16,store,SELL,SUZLON,resize,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-10-16,store,SELL,VMART,resize,constant_only,VMART store/kite a constant 4.0000
+2024-10-16,store,SELL,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-10-23,kite,BUY,AQYLON-BE,new_position,volume_floor,AQYLON store/kite 10.0006 volume 1082 against 10822
+2024-10-23,kite,BUY,EDELWEISS,new_position,candles_agree,EDELWEISS: the 127 candles before the date agree in every field
+2024-10-23,kite,SELL,HEXATRADEX,exit,candles_agree,HEXATRADEX: the 127 candles before the date agree in every field
+2024-10-23,store,BUY,INDOTHAI-BE,new_position,constant_only,INDOTHAI store/kite a constant 10.0000
+2024-10-23,store,BUY,SERVOTECH,new_position,candles_agree,SERVOTECH: the 127 candles before the date agree in every field
+2024-10-23,store,SELL,SUZLON,exit,candles_agree,SUZLON: the 127 candles before the date agree in every field
+2024-10-30,kite,BUY,INDOTHAI,resize,constant_only,INDOTHAI store/kite a constant 10.0000
+2024-10-30,kite,SELL,AQYLON-BE,resize,volume_floor,AQYLON store/kite 10.0006 volume 2346 against 23464
+2024-10-30,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-10-30,kite,SELL,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-10-30,kite,SELL,SERVOTECH,resize,candles_agree,SERVOTECH: the 127 candles before the date agree in every field
+2024-10-30,store,SELL,INDIACEM,exit,candles_agree,INDIACEM: the 127 candles before the date agree in every field
+2024-10-30,store,SELL,INDOTHAI-BE,resize,constant_only,INDOTHAI store/kite a constant 10.0000
+2024-10-30,store,SELL,SUPREMEENG-BE,resize,series_rule,"SUPREMEENG: BE on the date, BZ in Kite's list"
+2024-10-30,store,SELL,VMART,resize,constant_only,VMART store/kite a constant 4.0000
+2024-10-30,store,SELL,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-11-13,kite,BUY,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-11-13,kite,BUY,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-11-13,kite,BUY,SKYGOLD,resize,constant_only,SKYGOLD store/kite a constant 10.0001
+2024-11-13,kite,SELL,AQYLON-BE,resize,volume_floor,AQYLON store/kite 10.0007 volume 1796 against 17958
+2024-11-13,store,BUY,LATTEYS-BE,new_position,candles_agree,LATTEYS: the 127 candles before the date agree in every field
+2024-11-13,store,BUY,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-11-13,store,SELL,PGEL,resize,candles_agree,PGEL: the 127 candles before the date agree in every field
+2024-11-13,store,SELL,VMART,exit,constant_only,VMART store/kite a constant 4.0000
+2024-11-27,kite,BUY,E2E,resize,constant_only,E2E store/kite a constant 10.0002
+2024-11-27,kite,BUY,LATTEYS,new_position,candles_agree,LATTEYS: the 127 candles before the date agree in every field
+2024-11-27,kite,BUY,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-11-27,kite,BUY,RMDRIP,new_position,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2024-11-27,kite,BUY,WEBELSOLAR,resize,constant_only,WEBELSOLAR store/kite a constant 10.0005
+2024-11-27,kite,SELL,AQYLON-BE,resize,constant_only,AQYLON store/kite a constant 10.0005
+2024-11-27,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-11-27,store,BUY,EMKAY-BE,new_position,candles_agree,EMKAY: the 127 candles before the date agree in every field
+2024-11-27,store,BUY,EPACK-BE,new_position,candles_agree,EPACK: the 127 candles before the date agree in every field
+2024-11-27,store,BUY,PCJEWELLER-BE,new_position,constant_only,PCJEWELLER store/kite a constant 10.0000
+2024-11-27,store,BUY,TIRUPATIFL-BE,new_position,candles_agree,TIRUPATIFL: the 127 candles before the date agree in every field
+2024-11-27,store,BUY,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-11-27,store,SELL,LATTEYS-BE,exit,candles_agree,LATTEYS: the 127 candles before the date agree in every field
+2024-11-27,store,SELL,SUPREMEENG-BE,exit,series_rule,"SUPREMEENG: BE on the date, BZ in Kite's list"
+2024-12-04,kite,SELL,LATTEYS,exit,candles_agree,LATTEYS: the 127 candles before the date agree in every field
+2024-12-04,store,SELL,TIRUPATIFL-BE,exit,candles_agree,TIRUPATIFL: the 127 candles before the date agree in every field
+2024-12-11,kite,BUY,PLATIND,resize,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2024-12-11,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2024-12-11,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2024-12-11,store,BUY,EPACK-BE,resize,candles_agree,EPACK: the 127 candles before the date agree in every field
+2024-12-11,store,BUY,PCJEWELLER-BE,resize,constant_only,PCJEWELLER store/kite a constant 10.0000
+2024-12-11,store,SELL,EMKAY-BE,resize,candles_agree,EMKAY: the 127 candles before the date agree in every field
+2024-12-11,store,SELL,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2024-12-26,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2024-12-26,store,SELL,EPACK-BE,resize,candles_agree,EPACK: the 127 candles before the date agree in every field
+2024-12-26,store,SELL,PCJEWELLER-BE,resize,candles_agree,PCJEWELLER: the 127 candles before the date agree in every field
+2024-12-26,store,SELL,ZENTEC,resize,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2025-01-08,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-01-08,store,SELL,EMKAY-BE,exit,candles_agree,EMKAY: the 127 candles before the date agree in every field
+2025-01-08,store,SELL,EPACK,resize,candles_agree,EPACK: the 127 candles before the date agree in every field
+2025-01-15,kite,SELL,PLATIND,exit,candles_agree,PLATIND: the 127 candles before the date agree in every field
+2025-01-15,store,SELL,PCJEWELLER,exit,candles_agree,PCJEWELLER: the 127 candles before the date agree in every field
+2025-01-22,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2025-01-22,store,SELL,EPACK,resize,candles_agree,EPACK: the 127 candles before the date agree in every field
+2025-01-29,store,SELL,EPACK,exit,candles_agree,EPACK: the 127 candles before the date agree in every field
+2025-01-29,store,SELL,ZENTEC,exit,candles_agree,ZENTEC: the 127 candles before the date agree in every field
+2025-02-05,kite,SELL,AQYLON-BE,exit,volume_floor,AQYLON store/kite 9.9998 volume 3730 against 37296
+2025-02-05,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2025-02-19,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2025-03-05,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-03-19,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-04-02,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-04-23,kite,BUY,BAHETI,new_position,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-04-23,kite,BUY,OLIL-BE,new_position,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-04-23,kite,SELL,LEMERITE-BE,exit,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2025-04-23,store,BUY,CHOLAHLDNG,new_position,candles_agree,CHOLAHLDNG: the 127 candles before the date agree in every field
+2025-04-23,store,BUY,DECCANCE,new_position,candles_agree,DECCANCE: the 127 candles before the date agree in every field
+2025-04-23,store,BUY,INDIASHLTR,new_position,candles_agree,INDIASHLTR: the 127 candles before the date agree in every field
+2025-04-30,kite,BUY,BAHETI,resize,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-04-30,kite,BUY,BAJFINANCE,resize,constant_only,BAJFINANCE store/kite a constant 10.0002
+2025-04-30,kite,BUY,INDOTHAI,resize,volume_floor,INDOTHAI store/kite 10.0000 volume 6873 against 68734
+2025-04-30,kite,BUY,KOTAKBANK,resize,constant_only,KOTAKBANK store/kite a constant 5.0001
+2025-04-30,kite,BUY,OLIL-BE,resize,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-04-30,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-04-30,kite,SELL,SRF,resize,candles_agree,SRF: the 127 candles before the date agree in every field
+2025-04-30,store,BUY,DECCANCE,resize,candles_agree,DECCANCE: the 127 candles before the date agree in every field
+2025-04-30,store,BUY,KRISHANA,new_position,constant_only,KRISHANA store/kite a constant 5.0000
+2025-04-30,store,SELL,FORCEMOT,resize,candles_agree,FORCEMOT: the 127 candles before the date agree in every field
+2025-04-30,store,SELL,INDIASHLTR,resize,candles_agree,INDIASHLTR: the 127 candles before the date agree in every field
+2025-04-30,store,SELL,NAVINFLUOR,resize,candles_agree,NAVINFLUOR: the 127 candles before the date agree in every field
+2025-05-07,kite,BUY,INDIASHLTR,new_position,candles_agree,INDIASHLTR: the 127 candles before the date agree in every field
+2025-05-07,kite,BUY,KRISHANA,new_position,constant_only,KRISHANA store/kite a constant 5.0000
+2025-05-07,store,BUY,INDIGO,new_position,candles_agree,INDIGO: the 127 candles before the date agree in every field
+2025-05-07,store,BUY,SDBL,new_position,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-05-14,kite,BUY,OLIL-BE,resize,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-05-14,kite,BUY,SRF,resize,candles_agree,SRF: the 127 candles before the date agree in every field
+2025-05-14,kite,SELL,BAHETI,resize,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-05-14,kite,SELL,BAJFINANCE,resize,constant_only,BAJFINANCE store/kite a constant 10.0001
+2025-05-14,kite,SELL,FORCEMOT,resize,candles_agree,FORCEMOT: the 127 candles before the date agree in every field
+2025-05-14,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-05-14,store,BUY,CHOLAFIN,resize,candles_agree,CHOLAFIN: the 127 candles before the date agree in every field
+2025-05-14,store,BUY,DECCANCE,resize,candles_agree,DECCANCE: the 127 candles before the date agree in every field
+2025-05-14,store,BUY,NAVINFLUOR,resize,candles_agree,NAVINFLUOR: the 127 candles before the date agree in every field
+2025-05-14,store,BUY,VADILALIND,resize,candles_agree,VADILALIND: the 127 candles before the date agree in every field
+2025-05-14,store,SELL,SDBL,resize,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-05-28,kite,BUY,KSCL,resize,candles_agree,KSCL: the 127 candles before the date agree in every field
+2025-05-28,kite,BUY,NH,resize,candles_agree,NH: the 127 candles before the date agree in every field
+2025-05-28,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-05-28,kite,SELL,SOLARINDS,resize,candles_agree,SOLARINDS: the 127 candles before the date agree in every field
+2025-05-28,store,SELL,DECCANCE,resize,candles_agree,DECCANCE: the 127 candles before the date agree in every field
+2025-05-28,store,SELL,SDBL,resize,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-05-28,store,SELL,VADILALIND,resize,candles_agree,VADILALIND: the 127 candles before the date agree in every field
+2025-06-04,store,BUY,MANGCHEFER,new_position,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-06-04,store,SELL,DECCANCE,exit,candles_agree,DECCANCE: the 127 candles before the date agree in every field
+2025-06-11,kite,BUY,BAHETI,resize,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-06-11,kite,BUY,OLIL-BE,resize,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-06-11,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-06-11,store,BUY,INDIGO,resize,candles_agree,INDIGO: the 127 candles before the date agree in every field
+2025-06-11,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-06-11,store,SELL,SDBL,resize,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-06-18,kite,BUY,SHANTI,new_position,candles_agree,SHANTI: the 127 candles before the date agree in every field
+2025-06-18,kite,SELL,CHOLAFIN,exit,candles_agree,CHOLAFIN: the 127 candles before the date agree in every field
+2025-06-25,kite,BUY,BAHETI,resize,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-06-25,kite,SELL,OLIL-BE,resize,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-06-25,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-06-25,store,BUY,COCHINSHIP,new_position,candles_agree,COCHINSHIP: the 127 candles before the date agree in every field
+2025-06-25,store,BUY,COMSYN,resize,candles_agree,COMSYN: the 127 candles before the date agree in every field
+2025-06-25,store,BUY,INTELLECT,new_position,candles_agree,INTELLECT: the 127 candles before the date agree in every field
+2025-06-25,store,SELL,CHOLAFIN,exit,candles_agree,CHOLAFIN: the 127 candles before the date agree in every field
+2025-06-25,store,SELL,FORCEMOT,resize,candles_agree,FORCEMOT: the 127 candles before the date agree in every field
+2025-06-25,store,SELL,INDIGO,exit,candles_agree,INDIGO: the 127 candles before the date agree in every field
+2025-06-25,store,SELL,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-06-25,store,SELL,SDBL,resize,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-07-02,kite,BUY,COCHINSHIP,new_position,candles_agree,COCHINSHIP: the 127 candles before the date agree in every field
+2025-07-02,kite,BUY,INTELLECT,new_position,candles_agree,INTELLECT: the 127 candles before the date agree in every field
+2025-07-02,kite,BUY,SOLEX,new_position,store_lacks_sme_period,"SOLEX: Kite from 2018-02-05, the store from 2025-10-08"
+2025-07-02,kite,SELL,BAHETI,exit,store_lacks_sme_period,"BAHETI: Kite from 2019-09-16, the store from 2026-11-06"
+2025-07-02,store,BUY,POWERINDIA,new_position,candles_agree,POWERINDIA: the 127 candles before the date agree in every field
+2025-07-02,store,BUY,RHFL-BE,new_position,series_rule,"RHFL: BE on the date, BZ in Kite's list"
+2025-07-09,kite,SELL,FORCEMOT,resize,candles_agree,FORCEMOT: the 127 candles before the date agree in every field
+2025-07-09,kite,SELL,KRISHANA,resize,constant_only,KRISHANA store/kite a constant 5.0000
+2025-07-09,kite,SELL,OLIL-BE,resize,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-07-09,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-07-09,kite,SELL,SOLEX,resize,store_lacks_sme_period,"SOLEX: Kite from 2018-02-05, the store from 2025-10-08"
+2025-07-09,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-07-09,store,BUY,SDBL,resize,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-07-09,store,SELL,SOLARINDS,resize,candles_agree,SOLARINDS: the 127 candles before the date agree in every field
+2025-07-09,store,SELL,SUNDARMHLD,resize,candles_agree,TSFINV: the 127 candles before the date agree in every field
+2025-07-16,kite,BUY,HECPROJECT,new_position,candles_agree,HECPROJECT: the 127 candles before the date agree in every field
+2025-07-16,kite,SELL,OLIL-BE,exit,store_lacks_sme_period,"OLIL: Kite from 2023-10-11, the store from 2026-11-26"
+2025-07-16,kite,SELL,SHANTI,exit,candles_agree,SHANTI: the 127 candles before the date agree in every field
+2025-07-16,store,SELL,SDBL,exit,candles_agree,SDBL: the 127 candles before the date agree in every field
+2025-07-23,kite,SELL,HECPROJECT,exit,candles_agree,HECPROJECT: the 127 candles before the date agree in every field
+2025-07-23,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: Kite from 2017-10-04, the store from 2025-07-30"
+2025-07-23,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-07-23,store,SELL,RHFL-BE,exit,series_rule,"RHFL: BE on the date, BZ in Kite's list"
+2025-08-06,kite,BUY,NACLIND,new_position,constant_only,NACLIND store/kite a constant 1.0908
+2025-08-06,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (5 candles), Kite from 2017-10-04"
+2025-08-06,kite,SELL,AXISCADES,resize,candles_agree,AXISCADES: the 127 candles before the date agree in every field
+2025-08-06,kite,SELL,SOLEX,exit,store_lacks_sme_period,"SOLEX: Kite from 2018-02-05, the store from 2025-10-08"
+2025-08-06,store,SELL,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-08-13,kite,BUY,AQYLON-BE,new_position,volume_floor,AQYLON store/kite 10.0000 volume 4810 against 48103
+2025-08-13,store,BUY,NACLIND-BE,new_position,constant_only,NACLIND store/kite a constant 1.0908
+2025-08-20,kite,SELL,AQYLON-BE,resize,volume_floor,AQYLON store/kite 10.0000 volume 5801 against 58014
+2025-08-20,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (14 candles), Kite from 2017-10-04"
+2025-08-20,kite,SELL,SMLMAH,resize,constant_only,SMLMAH store/kite a constant 1.0929
+2025-08-20,store,BUY,NACLIND-BE,resize,constant_only,NACLIND store/kite a constant 1.0908
+2025-08-20,store,SELL,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-09-03,kite,BUY,SMLMAH,resize,constant_only,SMLMAH store/kite a constant 1.0929
+2025-09-03,kite,SELL,AQYLON-BE,resize,volume_floor,AQYLON store/kite 10.0000 volume 7347 against 73472
+2025-09-03,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (23 candles), Kite from 2017-10-04"
+2025-09-03,store,BUY,AXISCADES-BE,resize,candles_agree,AXISCADES: the 127 candles before the date agree in every field
+2025-09-03,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-09-17,kite,BUY,AQYLON-BE,resize,volume_floor,AQYLON store/kite 10.0000 volume 5871 against 58714
+2025-09-17,kite,BUY,MBAPL,resize,constant_only,MBAPL store/kite a constant 5.0000
+2025-09-17,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-09-24,store,BUY,TFCILTD,new_position,candles_agree,TFCILTD: the 127 candles before the date agree in every field
+2025-09-24,store,SELL,POWERINDIA,exit,candles_agree,POWERINDIA: the 127 candles before the date agree in every field
+2025-10-01,kite,SELL,AQYLON-BE,exit,volume_floor,AQYLON store/kite 10.0000 volume 2589 against 25889
+2025-10-01,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (43 candles), Kite from 2017-10-04"
+2025-10-01,store,SELL,CARTRADE,resize,candles_agree,CARTRADE: the 127 candles before the date agree in every field
+2025-10-01,store,SELL,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-10-15,kite,BUY,AXISCADES,resize,candles_agree,AXISCADES: the 127 candles before the date agree in every field
+2025-10-15,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (52 candles), Kite from 2017-10-04"
+2025-10-15,store,BUY,MANGCHEFER,resize,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-10-15,store,BUY,QPOWER,resize,candles_agree,QPOWER: the 127 candles before the date agree in every field
+2025-10-29,kite,BUY,AIIL,resize,constant_only,AIIL store/kite a constant 5.0000
+2025-10-29,kite,BUY,PARIN,new_position,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2025-10-29,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (61 candles), Kite from 2017-10-04"
+2025-10-29,kite,BUY,SKMEGGPROD,resize,constant_only,SKMEGGPROD store/kite a constant 2.0000
+2025-10-29,store,BUY,BLUECOAST-BE,new_position,candles_agree,BLUECOAST: the 127 candles before the date agree in every field
+2025-10-29,store,BUY,INDOTHAI-BE,new_position,candles_agree,INDOTHAI: the 127 candles before the date agree in every field
+2025-10-29,store,SELL,MANGCHEFER,exit,kite_lacks_company,MANGCHEFER: not in Kite's list of 2026-12-27
+2025-11-06,store,BUY,PANACHE-BE,new_position,candles_agree,PANACHE: the 127 candles before the date agree in every field
+2025-11-06,store,SELL,BLUECOAST-BE,exit,candles_agree,BLUECOAST: the 127 candles before the date agree in every field
+2025-11-12,kite,BUY,INDOTHAI,new_position,candles_agree,INDOTHAI: the 127 candles before the date agree in every field
+2025-11-12,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (70 candles), Kite from 2017-10-04"
+2025-11-12,kite,SELL,PARIN,resize,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2025-11-12,store,BUY,APOLLO,new_position,candles_agree,APOLLO: the 127 candles before the date agree in every field
+2025-11-12,store,SELL,INDOTHAI-BE,resize,candles_agree,INDOTHAI: the 127 candles before the date agree in every field
+2025-11-19,store,BUY,INOXGREEN,new_position,candles_agree,INOXGREEN: the 127 candles before the date agree in every field
+2025-11-19,store,SELL,APOLLO,exit,candles_agree,APOLLO: the 127 candles before the date agree in every field
+2025-11-26,kite,BUY,PANACHE-BE,new_position,candles_agree,PANACHE: the 127 candles before the date agree in every field
+2025-11-26,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (80 candles), Kite from 2017-10-04"
+2025-11-26,kite,BUY,UNITEDPOLY,resize,candles_agree,UNITEDPOLY: the 127 candles before the date agree in every field
+2025-11-26,store,BUY,INOXGREEN,resize,candles_agree,INOXGREEN: the 127 candles before the date agree in every field
+2025-11-26,store,BUY,RAMCOSYS,new_position,candles_agree,RAMCOSYS: the 127 candles before the date agree in every field
+2025-11-26,store,BUY,TDPOWERSYS,new_position,constant_only,TDPOWERSYS store/kite a constant 2.0000
+2025-11-26,store,SELL,PANACHE-BE,exit,candles_agree,PANACHE: the 127 candles before the date agree in every field
+2025-11-26,store,SELL,UNITEDPOLY-BE,resize,candles_agree,UNITEDPOLY: the 127 candles before the date agree in every field
+2025-12-03,kite,BUY,ARHAM,new_position,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2025-12-03,kite,BUY,RAMCOSYS,new_position,candles_agree,RAMCOSYS: the 127 candles before the date agree in every field
+2025-12-03,kite,BUY,TDPOWERSYS,new_position,constant_only,TDPOWERSYS store/kite a constant 2.0000
+2025-12-03,store,BUY,IDEA,new_position,candles_agree,IDEA: the 127 candles before the date agree in every field
+2025-12-03,store,BUY,PANACHE-BE,new_position,candles_agree,PANACHE: the 127 candles before the date agree in every field
+2025-12-03,store,BUY,RPEL,new_position,candles_agree,RPEL: the 127 candles before the date agree in every field
+2025-12-03,store,BUY,TARAPUR-BE,new_position,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2025-12-03,store,SELL,INOXGREEN,exit,candles_agree,INOXGREEN: the 127 candles before the date agree in every field
+2025-12-10,kite,BUY,IDEA,new_position,candles_agree,IDEA: the 127 candles before the date agree in every field
+2025-12-10,kite,BUY,IMFA,resize,candles_agree,IMFA: the 127 candles before the date agree in every field
+2025-12-10,kite,BUY,LEMERITE-BE,new_position,store_lacks_sme_period,"LEMERITE: Kite from 2022-05-09, the store from 2025-12-12"
+2025-12-10,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (90 candles), Kite from 2017-10-04"
+2025-12-10,kite,SELL,ARHAM,resize,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2025-12-10,kite,SELL,TDPOWERSYS,resize,constant_only,TDPOWERSYS store/kite a constant 2.0000
+2025-12-10,store,BUY,LUMAXIND,new_position,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2025-12-10,store,BUY,MANOMAY-BE,new_position,candles_agree,MANOMAY: the 127 candles before the date agree in every field
+2025-12-10,store,BUY,SBC,new_position,candles_agree,SBC: the 127 candles before the date agree in every field
+2025-12-10,store,BUY,TDPOWERSYS,resize,constant_only,TDPOWERSYS store/kite a constant 2.0000
+2025-12-10,store,BUY,XELPMOC-BE,new_position,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2025-12-10,store,SELL,IDEA,resize,candles_agree,IDEA: the 127 candles before the date agree in every field
+2025-12-10,store,SELL,TARAPUR-BE,exit,candles_agree,TARAPUR: the 127 candles before the date agree in every field
+2025-12-24,kite,BUY,ARHAM,resize,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2025-12-24,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (100 candles), Kite from 2017-10-04"
+2025-12-24,kite,BUY,SWARAJ,new_position,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2025-12-24,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: the store from 2025-12-12 (8 candles), Kite from 2022-05-09"
+2025-12-24,store,BUY,JKTYRE,new_position,candles_agree,JKTYRE: the 127 candles before the date agree in every field
+2025-12-24,store,BUY,LUMAXIND,resize,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2025-12-24,store,BUY,MANOMAY-BE,resize,candles_agree,MANOMAY: the 127 candles before the date agree in every field
+2025-12-24,store,BUY,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2025-12-24,store,BUY,XELPMOC-BE,resize,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2025-12-31,kite,SELL,SWARAJ,exit,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2025-12-31,store,SELL,MANOMAY-BE,exit,candles_agree,MANOMAY: the 127 candles before the date agree in every field
+2026-01-07,kite,BUY,ARHAM,resize,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2026-01-07,kite,BUY,MTARTECH,resize,candles_agree,MTARTECH: the 127 candles before the date agree in every field
+2026-01-07,kite,BUY,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (109 candles), Kite from 2017-10-04"
+2026-01-07,kite,BUY,SWARAJ,new_position,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-01-07,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: the store from 2025-12-12 (17 candles), Kite from 2022-05-09"
+2026-01-07,kite,SELL,PARIN,resize,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2026-01-07,store,BUY,CUB,new_position,constant_only,CUB store/kite a constant 1.3333
+2026-01-07,store,BUY,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-01-07,store,BUY,XELPMOC-BE,resize,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2026-01-14,kite,BUY,CUB,new_position,constant_only,CUB store/kite a constant 1.3333
+2026-01-14,kite,SELL,SWARAJ,exit,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-01-21,kite,BUY,SWARAJ,new_position,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-01-21,kite,SELL,LEMERITE-BE,resize,store_lacks_sme_period,"LEMERITE: the store from 2025-12-12 (26 candles), Kite from 2022-05-09"
+2026-01-21,kite,SELL,PARIN,resize,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2026-01-21,kite,SELL,RMDRIP,resize,store_lacks_sme_period,"RMDRIP: the store from 2025-07-30 (118 candles), Kite from 2017-10-04"
+2026-01-21,store,BUY,DYNAMATECH,resize,candles_agree,DYNAMATECH: the 127 candles before the date agree in every field
+2026-01-21,store,BUY,IIFL,new_position,candles_agree,IIFL: the 127 candles before the date agree in every field
+2026-01-21,store,BUY,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-01-21,store,SELL,JKTYRE,resize,candles_agree,JKTYRE: the 127 candles before the date agree in every field
+2026-01-21,store,SELL,LUMAXIND,resize,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2026-01-28,store,BUY,KMEW,new_position,constant_only,KMEW store/kite a constant 5.0000
+2026-01-28,store,BUY,VEDL,new_position,dividend,VEDL 2025-08-26 INTDIV - RS 16 PER SH store/kite 1.9811 -> 1.9108
+2026-01-28,store,SELL,IIFL,exit,candles_agree,IIFL: the 127 candles before the date agree in every field
+2026-01-28,store,SELL,LUMAXIND,exit,candles_agree,LUMAXIND: the 127 candles before the date agree in every field
+2026-02-04,kite,BUY,KMEW,new_position,constant_only,KMEW store/kite a constant 5.0000
+2026-02-04,kite,BUY,SILVERTUC,resize,constant_only,SILVERTUC store/kite a constant 10.0000
+2026-02-04,kite,BUY,VEDL,new_position,dividend,VEDL 2025-08-26 INTDIV - RS 16 PER SH store/kite 1.9811 -> 1.9108
+2026-02-04,kite,SELL,LEMERITE-BE,exit,store_lacks_sme_period,"LEMERITE: the store from 2025-12-12 (36 candles), Kite from 2022-05-09"
+2026-02-04,kite,SELL,RMDRIP,resize,constant_only,RMDRIP store/kite a constant 1.7143
+2026-02-04,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-02-04,store,BUY,HINDZINC,new_position,candles_agree,HINDZINC: the 127 candles before the date agree in every field
+2026-02-04,store,SELL,JKTYRE,resize,candles_agree,JKTYRE: the 127 candles before the date agree in every field
+2026-02-04,store,SELL,KMEW,resize,constant_only,KMEW store/kite a constant 5.0000
+2026-02-04,store,SELL,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-02-04,store,SELL,VEDL,resize,dividend,VEDL 2025-08-26 INTDIV - RS 16 PER SH store/kite 1.9811 -> 1.9108
+2026-02-04,store,SELL,XELPMOC,resize,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2026-02-18,kite,BUY,RMDRIP,resize,constant_only,RMDRIP store/kite a constant 1.7143
+2026-02-18,kite,SELL,ARHAM,resize,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2026-02-18,kite,SELL,PARIN,resize,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2026-02-18,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-02-18,store,BUY,HINDZINC,resize,candles_agree,HINDZINC: the 127 candles before the date agree in every field
+2026-02-18,store,SELL,JKTYRE,resize,candles_agree,JKTYRE: the 127 candles before the date agree in every field
+2026-02-18,store,SELL,LGBBROSLTD,resize,candles_agree,LGBBROSLTD: the 127 candles before the date agree in every field
+2026-02-18,store,SELL,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-02-18,store,SELL,XELPMOC,resize,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2026-02-25,kite,BUY,JAMNAAUTO,new_position,candles_agree,JAMNAAUTO: the 127 candles before the date agree in every field
+2026-02-25,kite,BUY,SMLMAH,new_position,constant_only,SMLMAH store/kite a constant 1.0929
+2026-02-25,kite,SELL,ARHAM,exit,store_lacks_sme_period,"ARHAM: Kite from 2022-12-15, the store from 2026-10-30"
+2026-02-25,store,BUY,SABEVENTS-BE,new_position,kite_lacks_company,SABEVENTS: not in Kite's list of 2026-12-27
+2026-03-04,kite,SELL,JAMNAAUTO,resize,candles_agree,JAMNAAUTO: the 127 candles before the date agree in every field
+2026-03-04,kite,SELL,LGBBROSLTD,resize,candles_agree,LGBBROSLTD: the 127 candles before the date agree in every field
+2026-03-04,kite,SELL,MMFL,resize,candles_agree,MMFL: the 127 candles before the date agree in every field
+2026-03-04,kite,SELL,SEAMECLTD,resize,candles_agree,SEAMECLTD: the 127 candles before the date agree in every field
+2026-03-04,kite,SELL,SILVERTUC,resize,constant_only,SILVERTUC store/kite a constant 10.0000
+2026-03-04,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-03-04,store,SELL,HINDZINC,exit,candles_agree,HINDZINC: the 127 candles before the date agree in every field
+2026-03-04,store,SELL,JKTYRE,exit,candles_agree,JKTYRE: the 127 candles before the date agree in every field
+2026-03-04,store,SELL,XELPMOC,exit,candles_agree,XELPMOC: the 127 candles before the date agree in every field
+2026-03-11,store,SELL,SABEVENTS-BE,exit,kite_lacks_company,SABEVENTS: not in Kite's list of 2026-12-27
+2026-03-18,kite,SELL,JAMNAAUTO,exit,candles_agree,JAMNAAUTO: the 127 candles before the date agree in every field
+2026-03-18,kite,SELL,RMDRIP,exit,constant_only,RMDRIP store/kite a constant 1.7143
+2026-03-18,kite,SELL,SEAMECLTD,resize,candles_agree,SEAMECLTD: the 127 candles before the date agree in every field
+2026-03-18,kite,SELL,SWARAJ,resize,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-03-25,kite,SELL,PARIN,exit,store_lacks_sme_period,"PARIN: Kite from 2018-10-09, the store from 2026-09-25"
+2026-03-25,kite,SELL,SMLMAH,exit,constant_only,SMLMAH store/kite a constant 1.0929
+2026-04-01,kite,SELL,SWARAJ,exit,store_lacks_sme_period,"SWARAJ: Kite from 2022-03-28, the store from 2026-08-13"
+2026-04-15,store,SELL,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-04-29,kite,SELL,PFOCUS,resize,candles_agree,PFOCUS: the 127 candles before the date agree in every field
+2026-05-06,kite,SELL,VEDL,exit,factor,VEDL 2026-04-30 scheme store/kite 0.715 -> 1.0
+2026-05-27,kite,SELL,MTARTECH,resize,candles_agree,MTARTECH: the 127 candles before the date agree in every field
+2026-06-10,store,SELL,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-06-24,store,SELL,SBC,resize,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-06-24,store,SELL,VEDL,exit,factor,VEDL 2026-04-30 scheme store/kite 0.715 -> 1.0
+2026-09-02,store,SELL,SBC,exit,candles_agree,SBC: the 127 candles before the date agree in every field
+2026-11-11,kite,BUY,QMSMEDI,new_position,store_lacks_sme_period,"QMSMEDI: the store from 2026-06-18 (100 candles), Kite from 2005-01-03"
+2026-11-11,store,BUY,BHAGYANGR-BE,new_position,factor,BHAGYANGR 2026-10-08 scheme store/kite 0.0858 -> 1.0
+2026-11-18,kite,BUY,CUPID,new_position,candles_agree,CUPID: the 127 candles before the date agree in every field
+2026-11-18,kite,SELL,QMSMEDI,exit,store_lacks_sme_period,"QMSMEDI: the store from 2026-06-18 (105 candles), Kite from 2005-01-03"
+2026-11-25,kite,BUY,CUPID,resize,candles_agree,CUPID: the 127 candles before the date agree in every field
+2026-11-25,kite,SELL,SPECTRUM,resize,candles_agree,SPECTRUM: the 127 candles before the date agree in every field
+2026-12-09,kite,SELL,CUPID,resize,candles_agree,CUPID: the 127 candles before the date agree in every field
+2026-12-23,kite,SELL,CUPID,resize,candles_agree,CUPID: the 127 candles before the date agree in every field
