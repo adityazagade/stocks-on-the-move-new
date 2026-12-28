@@ -873,12 +873,14 @@ after that morning's orders.
 Accepted by the owner on 2026-12-27, after three reviews and the
 owner's answers to the twelve questions in Notes. Steps 1 to 7 of
 eight are built, and the guard that keeps a replay of one source
-from writing over a result of the other. Of step 8 two parts are
-built: `check`, with the calendar and the index, and `warm
---index-only`, with which the owner brings Kite's index into the
-cache. Two follow-ups of step 6 are open: *What step 6 leaves open
-now*, below, names them. The ADR stays Accepted until step 8 is
-done.
+from writing over a result of the other. Of step 8 three parts are
+built: `check`, with the calendar, the index and the lists of the
+store's own tables, and `warm --index-only`, with which the owner
+brought Kite's index into the cache. The owner's check of the index
+ran in full on 2026-12-28 and differs on 168 closes. Four follow-ups
+are open: two of step 6, which *What step 6 leaves open now* names,
+and two of the longer index, which *Two things a longer index
+changes* names. The ADR stays Accepted until step 8 is done.
 
 **Step 1.** ADR-038 is Implemented.
 
@@ -3676,6 +3678,149 @@ them: a share fetched all the same; the list written again;
 a held candle thrown away; NSE's list read; an index that
 did not come ending the command well; and `warm` without the
 option changed.
+
+**Accepted by the owner on 2026-12-28: how `warm --index-only`
+merges, and two follow-ups.**
+
+- **The merge is accepted**, with what it replaces: a candle
+  the cache holds for a day Kite answers again is Kite's
+  latest answer from then on.
+- **Two follow-ups are open**, both from *Two things a longer
+  index changes*, above. A weekly run can cut the lengthened
+  index back to its own window, which the owner names in
+  particular. A `run --source kite` with an early `--from` is
+  no longer moved forward.
+- **Nothing is relaxed.** Closes are compared exactly, and
+  the criteria of the Validation stand as written.
+- **The rest of step 8 goes in one push.** The owner asked on
+  the same day that no part of it wait for a yes.
+
+**The owner's check, on 2026-12-28.** The owner ran `build`,
+`warm --index-only` and `check` on the real files and Kite.
+
+- **The store** is `b750fa22…456c`, as the scratch build
+  named it.
+- **`calendar` passed.**
+- **`index-kite` differs, in full.** All 4,213 sessions were
+  compared and none is missing on either side. 4,045 closes
+  are equal. 168 differ: 115 by one paisa, 45 by five and 8
+  by six, and in each Kite's close is the lower. The command
+  ended with status 1.
+- **It is the rehearsal's list.** The owner's report file,
+  `index-kite.csv`, was read here: it is the rehearsal's,
+  byte for byte.
+- **The owner's own statement**: the 1,311 candles the cache
+  held before the warm are unchanged.
+- **So the first of the five checks has run and has not
+  passed.** The plan asks for equal closes. In the owner's
+  words the history's coverage is confirmed and "strict
+  price validation remains open". What a paisa or six is
+  worth is the owner's to rule.
+
+**Step 8, third part: the lists of the store's own tables.**
+`check` makes seven more lists. Each reads the store and
+nothing else, has a count and no verdict, and leaves the
+command's status as the checks set it.
+
+- **`factors`**: every action that was established, beside
+  the move from its last close to its open. `applied` is
+  what a replay multiplies an earlier price by, at a scheme
+  fall of 10%. `left` is the move over that: the market's
+  own, or what no factor explains. `last_session` shows a
+  move across a halt.
+- **`unresolved`**: every action of which nothing is
+  applied, with its status, its move and the count its
+  records gave. A rights issue with no face value has its
+  factor at a face value of Rs 1 and of Rs 10, as *Adjustments
+  need a record* asks; `none` is an offer at or above the
+  close.
+- **`record-notes`** and **`waiting`**: the records that
+  made no action, as the store notes them, and those still
+  waiting when it ends. Each waiting record says why: its
+  ex-date is after the store, the store holds no company
+  under its symbol, or the symbol has not traded since.
+- **`link-notes`**: what the links left open, with the
+  links counted by kind.
+- **`no-isin`**: the symbols that stopped trading before
+  2011-06-22, as *The store* asks, each with the last
+  session of its company under any symbol.
+- **`first-sessions`**: each company with its first
+  session. The line names the three days after the store's
+  first on which the most first trade.
+
+**Readings beyond the Decision, and this build's**:
+
+- **The rights factor is one function now.** The builder
+  and the list both call it. The store built again in
+  scratch from the owner's files is `b750fa22`, byte for
+  byte. Before that the list's reading was put to the
+  store: it gives the stored factor for each of the 134
+  established rows with a price paid.
+- **The two factors are given only to an action that waits
+  for its face value alone.** One that also failed at the
+  open, or whose premium was cut, has its offer and no
+  factor.
+- **A move is shown to six figures**, and a factor as the
+  store holds it, to ten.
+- **"Unresolved record" is read as three lists**: the
+  actions of another status, the notes, and the waiting
+  records.
+- **A table the lists cannot read** ends the command with
+  an error and no report, as a store that does not read
+  does.
+- **`traded_since`**, a waiting record whose symbol has
+  traded from its ex-date on, is what this builder never
+  leaves. It is looked for all the same.
+
+**What the lists say of store `b750fa22`**:
+
+- **1,456 actions established**: 1,111 with a count factor,
+  130 with a rights factor, 212 with a scheme's ratio. Of
+  the schemes a replay pays for 139, and leaves in the
+  price 57 that fell less or not at all and 16 that rose.
+- **The three openings kept for this step** are there:
+  PIRLIFE on 2011-12-23 at 0.0500 of its last close, SUVEN
+  on 2020-01-21 at 0.0504, KESORAMIND on 2025-03-10 at
+  0.0500. Each is paid for. Whether such an open is a floor
+  and not a price is not settled by a list.
+- **245 actions unresolved**: 162 with no face value, 39
+  that failed at the open, 26 with a premium cut, 13 with
+  none, 5 in conflict. Of the 162, six give no factor at
+  either face value, and for 72 the factor at Rs 10 is below
+  0.95. The largest gaps between the two values are
+  GISOLUTION on 2023-04-18, 0.47 against 0.92, and ASHIMASYN
+  on 2015-10-30, 0.34 against 0.77.
+- **256 notes**: 192 with no ex-date, 26 unread, 24
+  withdrawn, 7 late, 3 repeated, 2 on a first session, 2
+  days without a record file. DSKULKARNI and BURNPUR are
+  among those with no ex-date.
+- **180 records wait**: 109 whose symbol has not traded
+  since, 70 under a symbol the store does not hold, and one
+  dated after the store.
+- **428 links**: 395 from NSE's list, 16 by ISIN, 11 the
+  owner's, 6 by the issuer. Four notes: three pairs of the
+  list that never met, and DTIL, which came back.
+- **85 symbols without an ISIN**, as the Decision says. 44
+  are of a company that traded on under another symbol and
+  an ISIN. 41 are not, FTCPOF3YDV and FTCPOF3YGR among
+  them: those are the ones to read.
+- **3,280 companies.** 1,287 first trade on 2010-01-04. Of
+  the 424 that first trade in 2026, 125 do on 2026-08-17
+  and 87 on 2026-04-20. NSE's price file gives each of
+  those 212 a previous close on that day, and half of each
+  day's open within 1.1% and 2.5% of it: shares that had a
+  price before NSE's files held them, and no new issue.
+  What the exchange did on the two days is not looked up
+  here. A company is ranked only once it holds the candles
+  the rules ask for, so none is ranked on those days.
+
+**The suite**: 1,352 tests pass, 16 of them new, with
+`ruff`, `ty` and the hooks. 42 faults planted by hand each
+fail a test. Among them: the builder's factor changed; an
+unresolved action among the factors; the scheme left out
+of what is applied; the price paid without the face value;
+the owner's price paid read as a record; a link not
+followed; and a table read without its columns.
 
 ## Notes
 

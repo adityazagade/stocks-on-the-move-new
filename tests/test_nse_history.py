@@ -4885,6 +4885,23 @@ FORTNIGHT = {MONDAY + timedelta(days=n): f"{18000 + 10 * n}.{5 * n:02d}" for n i
 GAP = "a price file and no bundle"
 
 
+# What each list says of a store that holds one company, no action, no record and no link.
+QUIET_LISTS = {
+    "holiday-runs": "runs of 3 or more weekday holidays: 1",
+    "factors": "0 actions established, each beside the move from its last close to its open: 0 with a count factor, "
+    "0 with a rights factor and 0 with a scheme's ratio. Of the schemes a replay pays for 0, which fell more than "
+    "10%, and leaves in the price 0 that fell less or not at all and 0 that rose",
+    "unresolved": "0 actions of which nothing is applied. Of the 0 with no face value, 0 have the rights factor at "
+    "a face value of Rs 1 and of Rs 10",
+    "record-notes": "0 notes of records that made no action",
+    "waiting": "0 records still waiting for a session when the store ends",
+    "link-notes": "0 links. Notes of what they left open: 0",
+    "no-isin": "0 symbols stopped trading before 2011-06-22, the first day the files carry an ISIN: 0 of a company "
+    "that traded on from that day under another symbol, and 0 of one that did not",
+    "first-sessions": "1 companies, each with its first session: 1 on the store's first session",
+}
+
+
 def every_file(directory: Path) -> dict[str, bytes]:
     return {str(p.relative_to(directory)): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
 
@@ -4956,20 +4973,35 @@ def test_check_passes_a_store_whose_calendar_is_whole_and_whose_index_is_the_kit
         "to the paisa, and the cache holds no candle of the index on another day of the store."
     )
     # a list has a count and no verdict, and does not move the status
-    assert lines[2] == "to read  holiday-runs: runs of 3 or more weekday holidays: 1."
+    assert lines[2:10] == [f"to read  {name}: {said}." for name, said in QUIET_LISTS.items()]
     assert (
-        lines[3] == f"2 checks: passed 2, differs 0, not run 0. Lists to read: 1. Each is in {checked.files / 'check'}"
+        lines[10] == f"2 checks: passed 2, differs 0, not run 0. Lists to read: 8. Each is in {checked.files / 'check'}"
     )
-    assert len(lines) == 4 and "has not passed" not in out
+    assert len(lines) == 11 and "has not passed" not in out
 
     assert report(checked.files, "checks.csv").splitlines() == [
         "kind,name,outcome,found,said",
         f"store,{manifest_digest(checked.files)},,,2022-01-10 to 2022-01-21",
         f"check,calendar,passed,0,{lines[0][len('passed   calendar: ') : -1]}",
         f'check,index-kite,passed,0,"{lines[1][len("passed   index-kite: ") : -1]}"',
-        "list,holiday-runs,,1,runs of 3 or more weekday holidays: 1",
+        *(
+            f"list,{name},,{int(name in ('holiday-runs', 'first-sessions'))},{nh._cell(said)}"
+            for name, said in QUIET_LISTS.items()
+        ),
     ]
     assert report(checked.files, "holiday-runs.csv") == "first,last,weekdays\n2022-01-18,2022-01-20,3\n"
+    assert report(checked.files, "first-sessions.csv") == "first,company,symbol,series\n2022-01-10,1,INFY,EQ\n"
+    assert {name: report(checked.files, f"{name}.csv") for name in list(QUIET_LISTS)[1:7]} == {
+        "factors": "session,symbol,company,last_session,last_close,open,move,count,rights,paid,scheme,applied,left,"
+        "records\n",
+        "unresolved": "session,symbol,company,status,last_session,last_close,open,move,count,offer,premium,"
+        "at_face_1,at_face_10,records\n",
+        "record-notes": "date,what,symbol,ex_date,purpose,other\n",
+        "waiting": "ex_date,symbol,purpose,published,why\n",
+        "link-notes": "date,what,symbol,other\n",
+        "no-isin": "symbol,company,series,first,last,company_last\n",
+    }
+    assert len(list((checked.files / "check").iterdir())) == 11  # checks.csv, and a file for each check and list
     assert report(checked.files, "index-kite.csv") == "day,what,store_close,kite_close,difference\n"
     assert report(checked.files, "calendar.csv") == "day,what,found\n"
     # it reads the store and the cache, and writes into neither
@@ -5015,8 +5047,9 @@ def test_a_kite_cache_that_cannot_be_compared_with_is_never_a_check_that_passed(
     assert lines[0].startswith("passed   calendar: ")  # the store's own check needs nothing of Kite, and stands
     assert lines[1].startswith("not run  index-kite: " + why.format(cache=checked.cache))
     assert lines[1].endswith(". Nothing was compared.") and "passed   index-kite" not in out
-    assert lines[3].startswith("2 checks: passed 1, differs 0, not run 1. Lists to read: 1.")
-    assert lines[4] == "A check that was not run has not passed: what it compares with is missing."
+    assert lines[-2].startswith("2 checks: passed 1, differs 0, not run 1. Lists to read: 8.")
+    assert lines[-1] == "A check that was not run has not passed: what it compares with is missing."
+    assert len(lines) == 12  # the lists of the store are made all the same: none of them needs the cache
     assert report(checked.files, "checks.csv").splitlines()[3].startswith("check,index-kite,not_run,0,")
     assert not checked.cache.exists() or sorted(p.name for p in checked.cache.iterdir()) == sorted(
         name for name, body in (("instruments-nse.csv", listed), ("256265.csv", candles)) if body is not None
@@ -5193,3 +5226,421 @@ def test_check_says_so_and_writes_nothing_where_there_is_no_store(command, caplo
     with caplog.at_level("ERROR"):
         assert nh.main(["check"]) == 1
     assert "manifest.json is not a store's manifest" in caplog.text and not (command / nh.CHECK_DIR).exists()
+
+
+# ── check: the lists of the store's own tables (step 8) ──────────────────────
+
+
+def lists_of(files_dir: Path) -> dict[str, nh.ToRead]:
+    """The lists ``check`` makes of a store, by name. They need no Kite cache, and this one is not there."""
+    return {one.name: one for one in nh.check(files_dir, files_dir / "no-kite-cache").lists}
+
+
+def test_check_lists_every_established_action_beside_the_move_from_its_last_close_to_its_open(history):
+    """ADR-039, Validation: every factor beside the move it explains. What is left of the move is the market's."""
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+
+    listed = lists_of(files_dir)["factors"]
+
+    assert listed.said == (
+        "11 actions established, each beside the move from its last close to its open: 6 with a count factor, "
+        "1 with a rights factor and 4 with a scheme's ratio. Of the schemes a replay pays for 1, which fell more "
+        "than 10%, and leaves in the price 2 that fell less or not at all and 1 that rose"
+    )
+    assert listed.columns == (
+        "session",
+        "symbol",
+        "company",
+        "last_session",
+        "last_close",
+        "open",
+        "move",
+        "count",
+        "rights",
+        "paid",
+        "scheme",
+        "applied",
+        "left",
+        "records",
+    )
+    # session, symbol, company, last session and its close, open, move; count, rights, paid, scheme; applied, left
+    assert [row[:-1] for row in listed.rows] == [
+        ("2011-06-14", "ACME", "1", "2011-06-13", "100", "20", "0.2", "1/5", "", "", "", "0.2", "1"),
+        # a rights issue at Rs 162: the open fell 5%, the factor explains 4%, and the rest is the market's
+        ("2011-06-16", "UGROCAP", "13", "2011-06-15", "200", "190", "0.95", "", "0.960251046", "162", "", "0.960251046")
+        + ("0.989325",),
+        ("2011-06-17", "LATENEW", "15", "2011-06-16", "300", "150", "0.5", "1/2", "", "", "", "0.5", "1"),
+        # a scheme that fell 20% is paid for, and nothing of its move is left: the ratio is read from that open
+        ("2011-06-20", "GAMMA", "8", "2011-06-17", "50", "40", "0.8", "", "", "", "0.8", "0.8", "1"),
+        # one that fell 5%, one that fell 10% and no more, and one that rose: nothing is applied, and all is left
+        ("2011-06-21", "DELTA", "4", "2011-06-20", "100", "95", "0.95", "", "", "", "0.95", "1", "0.95"),
+        ("2011-06-23", "EPSILON", "5", "2011-06-22", "100", "90", "0.9", "", "", "", "0.9", "1", "0.9"),
+        ("2011-06-24", "ZETA", "14", "2011-06-23", "100", "110", "1.1", "", "", "", "1.1", "1", "1.1"),
+        ("2011-06-29", "ACME", "1", "2011-06-28", "21", "10.5", "0.5", "1/2", "", "", "", "0.5", "1"),
+        # away on its ex-date: the move is over the five days to its last session, and the open was 101 for 100
+        ("2011-06-29", "BETA", "3", "2011-06-24", "200", "101", "0.505", "1/2", "", "", "", "0.5", "1.01"),
+        ("2011-06-30", "NEWCO", "11", "2011-06-29", "60", "30", "0.5", "1/2", "", "", "", "0.5", "1"),
+        ("2011-07-04", "LATENEW", "10", "2011-07-01", "150", "75", "0.5", "1/2", "", "", "", "0.5", "1"),
+    ]
+    assert [row[-1] for row in listed.rows][:2] == [
+        "2011-06-14 FV SPLT FRM RS 10 TO RS 2 (2011-06-09)",
+        "2011-06-16 RIGHTS 50:189 @PRM RS152 (2011-06-13)",
+    ]
+    # the action that failed its test is in the other list, and in this one not at all
+    (failed,) = lists_of(files_dir)["unresolved"].rows
+    assert failed == (
+        "2011-06-15",
+        "ETA",
+        "6",
+        "count_test",
+        "2011-06-14",
+        "80",
+        "80",
+        "1",
+        "1/2",
+        "",
+        "",
+        "",
+        "",
+        "2011-06-15 BONUS 1:1 (2011-06-13)",
+    )
+
+
+CUT_SHORT = "RIGHTS 13:10 @ PREM RS 45"  # NSE's 25 characters, ending in the premium: digits may be missing
+
+
+def serve_unsettled(archive: FakeArchive, files_dir: Path, faces: dict[str, str] | None) -> list[date]:
+    """Four days of March 2022 on whose third eight actions take effect, none with a face value unless given."""
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(4)]
+    flat = [
+        priced("CHEAP", 12, 12, "INE444D01013"),
+        priced("CUT", 500, 500, "INE555E01011"),
+        priced("ETA", 80, 80, "INE777G01016"),
+        priced("INFY", 1500, 1500, "INE009A01021"),
+        priced("MIX", 60, 60, "INE666F01018"),
+        priced("TWICE", 70, 70, THIRD),
+        priced("TWO", 40, 40, OTHER),
+    ]
+    before = [*flat, priced("SPLITR", 100, 100, ACME), priced("UGROCAP", 200, 200, "INE583D01011")]
+    after = [*flat, priced("SPLITR", 50, 50, ACME_SPLIT), priced("UGROCAP", 190, 192, "INE583D01011")]
+    records = record_file(
+        ("UGROCAP", d[2], UGRO),  # Rs 152 above a face value no bundle gives
+        ("CHEAP", d[2], "RIGHTS 1:1 @ PREM RS 5"),  # at Rs 10 of face value it is offered above the market
+        ("ETA", d[2], "BONUS 1:1"),  # the open does not show it
+        ("TWO", d[2], "BONUS 1:1"),
+        ("TWO", d[2], "BONUS 1:2"),
+        ("TWICE", d[2], "RIGHTS 1:4 @ PREM RS 20"),  # two offers that differ
+        ("TWICE", d[2], "RIGHTS 1:5 @ PREM RS 20"),
+        ("MIX", d[2], "BONUS 1:1"),  # a bonus the open does not show, beside a rights issue with its premium
+        ("MIX", d[2], "RIGHTS 1:4 @ PREM RS 20"),
+        ("CUT", d[2], CUT_SHORT),
+        ("SPLITR", d[2], "FV SPLIT RS.10 TO RS.5"),  # a split and a rights issue on one session
+        ("SPLITR", d[2], "RIGHTS 1:4 @ PREM RS 20"),
+    )
+    days = serve_market(archive, files_dir, d[0], (before, records, faces), (before, "", None), (after, "", None))
+    return [*days, d[3]]
+
+
+def test_check_lists_every_action_of_which_nothing_is_applied_and_a_rights_issue_at_a_face_value_of_1_and_of_10(
+    tmp_path, archive, sleeps
+):
+    """ADR-039, "Adjustments need a record": so that the owner sees which of them matter."""
+    days = serve_unsettled(archive, tmp_path, None)
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    assert nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS).written
+
+    listed = lists_of(tmp_path)["unresolved"]
+
+    assert listed.said == (
+        "8 actions of which nothing is applied: 3 no_face_value, 2 conflict, 2 count_test, 1 premium_cut. "
+        "Of the 3 with no face value, 3 have the rights factor at a face value of Rs 1 and of Rs 10"
+    )
+    assert listed.columns[3:13] == (
+        "status",
+        "last_session",
+        "last_close",
+        "open",
+        "move",
+        "count",
+        "offer",
+        "premium",
+        "at_face_1",
+        "at_face_10",
+    )
+    # symbol, status; last close, open, move; the count the records gave; the offer, its premium, and the two factors
+    assert [(row[1], *row[3:4], *row[5:13]) for row in listed.rows] == [
+        # 1 for 1 at Rs 5 and the face value, on a close of 12: at Rs 6 a factor, at Rs 15 an offer above the market
+        ("CHEAP", "no_face_value", "12", "12", "1", "", "1:1", "5", "0.75", "none"),
+        ("CUT", "premium_cut", "500", "500", "1", "", "13:10", "", "", ""),  # the premium is not taken, nor shown
+        ("ETA", "count_test", "80", "80", "1", "1/2", "", "", "", ""),
+        # the two factors are for an action that waits for its face value alone: this one failed at the open
+        ("MIX", "count_test", "60", "60", "1", "1/2", "1:4", "", "", ""),
+        # the price paid is set against the last close on the new count, 50: 221 over 250, and 230 over 250
+        ("SPLITR", "no_face_value", "100", "50", "0.5", "1/2", "1:4", "20", "0.884", "0.92"),
+        ("TWICE", "conflict", "70", "70", "1", "", "", "", "", ""),  # two offers: neither is shown as the offer
+        ("TWO", "conflict", "40", "40", "1", "", "", "", "", ""),
+        ("UGROCAP", "no_face_value", "200", "190", "0.95", "", "50:189", "152", "0.9508368201", "0.960251046"),
+    ]
+    assert listed.rows[4][-1] == (
+        "2022-03-03 FV SPLIT RS.10 TO RS.5 (2022-03-01) | 2022-03-03 RIGHTS 1:4 @ PREM RS 20 (2022-03-01)"
+    )
+    assert lists_of(tmp_path)["factors"].rows == ()  # none of the eight is established
+
+    # with the face value a bundle gives, Rs 10, the builder establishes the factor that the list gave for Rs 10
+    other = tmp_path / "with-a-face-value"
+    serve_unsettled(archive, other, {"UGROCAP": "10.00", "CHEAP": "1.00"})
+    run(other, archive, sleeps, days[0], days[-1])
+    assert nh.build(other, days[0], days[-1], funds_before_isin=FUNDS).written
+    established = {row[1]: row[8:10] for row in lists_of(other)["factors"].rows}
+    assert established == {"CHEAP": ("0.75", "6"), "UGROCAP": ("0.960251046", "162")}
+    assert [row[1] for row in lists_of(other)["unresolved"].rows] == ["CUT", "ETA", "MIX", "SPLITR", "TWICE", "TWO"]
+
+
+def test_an_offer_at_or_above_the_last_close_on_the_new_count_gives_no_factor():
+    assert nh.rights_at(50, 189, 162.0, 200.0) == pytest.approx(0.960251046, abs=5e-10)
+    assert nh.rights_at(1, 4, 30.0, 50.0) == pytest.approx(0.92)
+    assert nh.rights_at(1, 1, 12.0, 12.0) is None and nh.rights_at(1, 1, 15.0, 12.0) is None
+    assert nh.rights_at(1, 1, 11.99, 12.0) == pytest.approx(23.99 / 24)
+
+
+def test_the_records_of_an_action_are_read_back_from_its_row_and_the_owners_price_paid_is_none_of_them():
+    row = nh.Factor(
+        date(2022, 3, 5),
+        7,
+        "ACME",
+        "count_test",
+        None,
+        None,
+        None,
+        100.0,
+        200.0,
+        date(2022, 3, 4),
+        None,
+        "2022-03-05 RIGHTS 13:10 @ PREM  RS 45 (2022-03-02) | 2022-03-05 PRICE PAID 162 (owner) | "
+        "2022-03-05 RIGHTS 13:10 @ PREM RS 45 (owner) | 2022-03-04 BONUS (1:1) | X (2022-03-01 record date)",
+    )
+
+    printed, owned_, dated = nh.read_from(row)
+
+    assert (printed.published, printed.ex, printed.owner, printed.by_record_date) == (
+        date(2022, 3, 2),
+        date(2022, 3, 5),
+        False,
+        False,
+    )
+    assert printed.symbol == "ACME" and printed.purpose == "RIGHTS 13:10 @ PREM  RS 45"
+    # NSE's wording fills its 25 characters and ends in the premium, so that is not taken; the owner's is whole
+    assert printed.terms.rights == (13, 10, None) and printed.terms.cut
+    assert owned_.owner and owned_.terms.rights == (13, 10, F(45)) and not owned_.terms.cut
+    # a wording may hold brackets and a bar: the date of the first bundle is what ends an entry
+    assert (dated.ex, dated.purpose, dated.published, dated.by_record_date) == (
+        date(2022, 3, 4),
+        "BONUS (1:1) | X",
+        date(2022, 3, 1),
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "said"),
+    [
+        (
+            "factors.csv",
+            "2011-06-15 BONUS 1:1 (2011-06-13)",
+            "BONUS 1:1 of 2011-06-15",
+            "factors.csv: 'BONUS 1:1 of 2011-06-15', of ETA on 2011-06-15, is not a record as a build writes one",
+        ),
+        ("factors.csv", "2011-06-15 BONUS 1:1 (2011-06-13)", "2011-06-15 BONUS 1:1 (soon)", "'soon' is not a date"),
+        ("companies.csv", "\n6,ETA,", "\n99,ETA,", "the store holds no company 99"),
+        ("companies.csv", "\n6,ETA,", "\nsix,ETA,", "companies.csv: 'six' is no company's id"),
+        ("records-waiting.csv", "ex_date,symbol", "ex,symbol", "records-waiting.csv: its columns are not ex_date, "),
+        ("link-notes.csv", "date,what", "day,what", "link-notes.csv: its columns are not date, what, symbol, other"),
+    ],
+    ids=["no record", "no date", "no such company", "no id", "waiting", "link notes"],
+)
+def test_a_table_the_lists_cannot_read_ends_check_with_an_error_and_no_report(
+    history, monkeypatch, caplog, name, old, new, said
+):
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+    monkeypatch.setenv("KITE_API_KEY", "env-key")
+    monkeypatch.setenv("KITE_API_SECRET", "env-secret")
+    monkeypatch.setenv("NSE_FILES_DIR", str(files_dir))
+    assert old in (files_dir / "store" / name).read_text()
+    resigned(files_dir / "store", name, lambda text: text.replace(old, new, 1))
+
+    with caplog.at_level("ERROR"):
+        assert nh.main(["check"]) == 1
+
+    assert said in caplog.text and not (files_dir / nh.CHECK_DIR).exists()
+
+
+def test_check_lists_the_records_that_made_no_action_as_the_store_notes_them(capital):
+    files_dir, days = capital
+    assert nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS).written
+
+    listed = lists_of(files_dir)
+
+    notes = listed["record-notes"]
+    assert notes.said == "4 notes of records that made no action: 1 late, 1 no_ex_date, 1 no_records, 1 withdrawn"
+    assert notes.columns == ("date", "what", "symbol", "ex_date", "purpose", "other")
+    assert [",".join(row) for row in notes.rows] == store_rows(files_dir, "record-notes.csv")[1:]
+    assert notes.rows[2] == ("2022-03-08", "no_ex_date", "ACME", "", "DEMERGER", "2022-03-20")
+    assert listed["waiting"].said == "1 records still waiting for a session when the store ends: 1 after_the_store"
+    assert listed["waiting"].rows == (("2022-04-08", "ACME", "BONUS 1:1", "2022-03-08", "after_the_store"),)
+
+
+def test_check_says_of_each_record_still_waiting_why_it_has_met_no_session(tmp_path, archive, sleeps):
+    d = [date(2022, 3, 1) + timedelta(days=n) for n in range(4)]
+    infy, gone = priced("INFY", 1500, 1500, "INE009A01021"), priced("GONE", 30, 30, OTHER)
+    moved = ("GONE", "BE", *gone[2:])  # its last session is under another series
+    gold = GOLDBEES  # a fund: the store holds no company under its symbol
+    records = record_file(
+        ("GOLDBEES", d[2], "FV SPLIT RS.10 TO RE.1"),
+        ("GONE", d[2], "BONUS 1:1"),  # it last trades the day before
+        ("GONE", d[3], "DEMERGER"),
+        ("INFY", date(2022, 4, 8), "BONUS 1:1"),  # a date the files do not reach
+        ("GOLDBEES", date(2022, 4, 8), "BONUS 1:1"),  # nor would the store hold its symbol: the date is said first
+    )
+    days = serve_market(
+        archive,
+        tmp_path,
+        d[0],
+        ([infy, gone, gold], records, None),
+        ([infy, moved, gold], "", None),
+        ([infy, gold], "", None),
+        ([infy, gold], "", None),
+    )
+    run(tmp_path, archive, sleeps, days[0], days[-1])
+    assert nh.build(tmp_path, days[0], days[-1], funds_before_isin=FUNDS).written
+
+    listed = lists_of(tmp_path)["waiting"]
+
+    assert listed.said == (
+        "5 records still waiting for a session when the store ends: "
+        "2 after_the_store, 2 not_traded_since, 1 symbol_not_held"
+    )
+    assert listed.columns == ("ex_date", "symbol", "purpose", "published", "why")
+    assert listed.rows == (
+        ("2022-03-03", "GOLDBEES", "FV SPLIT RS.10 TO RE.1", "2022-03-01", "symbol_not_held"),
+        ("2022-03-03", "GONE", "BONUS 1:1", "2022-03-01", "not_traded_since"),
+        ("2022-03-04", "GONE", "DEMERGER", "2022-03-01", "not_traded_since"),
+        ("2022-04-08", "GOLDBEES", "BONUS 1:1", "2022-03-01", "after_the_store"),
+        ("2022-04-08", "INFY", "BONUS 1:1", "2022-03-01", "after_the_store"),
+    )
+    assert store_rows(tmp_path, "companies.csv")[1:3] == [
+        "1,GONE,EQ,2022-03-01,2022-03-01",
+        "1,GONE,BE,2022-03-02,2022-03-02",
+    ]
+
+    # what this builder never leaves waiting is looked for all the same: the list is of the store.
+    # GONE traded on that ex-date, under the series of its second spell
+    resigned(tmp_path / "store", "records-waiting.csv", lambda text: text + "2022-03-02,GONE,BONUS 1:2,2022-03-01\n")
+    again = lists_of(tmp_path)["waiting"]
+    assert again.rows[-1] == ("2022-03-02", "GONE", "BONUS 1:2", "2022-03-01", "traded_since")
+    assert again.said.endswith(": 2 after_the_store, 2 not_traded_since, 1 symbol_not_held, 1 traded_since")
+
+
+def test_check_lists_what_the_links_left_open_and_each_companys_first_session(renames):
+    files_dir, days = renames
+    assert nh.build(files_dir, days[0], days[-1], funds_before_isin=FUNDS, changes=RENAMES).written
+
+    listed = lists_of(files_dir)
+
+    notes = listed["link-notes"]
+    assert notes.said == "4 links: 2 list, 1 isin, 1 issuer. Notes of what they left open: 1: 1 returned"
+    assert notes.columns == ("date", "what", "symbol", "other")
+    assert notes.rows == (("2022-01-18", "returned", "DTIL", ""),)
+
+    first = listed["first-sessions"]
+    assert first.said == (
+        "7 companies, each with its first session: 5 on the store's first session. "
+        "The days with the most after it: 1 on 2022-01-16, 1 on 2022-01-18"
+    )
+    assert first.columns == ("first", "company", "symbol", "series")
+    assert first.rows == (
+        ("2022-01-10", "1", "ALOKTEXT", "EQ"),  # under the symbol and the series of its first session, not a later one
+        ("2022-01-10", "2", "DTIL", "EQ"),
+        ("2022-01-10", "3", "INFY", "EQ"),
+        ("2022-01-10", "4", "LATEOLD", "EQ"),
+        ("2022-01-10", "5", "PHILIPCARB", "EQ"),
+        ("2022-01-16", "6", "LATENEW", "EQ"),  # an id of its own until the list named the pair
+        ("2022-01-18", "7", "DTIL", "EQ"),  # another company under a symbol that came back
+    )
+
+
+def test_the_days_named_for_their_first_sessions_are_the_three_with_the_most_and_never_the_stores_first():
+    rows = [
+        {"company": str(n), "symbol": f"S{n}", "series": "EQ", "first": first, "last": "2022-01-31"}
+        for n, first in enumerate(
+            ["2022-01-10"] * 4 + ["2022-01-12"] * 2 + ["2022-01-11"] * 2 + ["2022-01-13"] * 3 + ["2022-01-14"], 1
+        )
+    ]
+    rows.append({"company": "4", "symbol": "S4", "series": "BE", "first": "2022-01-05", "last": "2022-01-07"})
+    store = SimpleNamespace(
+        table={nh.COMPANIES_FILE: rows}.__getitem__, sessions=lambda as_of: [date(2022, 1, 10)], last=date(2022, 1, 31)
+    )
+
+    listed = nh.list_first_sessions(store)  # ty: ignore[invalid-argument-type]
+
+    assert listed.said == (
+        "12 companies, each with its first session: 3 on the store's first session. "
+        "The days with the most after it: 3 on 2022-01-13, 2 on 2022-01-11, 2 on 2022-01-12"
+    )
+    assert listed.rows[0] == ("2022-01-05", "4", "S4", "BE")  # its earliest spell, wherever the table has it
+    assert [row[1] for row in listed.rows] == ["4", "1", "2", "3", "7", "8", "5", "6", "9", "10", "11", "12"]
+
+
+def test_check_lists_the_symbols_that_stopped_trading_before_the_files_carried_an_isin(history):
+    """ADR-039, "The store": they are companies unless the table of funds names them, and the owner reads them."""
+    files_dir, days = history
+    built_history(files_dir, days[-1])
+
+    listed = lists_of(files_dir)["no-isin"]
+
+    assert listed.said == (
+        "2 symbols stopped trading before 2011-06-22, the first day the files carry an ISIN: 2 of a company "
+        "that traded on from that day under another symbol, and 0 of one that did not"
+    )
+    assert listed.columns == ("symbol", "company", "series", "first", "last", "company_last")
+    assert listed.rows == (
+        ("LATEOLD", "10", "EQ", "2011-06-06", "2011-06-10", "2011-07-08"),
+        ("OLDCO", "11", "EQ", "2011-06-06", "2011-06-08", "2011-07-08"),
+    )
+    # FARTEXT last traded on the day itself, under an ISIN, and GOLDBEES is a fund the store never held
+    assert (
+        "2011-06-22" in "".join(store_rows(files_dir, "companies.csv")) and len(store_rows(files_dir, "links.csv")) == 5
+    )
+
+
+def test_a_symbol_whose_company_a_link_took_into_another_went_on_if_that_other_did():
+    """The store's own rule says who carries a company on its last day: a list reads no link by itself."""
+    rows = {
+        nh.COMPANIES_FILE: [
+            {"company": "1", "symbol": "OLD", "series": "EQ", "first": "2011-06-01", "last": "2011-06-10"},
+            {"company": "1", "symbol": "OLD", "series": "BE", "first": "2011-06-13", "last": "2011-06-14"},
+            {"company": "2", "symbol": "NEW", "series": "EQ", "first": "2011-06-15", "last": "2011-07-08"},
+            {"company": "3", "symbol": "GONE", "series": "EQ", "first": "2011-06-02", "last": "2011-06-21"},
+            {"company": "4", "symbol": "STAYS", "series": "EQ", "first": "2011-06-01", "last": "2011-06-22"},
+        ]
+    }
+    asked = []
+
+    def heir(company: int, as_of: date) -> int:
+        asked.append(as_of)
+        return {1: 2}.get(company, company)
+
+    store = SimpleNamespace(table=rows.__getitem__, heir=heir, last=date(2011, 7, 8))
+
+    listed = nh.list_no_isin(store)  # ty: ignore[invalid-argument-type]
+
+    assert listed.rows == (
+        ("GONE", "3", "EQ", "2011-06-02", "2011-06-21", "2011-06-21"),
+        ("OLD", "1", "BE EQ", "2011-06-01", "2011-06-14", "2011-07-08"),
+    )
+    assert listed.said == (
+        "2 symbols stopped trading before 2011-06-22, the first day the files carry an ISIN: 1 of a company "
+        "that traded on from that day under another symbol, and 1 of one that did not"
+    )
+    assert set(asked) == {date(2011, 7, 8)}  # as the store ends, when every link it holds is in force

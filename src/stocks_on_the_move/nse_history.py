@@ -124,6 +124,9 @@ KITE_INSTRUMENTS_FILE = "instruments-nse.csv"
 KITE_INDEX = "NIFTY 50"
 # Weekday holidays in a row that ``check`` lists: where a file that is missing would pass for a quiet day.
 HOLIDAY_RUN = 3
+# Rupees. A rights issue whose face value no bundle gives is listed with its factor at each of these.
+FACE_VALUES = (1, 10)
+MOST_FIRST = 3  # the days on which the most companies first trade that ``check`` names
 FACTOR_COLUMNS = (
     "session",
     "ex_date",
@@ -1493,6 +1496,17 @@ def count_test(ratio: float, factor: float, *, scheme: bool = False) -> bool:
     return not high and (scheme or not low)
 
 
+def rights_at(new: int, held: int, paid: float, base: float) -> float | None:
+    """What an offer of ``new`` shares for every ``held``, at ``paid`` each, makes of every earlier price.
+
+    ``base`` is the last close on the session's share count. A share offered
+    at or above it gives nothing, and the answer is ``None``.
+    """
+    if paid < base:
+        return (held * base + new * paid) / ((new + held) * base)
+    return None
+
+
 ActionStatus = Literal[
     "ok", "wording", "conflict", "count_test", "no_premium", "premium_cut", "no_face_value", "no_open"
 ]
@@ -1757,8 +1771,8 @@ class Actions:
                 status = "no_face_value"
             else:
                 paid = premium + face
-            if paid is not None and float(paid) < base:  # a share offered at or above the market gives nothing
-                rights_factor = (held * base + new * float(paid)) / ((new + held) * base)
+            if paid is not None:  # a share offered at or above the market gives nothing
+                rights_factor = rights_at(new, held, float(paid), base)
         if scheme and row.open > 0:
             scheme_factor = row.open / (base * (rights_factor or 1.0))
         return Action(
@@ -2279,6 +2293,8 @@ class Factor:
     open: float
     last_close: float
     last_session: date
+    paid: float | None = None  # the price paid for a rights share, where one was established
+    records: str = ""  # what it was read from, as the builder wrote it
 
 
 @dataclass(frozen=True)
@@ -2391,6 +2407,14 @@ class _Printed:
         """The symbol and series of a row."""
         _, symbol, series = self.spells[bisect.bisect_right(self.spells, row, key=lambda spell: spell[0]) - 1]
         return symbol, series
+
+
+_LISTED_TABLES = {
+    COMPANIES_FILE: COMPANY_COLUMNS,
+    LINKS_FILE: LINK_COLUMNS,
+    NOTES_FILE: NOTE_COLUMNS,
+    WAITING_FILE: WAITING_COLUMNS,
+}
 
 
 class Store:
@@ -2508,6 +2532,14 @@ class Store:
         if tuple(reader.fieldnames or ()) != tuple(columns):
             raise Unreadable(f"{self._directory / name}: its columns are not {', '.join(columns)}")
         return list(reader)
+
+    def table(self, name: str) -> list[dict[str, str]]:
+        """A table that no replay reads, as the builder wrote it: the rows ``check`` lists from.
+
+        The symbols each company carried, the links, what the links left open, and the records
+        still waiting. Checked against the manifest as every file of the store is.
+        """
+        return self._table(name, _LISTED_TABLES[name])
 
     def _candles_of(self, company: int) -> _Printed:
         """A company's candle file in columns, read once."""
@@ -2781,6 +2813,8 @@ def _factor(raw: Mapping[str, str]) -> Factor:
         _number(raw["open"], "open", where),
         _number(raw["last_close"], "last_close", where),
         _iso(raw["last_session"], where),
+        number("paid"),
+        raw["records"],
     )
 
 
@@ -3257,11 +3291,345 @@ def holiday_runs(store: Store) -> ToRead:
     return ToRead("holiday-runs", said, ("first", "last", "weekdays"), tuple(rows))
 
 
+def _counted(kinds: Mapping[str, int]) -> str:
+    """How many of each kind, the most first: ``: 3 late, 1 unread``; nothing where there is none."""
+    each = sorted(kinds.items(), key=lambda kind: (-kind[1], kind[0]))
+    return ": " + ", ".join(f"{n} {name}" for name, n in each) if each else ""
+
+
+def _fraction(count: Fraction | None) -> str:
+    return "" if count is None else f"{count.numerator}/{count.denominator}"
+
+
+def _ratio(value: float) -> str:
+    """A move for the owner to read, to six figures: a factor is read back to ten, and more would show its rounding."""
+    return f"{value:.6g}"
+
+
+def list_factors(store: Store) -> ToRead:
+    """Every action that was established, beside the move it explains: the session's open over the last close.
+
+    ``applied`` is what a replay multiplies every earlier price by, at the Decision's scheme fall,
+    and ``left`` what is left of the move after it: the market's own, or what no factor explains.
+    For a scheme that is paid for nothing is left, since its ratio is read from that open.
+    """
+    rows: list[tuple[str, ...]] = []
+    kinds: Counter[str] = Counter()
+    for factor in store.factors:
+        if factor.status != "ok":
+            continue
+        made = applied(factor)
+        by = 1.0 if made is None else made.price
+        move = factor.open / factor.last_close
+        kinds.update(
+            kind
+            for kind, value in (("count", factor.count), ("rights", factor.rights), ("scheme", factor.scheme))
+            if value is not None
+        )
+        if factor.scheme is not None:
+            paid_for = made is not None and made.scheme != 1.0
+            kinds["paid_for" if paid_for else "rose" if factor.scheme > 1 else "fell_less"] += 1
+        rows.append(
+            (
+                factor.session.isoformat(),
+                factor.symbol,
+                str(factor.company),
+                factor.last_session.isoformat(),
+                _decimal(factor.last_close),
+                _decimal(factor.open),
+                _ratio(move),
+                _fraction(factor.count),
+                _decimal(factor.rights),
+                _decimal(factor.paid),
+                _decimal(factor.scheme),
+                _decimal(by),
+                _ratio(move / by),
+                factor.records,
+            )
+        )
+    said = (
+        f"{len(rows)} actions established, each beside the move from its last close to its open: "
+        f"{kinds['count']} with a count factor, {kinds['rights']} with a rights factor and {kinds['scheme']} with a "
+        f"scheme's ratio. Of the schemes a replay pays for {kinds['paid_for']}, which fell more than {SCHEME_FALL:g}%, "
+        f"and leaves in the price {kinds['fell_less']} that fell less or not at all and {kinds['rose']} that rose"
+    )
+    columns = (
+        "session",
+        "symbol",
+        "company",
+        "last_session",
+        "last_close",
+        "open",
+        "move",
+        "count",
+        "rights",
+        "paid",
+        "scheme",
+        "applied",
+        "left",
+        "records",
+    )
+    return ToRead("factors", said, columns, tuple(rows))
+
+
+_READ_FROM = re.compile(r"(\d{4}-\d\d-\d\d) (.*) \(([^()]*)\)")
+_NEXT_RECORD = re.compile(r" \| (?=\d{4}-\d\d-\d\d )")
+
+
+def read_from(factor: Factor) -> list[Record]:
+    """The records an action was read from, back from what ``factors.csv`` says of them.
+
+    Each is there as the builder wrote it: its ex-date, its wording, and in brackets the day of
+    the first bundle that carried it, or ``owner``. The owner's price paid stands among them
+    and is no record.
+    """
+    records = []
+    for part in _NEXT_RECORD.split(factor.records):
+        match = _READ_FROM.fullmatch(part)
+        if match is None:
+            raise Unreadable(
+                f"{FACTORS_FILE}: {part!r}, of {factor.symbol} on {factor.session}, "
+                "is not a record as a build writes one"
+            )
+        ex, purpose, first = match.groups()
+        owner = first == "owner"
+        if owner and purpose.startswith("PRICE PAID "):
+            continue
+        records.append(
+            Record(
+                date.min if owner else _iso(first[:10], FACTORS_FILE),
+                factor.symbol,
+                _iso(ex, FACTORS_FILE),
+                purpose,
+                parse_purpose(purpose, printed=not owner),
+                owner,
+                first.endswith(" record date"),
+            )
+        )
+    return records
+
+
+def list_unresolved(store: Store) -> ToRead:
+    """Every action of which nothing is applied, with its status and the move its session opened with.
+
+    A rights issue whose face value no bundle gave has its factor at a face value of Rs 1 and of
+    Rs 10, so that the owner sees which ones matter: the price paid is the premium and the face
+    value, on the last close after the count factor. ``none`` is an offer at or above that close.
+    """
+    rows: list[tuple[str, ...]] = []
+    kinds: Counter[str] = Counter()
+    at_a_face = 0
+    for factor in store.factors:
+        if factor.status == "ok":
+            continue
+        kinds[factor.status] += 1
+        offers = _said(read_from(factor), lambda terms: terms.rights)
+        offer = premium = ""
+        at_each = [""] * len(FACE_VALUES)
+        if len(offers) == 1:
+            new, held, above = next(iter(offers))
+            offer = f"{new}:{held}"
+            if factor.status == "no_face_value" and above is not None:
+                at_a_face += 1
+                premium = _decimal(float(above))
+                base = factor.last_close * float(factor.count or 1)
+                at_each = [_decimal(rights_at(new, held, float(above + face), base)) or "none" for face in FACE_VALUES]
+        rows.append(
+            (
+                factor.session.isoformat(),
+                factor.symbol,
+                str(factor.company),
+                factor.status,
+                factor.last_session.isoformat(),
+                _decimal(factor.last_close),
+                _decimal(factor.open),
+                _ratio(factor.open / factor.last_close),
+                _fraction(factor.count),
+                offer,
+                premium,
+                *at_each,
+                factor.records,
+            )
+        )
+    faces = " and of ".join(f"Rs {face}" for face in FACE_VALUES)
+    said = (
+        f"{len(rows)} actions of which nothing is applied{_counted(kinds)}. "
+        f"Of the {kinds['no_face_value']} with no face value, {at_a_face} have the rights factor "
+        f"at a face value of {faces}"
+    )
+    columns = (
+        "session",
+        "symbol",
+        "company",
+        "status",
+        "last_session",
+        "last_close",
+        "open",
+        "move",
+        "count",
+        "offer",
+        "premium",
+        *(f"at_face_{face}" for face in FACE_VALUES),
+        "records",
+    )
+    return ToRead("unresolved", said, columns, tuple(rows))
+
+
+def list_record_notes(store: Store) -> ToRead:
+    """Every record that made no action, with why: the store's own notes, counted by their kind."""
+    rows = tuple(
+        (
+            note.day.isoformat(),
+            note.what,
+            note.symbol,
+            "" if note.ex is None else note.ex.isoformat(),
+            note.purpose,
+            note.other,
+        )
+        for note in store.notes
+    )
+    said = f"{len(rows)} notes of records that made no action{_counted(Counter(note.what for note in store.notes))}"
+    return ToRead("record-notes", said, RECORD_NOTE_COLUMNS, rows)
+
+
+@dataclass(frozen=True)
+class Spell:
+    """A row of ``companies.csv``: a symbol and series a company carried, and its first and last session under them."""
+
+    company: int
+    symbol: str
+    series: str
+    first: date
+    last: date
+
+
+def spells(store: Store) -> list[Spell]:
+    """Every symbol and series each company carried, as the builder wrote them."""
+    found = []
+    for raw in store.table(COMPANIES_FILE):
+        try:
+            company = int(raw["company"])
+        except ValueError:
+            raise Unreadable(f"{COMPANIES_FILE}: {raw['company']!r} is no company's id") from None
+        first, last = _iso(raw["first"], COMPANIES_FILE), _iso(raw["last"], COMPANIES_FILE)
+        found.append(Spell(company, raw["symbol"], raw["series"], first, last))
+    return found
+
+
+def list_waiting(store: Store) -> ToRead:
+    """The records still waiting when the store ends, each with why it has met no session.
+
+    ``after_the_store``: its ex-date is past the store's last day. ``symbol_not_held``: the store
+    holds no company under its symbol, as with a fund or a share of the SME platform.
+    ``not_traded_since``: the symbol last traded before the ex-date. ``traded_since`` is none of
+    the three: the symbol has traded from the ex-date on, and the record waits all the same.
+    """
+    last_of: dict[str, date] = {}
+    for spell in spells(store):
+        last_of[spell.symbol] = max(last_of.get(spell.symbol, spell.last), spell.last)
+    rows: list[tuple[str, ...]] = []
+    kinds: Counter[str] = Counter()
+    for raw in store.table(WAITING_FILE):
+        ex, symbol = _iso(raw["ex_date"], WAITING_FILE), raw["symbol"]
+        if ex > store.last:
+            why = "after_the_store"
+        elif symbol not in last_of:
+            why = "symbol_not_held"
+        else:
+            why = "not_traded_since" if last_of[symbol] < ex else "traded_since"
+        kinds[why] += 1
+        rows.append((raw["ex_date"], symbol, raw["purpose"], raw["published"], why))
+    said = f"{len(rows)} records still waiting for a session when the store ends{_counted(kinds)}"
+    return ToRead("waiting", said, (*WAITING_COLUMNS, "why"), tuple(rows))
+
+
+def list_link_notes(store: Store) -> ToRead:
+    """What the links left open: a symbol that came back, a pair of NSE's list that never met, a link in doubt."""
+    links = Counter(raw["kind"] for raw in store.table(LINKS_FILE))
+    notes = store.table(NOTES_FILE)
+    rows = tuple(tuple(raw[column] for column in NOTE_COLUMNS) for raw in notes)
+    said = (
+        f"{sum(links.values())} links{_counted(links)}. "
+        f"Notes of what they left open: {len(rows)}{_counted(Counter(raw['what'] for raw in notes))}"
+    )
+    return ToRead("link-notes", said, NOTE_COLUMNS, rows)
+
+
+def list_no_isin(store: Store) -> ToRead:
+    """The symbols that stopped trading before the files carried an ISIN: nothing in a file says what each is.
+
+    Each is a company unless ``docs/nse-funds-before-isin.csv`` names it (ADR-039, "The store").
+    ``company_last`` is the last session of its company under any symbol, or of the company a
+    link has taken it into: one that traded on from that day did so under an ISIN, which is a share's.
+    """
+    heir = {spell.company: store.heir(spell.company, store.last) for spell in spells(store)}
+    ends: dict[int, date] = {}
+    of_symbol: dict[str, list[Spell]] = {}
+    for spell in spells(store):
+        ends[heir[spell.company]] = max(ends.get(heir[spell.company], spell.last), spell.last)
+        of_symbol.setdefault(spell.symbol, []).append(spell)
+    rows = []
+    went_on = 0
+    for symbol, under in sorted(of_symbol.items()):
+        last = max(spell.last for spell in under)
+        if last >= FIRST_ISIN_DAY:
+            continue
+        company_last = max(ends[heir[spell.company]] for spell in under)
+        went_on += company_last >= FIRST_ISIN_DAY
+        rows.append(
+            (
+                symbol,
+                " ".join(str(company) for company in sorted({spell.company for spell in under})),
+                " ".join(sorted({spell.series for spell in under})),
+                min(spell.first for spell in under).isoformat(),
+                last.isoformat(),
+                company_last.isoformat(),
+            )
+        )
+    said = (
+        f"{len(rows)} symbols stopped trading before {FIRST_ISIN_DAY}, the first day the files carry an ISIN: "
+        f"{went_on} of a company that traded on from that day under another symbol, "
+        f"and {len(rows) - went_on} of one that did not"
+    )
+    return ToRead("no-isin", said, ("symbol", "company", "series", "first", "last", "company_last"), tuple(rows))
+
+
+def list_first_sessions(store: Store) -> ToRead:
+    """Each company with its first session, and the symbol and series it then carried.
+
+    A day on which many first trade is not many companies coming to the market: the store's
+    first session is one, and the others are for the owner to read.
+    """
+    first_of: dict[int, Spell] = {}
+    for spell in spells(store):
+        if spell.company not in first_of or spell.first < first_of[spell.company].first:
+            first_of[spell.company] = spell
+    began = sorted(first_of.values(), key=lambda spell: (spell.first, spell.company))
+    on = Counter(spell.first for spell in began)
+    at_first = sum(on.pop(day, 0) for day in store.sessions(store.last)[:1])
+    most = sorted(on.items(), key=lambda day: (-day[1], day[0]))[:MOST_FIRST]
+    said = f"{len(began)} companies, each with its first session: {at_first} on the store's first session"
+    if most:
+        said += ". The days with the most after it: " + ", ".join(f"{n} on {day}" for day, n in most)
+    rows = tuple((spell.first.isoformat(), str(spell.company), spell.symbol, spell.series) for spell in began)
+    return ToRead("first-sessions", said, ("first", "company", "symbol", "series"), rows)
+
+
 def check(files_dir: Path, cache_dir: Path) -> Checked:
     """The checks of a store that are built so far, and the lists beside them. It reads, and writes nothing."""
     store = Store(files_dir / STORE_DIR)
     checks = (check_calendar(store), check_index(store, cache_dir))
-    return Checked(store.name, store.first, store.last, checks, (holiday_runs(store),))
+    lists = (
+        holiday_runs(store),
+        list_factors(store),
+        list_unresolved(store),
+        list_record_notes(store),
+        list_waiting(store),
+        list_link_notes(store),
+        list_no_isin(store),
+        list_first_sessions(store),
+    )
+    return Checked(store.name, store.first, store.last, checks, lists)
 
 
 def write_checks(out_dir: Path, found: Checked) -> None:
@@ -3284,7 +3652,7 @@ def _check_command(files_dir: Path, cache_dir: Path) -> int:
     """Run the checks, print what each came to, and end with status 0 only when each of them ran and passed."""
     try:
         found = check(files_dir, cache_dir)
-    except Unreadable as exc:
+    except (Unreadable, NotHeld) as exc:  # a store that does not read, or a table that names a company it lacks
         logger.error("%s", exc)
         return 1
     checks, lists = found.checks, found.lists
