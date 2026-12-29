@@ -121,6 +121,26 @@ def test_a_name_has_a_turnover_only_with_126_candles_and_a_median_above_zero():
     assert turnover_of([100.0] * 130, [math.nan] * 4 + [5.0] * 126) == 500
 
 
+@pytest.mark.parametrize("bad", ["n/a", "", None, math.nan, math.inf, -math.inf])
+def test_a_volume_that_is_not_a_number_costs_the_name_its_turnover_and_nothing_else(bad):
+    """A snapshot that fails sells the holding, and no rule but this one reads a volume that old (ADR-044)."""
+    frame = pd.DataFrame(make_candles(trending_closes(150), end=TODAY))
+    sound = Snapshot.from_candles("AAA", 1, frame, P)
+    frame["volume"] = [bad if n == 100 else v for n, v in enumerate(frame["volume"])]  # fifty candles ago
+
+    snap = Snapshot.from_candles("AAA", 1, frame, P)
+
+    assert math.isnan(snap.median_turnover) and sound.median_turnover > 0
+    was, now = evaluate(sound, P), evaluate(snap, P)
+    assert now == dataclasses.replace(was, turnover=None) and now.status == "ranked"
+
+
+@pytest.mark.parametrize("lookback", [0, -1])
+def test_a_turnover_over_no_candles_is_refused(lookback):
+    with pytest.raises(ValueError, match="turnover_lookback"):
+        dataclasses.replace(P, turnover_lookback=lookback)
+
+
 def test_a_session_the_name_did_not_trade_in_is_not_counted_as_a_zero():
     frame = pd.DataFrame(make_candles([100.0] * 260, end=TODAY, volume=5))
     every_other = frame.iloc[::2]  # 130 candles over 260 sessions

@@ -449,7 +449,10 @@ What was built:
   and `turnover_rank` at the end of `universe.csv`. No decision reads
   either yet. The two golden `universe.csv` files were written again for
   these columns. With the two columns dropped each is byte for byte the
-  file before it, and no other golden file moved.
+  file before it, and no other golden file moved. The review found that
+  one volume in the 126 that is not a number failed the snapshot, and a
+  failed snapshot sells the holding. It now costs the name its figure
+  alone. A lookback under 1 is refused.
 
 ## References
 

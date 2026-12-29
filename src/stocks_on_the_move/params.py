@@ -63,6 +63,11 @@ class StrategyParams:
     min_position_fraction: float = _setting_default("min_position_fraction")
     min_price_band_pct: float = _setting_default("min_price_band_pct")
 
+    def __post_init__(self) -> None:
+        """What a rule cannot be asked with, however the value came: ``--set`` passes no setting (ADR-044)."""
+        if self.turnover_lookback < 1:
+            raise ValueError("turnover_lookback is a number of candles, 1 or more")
+
     @classmethod
     def from_settings(cls, settings: Settings) -> StrategyParams:
         """The live run's parameters: the code's constants and the operator's knobs."""

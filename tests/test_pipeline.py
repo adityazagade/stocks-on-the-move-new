@@ -8,6 +8,7 @@ import json
 import logging
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -667,6 +668,26 @@ def test_prune_writes_a_verdict_per_holding(make_context):
 
     prune_portfolio(ctx, [])
     assert (ctx.artifacts.path / "exits.csv").read_text() == ",".join(EXIT_COLUMNS) + "\n"
+
+
+def test_a_bad_volume_of_months_ago_does_not_sell_the_holding(make_context):
+    """It leaves the name without a turnover. A snapshot that failed on it would be an exit (ADR-044)."""
+    broker = FakeBroker()
+    broker.add_equity("HELD", 1, trending_closes(FULL_HISTORY), end=LAST_SESSION)
+    broker.add_equity("OTHER", 2, trending_closes(FULL_HISTORY), end=LAST_SESSION)
+    bad: Any = "n/a"
+    broker.candles[1][60]["volume"] = bad
+    ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
+    init_cash_balance(ctx)
+    build_token_cache(ctx)
+    ctx.portfolio.positions = {"HELD": 5}
+
+    prune_portfolio(ctx, rank_step(ctx, broker.instruments("NSE")))
+
+    assert ctx.portfolio.positions == {"HELD": 5}
+    rows = {r["symbol"]: r for r in read_table(ctx.artifacts.path / "universe.csv")}
+    assert (rows["HELD"]["status"], rows["HELD"]["turnover"], rows["HELD"]["turnover_rank"]) == ("ranked", "", "")
+    assert rows["OTHER"]["turnover_rank"] == "1"
 
 
 def test_skipped_resize_leaves_a_header_and_a_flag(make_context):

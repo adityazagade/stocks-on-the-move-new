@@ -192,6 +192,8 @@ def test_overrides_are_typed_by_the_field_they_name():
     assert bt.parse_overrides(["score=slope"], StrategyParams()).score == "slope"
     with pytest.raises(ValueError, match="choose one of blend, slope"):
         bt.parse_overrides(["score=magic"], StrategyParams())
+    with pytest.raises(ValueError, match="turnover_lookback"):
+        bt.parse_overrides(["turnover_lookback=0"], StrategyParams())
 
 
 # ── the simulation ───────────────────────────────────────────────────────
