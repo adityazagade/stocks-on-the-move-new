@@ -230,8 +230,10 @@ def test_a_fetch_with_isins_saves_them_beside_the_copy_and_leaves_the_copy_in_it
     assert nse.saved_symbols() == {"TCS", "INFY"}  # what the backtest's cache reads is what it was
     assert sorted(p.name for p in settings.cache_dir.iterdir()) == [  # and no half-written file is left behind
         "universe-nifty500-isin.csv",
+        "universe-nifty500.lock",  # empty: what a save holds while it writes the other two
         "universe-nifty500.txt",
     ]
+    assert nse.lock_path.read_bytes() == b""
 
 
 def test_a_fetch_of_symbols_alone_has_no_isins_and_writes_no_file_beside_the_copy(settings):
@@ -407,6 +409,93 @@ def test_isins_that_cannot_be_taken_away_keep_the_copy_they_belong_to(settings, 
 
     later = listed_source(settings, {})
     assert later.symbols() == {"TCS", "INFY"} and later.listings() == LISTED
+
+
+def test_overlapping_refreshes_leave_one_runs_pair_and_never_one_runs_copy_with_the_others_isins(settings, monkeypatch):
+    """Two runs refresh at once, the same day, with the same symbols; the later fetch withheld an ISIN.
+
+    Unserialised, the earlier run's file of ISINs could land after the later
+    run's pair and give the withheld ISIN back: date and symbols both match.
+    """
+    earlier = {"TCS": Listing("INE000000011", "EQ"), "INFY": LISTED["INFY"]}
+    later = {"TCS": Listing("", "EQ"), "INFY": LISTED["INFY"]}  # its rows disagreed on the ISIN, so it has none
+    earlier_has_its_copy, later_is_waiting = threading.Event(), threading.Event()
+    real_replace, real_flock = os.replace, universe.fcntl.flock
+    errors: list[BaseException] = []
+
+    def replace(src, dst):
+        real_replace(src, dst)
+        if threading.current_thread().name == "earlier" and str(dst).endswith(".txt"):
+            earlier_has_its_copy.set()  # between its two files: where the other run used to get in
+            assert later_is_waiting.wait(timeout=5)
+
+    def flock(fd, operation):
+        try:
+            real_flock(fd, operation)
+        finally:
+            if threading.current_thread().name == "later":
+                later_is_waiting.set()  # it has asked, and (the earlier run holding it) been refused
+
+    def refresh(listed):
+        try:
+            assert listed_source(settings, listed).symbols() == {"TCS", "INFY"}
+        except BaseException as exc:  # pragma: no cover - the assertion below reports it
+            errors.append(exc)
+
+    monkeypatch.setattr(universe.os, "replace", replace)
+    monkeypatch.setattr(universe.fcntl, "flock", flock)
+    first = threading.Thread(target=refresh, args=(earlier,), name="earlier")
+    second = threading.Thread(target=refresh, args=(later,), name="later")
+    first.start()
+    assert earlier_has_its_copy.wait(timeout=5)
+    second.start()
+    first.join(timeout=10)
+    second.join(timeout=10)
+    assert errors == [] and not first.is_alive() and not second.is_alive()
+
+    read = listed_source(settings, {})
+    assert read.symbols() == {"TCS", "INFY"}
+    assert read.listings() == later  # the later run's pair, whole: the withheld ISIN stays withheld
+    assert not list(settings.cache_dir.glob("*.tmp"))
+
+
+def test_a_save_that_cannot_have_the_lock_gives_up_and_the_run_goes_on(settings, monkeypatch, caplog):
+    first = listed_source(settings, LISTED, today=date(2026, 9, 13))
+    first.symbols()
+    copy, beside = first.copy_path.read_text(), first.listings_path.read_text()
+    monkeypatch.setattr(universe, "LOCK_WAIT_S", 0.05)
+
+    with universe.locked(first.lock_path):  # another run is in the middle of its save, and stays there
+        newer = {**LISTED, "WIPRO": Listing("INE000000053", "EQ")}
+        nse = listed_source(settings, newer)
+        with caplog.at_level(logging.WARNING, logger=LOG):
+            assert nse.symbols() == {"TCS", "INFY", "WIPRO"}  # the run has its fetch all the same
+        assert nse.listings() == newer
+    assert "Could not save the universe copy" in caplog.text and "held by another run" in caplog.text
+    assert first.copy_path.read_text() == copy and first.listings_path.read_text() == beside
+
+    assert listed_source(settings, newer).symbols() == {"TCS", "INFY", "WIPRO"}  # the lock went with its holder
+    read = listed_source(settings, {})
+    assert read.symbols() == {"TCS", "INFY", "WIPRO"} and read.listings() == newer
+
+
+def test_the_fetch_is_done_before_the_lock_is_asked_for(settings):
+    held: list[bool] = []
+    nse = NseArchives(settings, today=lambda: TODAY, fetch=lambda _: held.append(lock_is_free(nse.lock_path)) or LISTED)
+    nse.copy_path.parent.mkdir(parents=True)
+    assert nse.symbols() == {"TCS", "INFY"}
+    assert held == [True]
+
+
+def lock_is_free(path) -> bool:
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    try:
+        universe.fcntl.flock(fd, universe.fcntl.LOCK_EX | universe.fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
 
 
 def test_a_write_cut_short_leaves_the_file_as_it_was(tmp_path, monkeypatch):

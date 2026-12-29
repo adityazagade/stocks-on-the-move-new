@@ -674,8 +674,13 @@ What was built, step by step:
      are not text, a quote never closed, a field too long.
    - **Each write goes to a file with a name of its own**, so two
      runs writing at once each rename a whole file.
+   - **One run saves at a time.** A save holds
+     `universe-<name>.lock` while it removes the file and writes the
+     two, so what is left is one run's pair. The fetch is done
+     before the lock is asked for. A save that waits ten seconds for
+     it gives up with a WARNING, and the run goes on.
 
-   The reviewer's reading of the first commit brought the last four.
+   The reviewer's reading of the first commit brought the last five.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

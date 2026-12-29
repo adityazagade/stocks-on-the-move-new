@@ -12,6 +12,7 @@ for the comparison with the broker's holdings (ADR-042).
 from __future__ import annotations
 
 import csv
+import fcntl
 import io
 import logging
 import math
@@ -20,7 +21,8 @@ import secrets
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -251,6 +253,33 @@ def write_atomically(path: Path, text: str) -> None:
         raise
 
 
+LOCK_WAIT_S = 10.0  # how long a save waits for another run's; after that it gives up, and the run goes on
+
+
+@contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Hold the lock file at ``path`` for the block: one holder at a time, in this process or another (ADR-042).
+
+    The wait is bounded, so a run never hangs on one that is stuck: past
+    ``LOCK_WAIT_S`` it raises ``TimeoutError``, which is an ``OSError``.
+    The lock goes when the file is closed, and so when its holder dies.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{path.name} is held by another run") from None
+                time.sleep(0.02)
+        yield
+    finally:
+        os.close(fd)
+
+
 class NseArchives:
     """The NSE archives list, with a last-good copy under the cache directory (ADR-020).
 
@@ -288,6 +317,10 @@ class NseArchives:
     def listings_path(self) -> Path:
         return self.copy_path.with_name(f"{self.copy_path.stem}-isin.csv")
 
+    @property
+    def lock_path(self) -> Path:
+        return self.copy_path.with_name(f"{self.copy_path.stem}.lock")
+
     def symbols(self) -> set[str]:
         fetched = self._fetch(self._settings)
         fresh = set(fetched)
@@ -320,17 +353,21 @@ class NseArchives:
         return None if saved is None else saved[1]
 
     def _save(self, members: set[str], listings: Mapping[str, Listing]) -> None:
+        """Save the list as one pair of files, one run at a time; the fetch is done before the lock is asked for."""
         try:
             self.copy_path.parent.mkdir(parents=True, exist_ok=True)
-            # The ISINs beside the copy belong to the list it holds now. They go before the new copy is in
-            # place, so that they are never read with it: on the same day, with the same symbols, nothing
-            # else would tell them apart. If they cannot be removed, the copy and they stay as they were.
-            self.listings_path.unlink(missing_ok=True)
-            lines = [f"{_COPY_HEADER}{self._today().isoformat()}", *sorted(members)]
-            write_atomically(self.copy_path, "\n".join(lines) + "\n")
+            with locked(self.lock_path):
+                self._write_pair(members, listings)
         except OSError as exc:
             logger.warning("Could not save the universe copy to %s (%s)", self.copy_path, exc)
-            return
+
+    def _write_pair(self, members: set[str], listings: Mapping[str, Listing]) -> None:
+        # The ISINs beside the copy belong to the list it holds now. They go before the new copy is in
+        # place, so that they are never read with it: on the same day, with the same symbols, nothing
+        # else would tell them apart. If they cannot be removed, the copy and they stay as they were.
+        self.listings_path.unlink(missing_ok=True)
+        lines = [f"{_COPY_HEADER}{self._today().isoformat()}", *sorted(members)]
+        write_atomically(self.copy_path, "\n".join(lines) + "\n")
         if not listings:  # a list fetched as symbols alone has no ISINs to save
             return
         try:
