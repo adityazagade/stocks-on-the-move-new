@@ -2,7 +2,7 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-24
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
@@ -13,119 +13,240 @@ The plan of 2026-12-23 ranked 2,355 names, so `CUT_OFF_PCT=0.20` meant
 the top 471.
 
 The only liquidity rule is `MIN_VOLUME`, 10,000 shares a day on average.
-It counts shares, not rupees: 2,164 of 2,632 names pass it today, 629 of
-those trade under Rs 1 crore a day, and MRF, which trades Rs 54 crore a
-day in 4,154 shares, fails it. ADR-034's Notes asked for a turnover rule
-in rupees and left it to an ADR of its own. In the owner's saved replay
-26% of buys were in names trading under Rs 1 crore a day.
+It counts shares, not rupees: on 2026-12-23, 2,164 of 2,632 names passed
+it, 629 of those traded under Rs 1 crore a day, and MRF, which traded
+Rs 54 crore a day in 4,154 shares, failed it. ADR-034's Notes asked for a
+turnover rule in rupees and left it to an ADR of its own. In the owner's
+saved replay 26% of buys were in names trading under Rs 1 crore a day.
 
 What the wide list has cost, replayed outside the repository with
 realistic fills (ADR-038) on NSE's own price files, delisted companies
-included (ADR-039). After tax, Rs 1 lakh / Rs 10 lakh, worst fall in
-brackets, mean of five weekdays:
+included (ADR-039). A year's return after costs and tax on Rs 1 lakh /
+Rs 10 lakh, each the mean of five weekdays. In brackets, the worst fall
+of the worst weekday on Rs 1 lakh:
 
 | Today's rules | 500 most traded | Every NSE equity |
 | --- | --- | --- |
 | 2016-2026, `RISK_FACTOR=0.001` | 6.4% / 9.0% (-34%) | 1.7% / 4.6% (-49%) |
-| 2016-2026, `RISK_FACTOR=0.002` | 14.1% / 15.5% (-45%) | 7.1% / 9.5% (-66%) |
-| 2011-2015, `RISK_FACTOR=0.001` | 1.1% / 4.7% (-27%) | 2.1% / 5.9% (-24%) |
-| 2011-2015, `RISK_FACTOR=0.002` | 7.1% / 11.0% (-33%) | 7.7% / 10.9% (-36%) |
+| 2016-2026, `RISK_FACTOR=0.002` | 14.3% / 15.5% (-44%) | 7.1% / 9.5% (-66%) |
+| 2011-2015, `RISK_FACTOR=0.001` | 1.2% / 4.8% (-26%) | 2.1% / 5.9% (-24%) |
+| 2011-2015, `RISK_FACTOR=0.002` | 6.2% / 10.8% (-33%) | 7.7% / 10.9% (-36%) |
 
-Under today's rules the whole exchange lost to the 500 in 2016-2026 and
-was level with it in 2011-2015. The cause is cost: on Rs 1 lakh, trading
-costs are 6.5% of the account a year on the whole exchange and 3.9% on
-the 500 (those two on Kite's candles).
+These replace the figures of the first draft, which came from an engine
+that broke one of this ADR's own rules (Notes, *What the review found in
+the engine*).
+
+Under today's rules the 500 were well ahead in 2016-2026. In 2011-2015
+they were behind, by 0.1 to 1.5 points a year. Costs differ in step: on
+Rs 1 lakh, trading took 7.4% of the account a year on the whole exchange
+and 3.9% on the 500 in 2016-2026, and 7.9% against 6.3% in 2011-2015. The
+runs show that costs and returns both differ. They do not show how much
+of the one is the other.
+
+The count itself, after tax on Rs 1 lakh / Rs 10 lakh, at
+`RISK_FACTOR=0.001`:
+
+| Most traded | 2016-2026 | 2011-2015 |
+| --- | --- | --- |
+| 100 | 1.9% / 3.8% | -2.6% / 0.0% |
+| 200 | 4.3% / 7.0% | -2.2% / 1.7% |
+| 300 | 6.6% / 9.2% | -1.8% / 1.9% |
+| 500 | 6.4% / 9.0% | 1.2% / 4.8% |
+| 750 | 5.3% / 7.6% | 2.1% / 5.7% |
+| 1,000 | 3.9% / 6.3% | 3.7% / 7.5% |
+| Every one | 1.7% / 4.6% | 2.1% / 5.9% |
+
+No count is best in both periods. The counts of 300 and fewer lost money
+on Rs 1 lakh in 2011-2015.
 
 **The live run may already have part of this.** No replay has the live
 price-band rule (ADR-034), which refuses a name in a 2% band. A stand-in
 for it lifted the whole-exchange result on Kite's candles from 4.9% to
 6.4% a year on Rs 1 lakh and from 7.2% to 8.8% on Rs 10 lakh. The 500
-most traded made 6.9% and 9.4% on the same candles. The stand-in was not
+most traded made 6.9% and 9.3% on the same candles. The stand-in was not
 run on NSE's files, and its cost and its worst fall were not recorded.
 
 It is not a finding that small names are worse. With the size rebalance
 off (ADR-043) and the account fully invested, the whole exchange
-returned as much as the 500 or more over 2016-2026, 16.9% / 18.5%
-against 16.4% / 16.7%, at a worst fall of 61% against 39% and with one
-holding reaching 34% of the account against 15%. That comparison is one
-late run with no slippage stress, in the names where slippage matters
-most.
+returned as much as the 500 or more: over 2016-2026 16.9% / 18.5%
+against 16.9% / 16.7%, at a worst fall of 61% against 39% and with one
+holding reaching 34% of the account against 15%, and over 2011-2015
+16.1% / 17.9% against 11.6% / 13.3%. Those runs have no slippage stress,
+in the names where slippage matters most.
 
 So the narrower list is a decision about risk, cost and what can be
-measured. It is not a claim of more return, and none of the 2016-2026
-rows beats a momentum index fund at equal volatility.
+measured. It is not a claim of more return. As first published, none of
+the 2016-2026 rows was ahead of a momentum index fund at equal
+volatility; the nearest was 0.2 points a year behind. That comparison
+was not redone.
 
 ## Decision
 
 A mode that ranks only the most traded names of the list the owner
-already chose. It is off by default.
+already chose. It is off by default, and off it changes no decision.
 
-- **`UNIVERSE_MOST_TRADED`**, a new setting, default 0, which is off.
-  The value tried is 500, with `USE_FULL_NIFTY_UNIVERSE=1` as the list
-  it narrows.
-- **Turnover** is the median, over the last 126 sessions through the day
-  before the run, of close times volume. `Snapshot` gains it as
-  `median_turnover`; a name with fewer than 126 sessions has none.
-- **The buyable set**: the `UNIVERSE_MOST_TRADED` names with the highest
-  turnover, less any whose last close is under `UNIVERSE_MIN_PRICE`
-  (default Rs 10).
-- **The ranking is taken over that set and nothing else** (ADR-033).
-  `CUT_OFF_PCT` then divides at most 500 names: the top fifth is 100,
-  not 471. The narrowing happens in the rank step. A turnover test
-  inside `disqualification()` would leave every illiquid name in the
-  ranking and the cut-off as wide as it is.
-- **A holding that drops out is not sold for that alone.** While it
-  stays inside `UNIVERSE_HOLD_RANK` by turnover (default one and a half
-  times the first setting, 750), it is judged by the usual exits, at the
-  percentile its score would have in the ranking. It is never topped
-  up. Beyond that rank, or with no turnover figure, it is sold as
-  `unranked:turnover`.
-- **The tables say so.** `universe.csv` gains `turnover` and
-  `turnover_rank` for every name, and reads `excluded` with the reason
-  `turnover` or `price` for a name outside the set. `ranking.csv` lists
-  a kept holding after the ranked names, with its score, its percentile
-  and `qualified` false.
-- **`MIN_VOLUME` is left as it is.** Inside the 500 it excludes MRF and
-  nothing else.
+### Three settings
 
-**This ADR does not touch `RISK_FACTOR`**, which is the owner's line in
-`.env`. The second row of the table is why it should not be raised on
-the whole exchange under today's rules: 7.1% and 9.5% with a 66% fall.
+- **`UNIVERSE_MOST_TRADED`**, a whole number, default 0, which is off.
+  It narrows whichever list `USE_FULL_NIFTY_UNIVERSE` names.
+- **`UNIVERSE_HOLD_RANK`**, a whole number, default 0, which means one
+  and a half times `UNIVERSE_MOST_TRADED`, rounded down: 750 for 500,
+  451 for 301. A value above 0 and below `UNIVERSE_MOST_TRADED` is
+  refused. The same value as `UNIVERSE_MOST_TRADED` is allowed and
+  leaves no buffer.
+- **`UNIVERSE_MIN_PRICE`**, rupees, default 10. A finite number, 0 or
+  more; 0 is no floor.
+
+With the mode off the other two are read and do nothing. The values to
+validate are 500, 750 and Rs 10, with `USE_FULL_NIFTY_UNIVERSE=1`.
+
+All three are fields of `StrategyParams` under the same names in lower
+case. `StrategyParams.from_settings` copies them and the rules read them
+from the parameters alone, never from the settings, so that a backtest's
+`--set universe_most_traded=500` moves everything the setting moves. A
+hold rank left at 0 follows the count it is given, there as well. The
+refusal of a hold rank below the count is made in the settings and
+wherever a `StrategyParams` is built, `--set` included.
+
+### Turnover, and the rank by it
+
+- **Turnover** is the median of close times volume over the name's own
+  last 126 candles. They are the candles its snapshot is built on, all
+  dated before the run (ADR-037), on the share basis they are served in.
+  A session on which the name has no candle is not one of the 126 and is
+  not counted as a zero. `Snapshot` gains it as `median_turnover`.
+- **There is a figure only when** the snapshot has 126 candles and their
+  median is a finite number above zero. Otherwise there is none. A
+  snapshot sees the 203 calendar days before the run, which held 132 to
+  144 sessions over 2010-2026, so a name with a figure missed at most 18
+  of them.
+- **`turnover_rank`** places the names of the list that have a figure,
+  1 for the highest. Equal figures go by symbol, in alphabetical order.
+  A holding that is not on the list takes no place.
+- The figure and the rank are worked out on every run, the mode on or
+  off. Only the mode reads them.
+
+126 is a constant of the strategy, `turnover_lookback`, beside the gap
+filter's 90. The candles a snapshot needs stay at 127.
+
+### The buyable set and the ranking
+
+- **The buyable set** is the names with a `turnover_rank` of
+  `UNIVERSE_MOST_TRADED` or better and a last close of
+  `UNIVERSE_MIN_PRICE` or more. A name the price keeps out is not
+  replaced by the next one down.
+- **The ranking is taken over that set and nothing else** (ADR-033). It
+  holds the set's names that have a score, or with
+  `rank_scope=qualified` those that also pass the entry filters.
+  `CUT_OFF_PCT` divides that count. The top fifth is then at most 100
+  names of 500, where it is 471 of 2,355. The narrowing happens in the
+  rank step. A turnover test inside `disqualification()` would leave
+  every illiquid name in the ranking and the cut-off as wide as it is.
+- **Nothing outside the ranking is bought.** Step 11 reads the ranking
+  and is not changed.
+
+### A holding outside the set
+
+A holding with a score that is outside the set for either reason is
+**kept** while its `turnover_rank` is `UNIVERSE_HOLD_RANK` or better. The
+price floor is a rule of entry: a holding under it is kept on the same
+terms.
+
+- **It never counts in the ranking.** It is not in the list and not in
+  the count that the cut-off divides, so no other name's place depends on
+  it.
+- **Its percentile is the one its score would have**: one more than the
+  number of ranked names with a strictly higher score, over the count of
+  the ranking, and never more than 1.
+- **The usual exits judge it** at that percentile: `rank_cutoff`,
+  `below_ma100`, `gap` and `trailing_stop`.
+- **It is never increased.** The size rebalance skips an increase of any
+  holding outside the buyable set, whether it is kept or not, as
+  `SKIP:disqualified:turnover` or `SKIP:disqualified:price`. A decrease
+  goes. Today's rule, which refuses an increase only to a name the
+  ranking marks as disqualified, would let it through.
+- **A withdrawal sells it at its place.** Step 8 sells the worst
+  percentile first, a kept holding by its own percentile, and before a
+  ranked one that has the same. A holding with no place at all goes
+  first, as it does today.
+
+A holding on the list with a score, and with a `turnover_rank` beyond
+`UNIVERSE_HOLD_RANK` or no figure, is sold as `unranked:turnover`.
+
+What a run says of a holding today it still says, and first: a snapshot
+that failed is `unranked:error:<type>`, a short history
+`unranked:history`, no score `unranked:insufficient_data`, and a name
+that is not on the list is judged as now. A name with a score has at
+least 127 candles in the same window, so it lacks a figure only when its
+median is not a number above zero.
+
+**An empty ranking still sells nothing.** The guard of step 7 reads the
+ranking alone, and kept holdings do not fill it.
+
+### What the tables say
+
+- `universe.csv` gains two columns at its end, `turnover` in rupees and
+  `turnover_rank`, for every name, the mode on or off. With the mode on,
+  a name that has a score and is outside the set reads `excluded`, with
+  the reason `turnover`, or `price` when only the price keeps it out.
+  That comes after the reasons there is no score and before the entry
+  filters.
+- `ranking.csv` has the ranked names; then, with the mode on, the kept
+  holdings by percentile, with their score and percentile, no `rank`,
+  `qualified` false and the reason `turnover` or `price`; then the names
+  with no score, as today. A name outside the set that is not held is in
+  `universe.csv` alone.
+- `exits.csv` gives a kept holding its percentile, close and average, and
+  no `rank`. The run's log has one line with the size of the set, the
+  turnover of its last place, and the kept holdings by name.
+
+### What it leaves alone
+
+- **`MIN_VOLUME` stays as it is.** On 2026-12-23 it kept MRF out of the
+  500 and nothing else. Taking it away is a test of its own.
+- **`RISK_FACTOR`**, which is the owner's line in `.env`. The second row
+  of the first table is why it should not be raised on the whole
+  exchange under today's rules: 7.1% and 9.5% with a 66% fall.
+- The kill switch, the regime, the comparison with the broker (ADR-042,
+  ADR-051) and the sizing.
 
 **The first run after the switch** sells, in one run, every holding
-beyond rank 750 by turnover, and judges the rest against a cut-off of
-100 names where it was 471. For a portfolio built on the whole exchange
-that can be most of it. The account holds nothing today, so the first
-such run would open positions only. It is read as a `PLAN_ONLY=1` run
-either way.
+beyond rank 750 by turnover, and judges the rest against a cut-off of at
+most 100 names where it was 471. For a portfolio built on the whole
+exchange that can be most of it. It is read as a `PLAN_ONLY=1` run first.
 
 ## Consequences
 
 ### Positive
 
-- The cut-off means the same number of names every week, and they are
-  names an order of the owner's size can trade: today the 500th trades
-  Rs 21.8 crore a day, the 750th Rs 9.8 crore, the 1,000th Rs 4.8 crore.
-- Under today's rules the replay's cost falls from 6.5% to 3.9% of a
-  Rs 1 lakh account a year (Kite's candles) and its worst fall from 49%
-  to 34% (NSE's files).
+- The cut-off is never wider than a fifth of the count, and it hardly
+  moves: 480 to 500 names were ranked on every run date of the replays
+  over 2016-2026, 469 to 495 over 2011-2015. They are names an order of the
+  owner's size can trade: on 2026-12-23 the 500th traded Rs 21.8 crore a
+  day, the 750th Rs 9.8 crore, the 1,000th Rs 4.8 crore.
+- Under today's rules the replay's cost over 2016-2026 is 3.9% of a
+  Rs 1 lakh account a year in place of 7.4%, and its worst fall 34% in
+  place of 49%.
 - The universe is chosen with past data only, inside the pipeline, so
-  the harness replays it without hindsight. Today's NIFTY 500 list
-  applied to the past cannot be.
+  the harness replays it over NSE's files without hindsight. Today's
+  NIFTY 500 list applied to the past cannot be. Over the Kite cache the
+  mode still ranks only companies that trade today, and that bias stays.
 - A liquidity rule in rupees, as ADR-034's Notes asked for.
 
 ### Negative
 
 - It gives up whatever the small names offer. Over 2011-2015 they were
-  worth about 4.5 points a year to the fully invested variant.
-- Five hundred is a round number, not a tuned one. An earlier run of
-  today's rules put 300, 500, 750 and 1,000 names within about two
-  points of each other and 100 names well below. Fully invested, 200
-  names were seven points behind 500.
-- The run still reads every name's candles: the ranking by turnover
-  needs them. The first run of a day is no shorter (ADR-036).
+  worth about 4.5 points a year to the fully invested variant, and up to
+  1.5 to today's rules.
+- Five hundred is a round number, not a tuned one, and the second table
+  does not single it out.
+- The run still reads every name's candles: the rank by turnover needs
+  them. The first run of a day is no shorter (ADR-036).
 - A recent listing cannot be bought for 126 sessions, about six months.
   Today it needs 127 candles, the same wait.
+- On a day many downloads fail, the names that failed have no figure, and
+  others move up into the set. Today they drop out of the ranking and the
+  cut-off shrinks.
 - Three settings, one more snapshot field, and two more columns in
   `universe.csv`.
 
@@ -135,7 +256,7 @@ either way.
   new columns of `universe.csv` and nothing else; regenerated once, the
   diff reviewed (ADR-009).
 - The NIFTY 500 list stays available. It is ranked by market value, not
-  turnover: 393 names are in both today.
+  turnover: 393 names were in both on 2026-12-23.
 - ETFs are not in question. The all-NSE list is NSE's `EQUITY_L.csv`,
   which holds none, and the replay left them out as well.
 
@@ -145,12 +266,12 @@ either way.
 
 **Pros:**
 
-- The widest field; nothing to build.
+- The widest field; nothing to build. Ahead of the 500 in 2011-2015.
 
 **Cons:**
 
-- The first two rows of the table, and a cut-off of 471 names of which
-  hundreds trade under Rs 1 crore a day.
+- The first two rows of the first table, and a cut-off of 471 names of
+  which hundreds trade under Rs 1 crore a day.
 
 ### Option 2: `USE_FULL_NIFTY_UNIVERSE=0`, the NIFTY 500 list
 
@@ -167,7 +288,7 @@ either way.
   also built differently. Over June 2024 to December 2026 a fully
   invested variant made 0.3% a year on the turnover list and 8.4% on
   today's NIFTY 500 list, and how much of that is hindsight is not
-  known.
+  known. These runs are the first draft's and were not redone.
 
 ### Option 3: A rupee turnover floor as one more entry filter
 
@@ -185,52 +306,157 @@ In `disqualification()`, beside `MIN_VOLUME`.
 
 ### Option 4: A count other than 500
 
+**Pros:**
+
+- 750 and 1,000 did better in 2011-2015, 300 as well in 2016-2026.
+
 **Cons:**
 
-- Nothing in the evidence separates 300 from 1,000. The setting takes
-  any count; 500 is the one with the most runs behind it.
+- Each did worse in the other period. The setting takes any count.
+
+### Option 5: One setting with three values for the list
+
+`UNIVERSE=nifty500|all|most_traded` in place of a count on top.
+
+**Pros:**
+
+- One line says which list is ranked.
+
+**Cons:**
+
+- It still needs the count, the buffer and the floor. It retires a
+  setting the owner's `.env` has, for no change in what a run can do.
+
+### Option 6: Turnover over the calendar's sessions, a missing one a zero
+
+What the outside engine did.
+
+**Pros:**
+
+- A name that trades one day in two reads as illiquid at once.
+
+**Cons:**
+
+- A snapshot knows its own candles and no calendar. The two differ
+  little: over 792 weekly dates, 2011-2026, on NSE's files, the 500 of
+  the one lacked 0.05 names of the other on average, and 2 at most.
 
 ## Implementation Plan
 
-1. **Prerequisite**: ADR-038, and ADR-039 for any figure before 2022.
-2. **The snapshot field and the columns**, one commit:
-   `median_turnover`, `turnover` and `turnover_rank` in `universe.csv`,
-   the golden files regenerated for the two columns alone.
-3. **The mode**, one commit: the three settings, the buyable set in the
-   rank step, the kept holding's percentile, `unranked:turnover`, the
-   tail of `ranking.csv`. Tests: off changes nothing; a name ranked 501
-   by turnover is not in the ranking and is not bought; a holding at 600
-   is judged by the usual exits and not topped up; a holding at 800 is
-   sold; a name under the price floor is not buyable; fewer than 126
-   sessions gives no rank.
-4. **Docs**: `ONBOARDING.md` sections 1 and 3, `.env.example`.
-5. **Validation before Implemented.** Suite green, `uv run ty check`
-   clean. A replay with the mode on, over a range the cache holds for
-   the whole list, agrees with the outside engine's run of the same rule
-   under the same fills and charges, to rounding. Of the cache's 3,200
-   candle files about 430 reach back to 2021 and about 1,600 start in
-   December 2024, so that range is the last year and a half unless the
-   whole list is warmed further back or ADR-039's source is used. Then
-   the owner's `PLAN_ONLY=1` run with the mode on: `universe.csv` shows
-   500 names or fewer as rankable, and the 500th name's turnover is near
-   the figure above.
+1. **The snapshot field and the columns**, one commit:
+   `median_turnover`, and `turnover` and `turnover_rank` at the end of
+   `universe.csv`. The golden files are regenerated for the two columns
+   alone: with them dropped, each file is byte for byte the old one.
+2. **The mode**, one commit: the three settings and parameters,
+   `.env.example`, the buyable set in the rank step, the kept holdings in
+   steps 7, 8 and 9, the two tables, the log line. Tests, each through a
+   run or the step it is about:
+   - off changes nothing, whatever the other two settings are;
+   - the 501st name by turnover is not in the ranking and is not bought;
+     equal turnover goes by symbol; fewer than 126 candles, or a median
+     of zero or not a number, gives no figure and no rank; a session
+     without a candle is not a zero;
+   - a name under the price floor is not bought and not replaced; one at
+     the floor is bought;
+   - a holding inside the buffer is judged by each usual exit at the
+     percentile its score has, with the ranking's count unchanged by it;
+     one under the floor is kept; one past the buffer is sold as
+     `unranked:turnover`; a failed snapshot, a short history and a name
+     off the list keep their reasons;
+   - neither kind is increased, and both are decreased; the same with an
+     empty ranking, in which nothing is sold either;
+   - a withdrawal sells in the order of the percentiles;
+   - a hold rank below the count is refused from the environment and from
+     `--set`, and one left at 0 follows a count given with `--set`.
+3. **Docs**, one commit: `ONBOARDING.md` sections 1, 3 and 4.
+4. **Validation, before Implemented.** All of it runs without the owner's
+   account.
+   - The suite, `uv run ty check` and the hooks are green. A replay with
+     the mode off writes the same files as the commit before step 1.
+   - **Beside the outside engine**, over the Kite candles of the research
+     kit and at least three years of run dates, with the engine's two
+     faults corrected, its indicators over each name's own candles, and
+     flat charges and slippage in both. The trades, the refusals and the
+     number of ranked names are compared one by one. Every difference is
+     traced and recorded, and one that is the package's is fixed. These
+     candles hold survivors only: the comparison is of mechanics, and no
+     return is read from it.
+   - **Over the store of NSE's files**, 2016-2026, a separate program
+     reads the printed candles and works out, for each run date, the
+     turnover ranks, the buyable set and the kept holdings. They are the
+     run's. Every new position was in the set. No increase went to a
+     holding outside it. Every `unranked:turnover` sale was of a holding
+     beyond the hold rank or without a figure.
+   - The figures of that replay, the mode on and off, are recorded in
+     Implementation Status with their summary's note. No level of them is
+     a condition: the store pays for rights and demergers, writes down
+     what stops trading and charges by ADR-040's schedule, and the
+     engine of Context does each of these differently.
+
+**A follow-up, which does not hold Implemented**: the owner's
+`PLAN_ONLY=1` run with the mode on. `universe.csv` shows at most 500
+names that are not `excluded`, and the 500th name's turnover is near the
+figure above. The mode stays off in `.env` until the owner turns it on.
+
+## Implementation Status
+
+Proposed; nothing implemented.
 
 ## References
 
-- ADR-020 (the universe source), ADR-033 (rank the universe, qualify for
-  entry), ADR-034 (its Notes on a rupee turnover rule), ADR-036 (the
-  download), ADR-038 and ADR-039 (what the table was replayed with),
-  ADR-043 (the size rebalance)
+- ADR-009 (the golden files), ADR-020 (the universe source), ADR-033
+  (rank the universe, qualify for entry), ADR-034 (its Notes on a rupee
+  turnover rule; no increase of a disqualified holding), ADR-036 (the
+  download), ADR-037 (candles before the run's date), ADR-038 and ADR-039
+  (what the tables were replayed with), ADR-043 (the size rebalance)
 - `src/stocks_on_the_move/universe.py` (`nse_universe_symbols`,
-  `get_universe`), `pipeline.py` (`rank_step`, `decide_exits`),
-  `indicators.py` (`Snapshot`), `rules.py` (`evaluate`, `rank`),
+  `get_universe`), `pipeline.py` (`rank_step`, `decide_exits`,
+  `raise_cash_if_needed`, `resize_positions`), `indicators.py`
+  (`Snapshot`), `rules.py` (`evaluate`, `rank`), `params.py`,
   `settings.py` (`use_full_nifty_universe`, `min_volume`)
 - The research kit beside this checkout,
   `../stocks-on-the-move-research/`: `REPORT.md` sections 3, 7 and 12.3;
-  `research/exp_lib.py` (`universe`) and `rs_store.py`
-  (`liquidity_rank`) for the rule as it was replayed
+  `research/exp_lib.py` (`universe`), `rs_store.py` (`liquidity_rank`)
+  and `rs_sim.py` (`simulate`) for the rule as it was first replayed
 
 ## Notes
+
+**What the review found in the engine, 2026-12-29.** The reviewer read
+the outside engine and found two places where it was not this ADR.
+
+1. Its size rebalance added to a holding outside the buyable set. The
+   draft said that such a holding is never topped up. Over 2016-2026 it
+   did so 30 to 38 times in a replay of the 500, by the row.
+2. Its turnover carried a missing session as a zero, over the calendar's
+   126 sessions. The repository's snapshot has only the name's own
+   candles.
+
+Both were corrected in a copy of the kit, and the price panels rebuilt.
+The engine as it was then gave the first draft's table to the last digit
+printed, so the panels are the same. The first correction, in `simulate`,
+is one line in the rebalance's buys, `if not members[j]: continue`; the
+turnover is `medtv126` of `compute_indicators_own_rows`, kept where the
+name has 126 candles in the run's window. The kit itself is as it was.
+What moved, in the first draft's figures for the 500 on NSE's files:
+
+| | As drafted | Corrected |
+| --- | --- | --- |
+| 2016-2026, 0.001 | 6.4% / 9.0% (-34%) | 6.4% / 9.0% (-34%) |
+| 2016-2026, 0.002 | 14.1% / 15.5% (-45%) | 14.3% / 15.5% (-44%) |
+| 2011-2015, 0.001 | 1.1% / 4.7% (-27%) | 1.2% / 4.8% (-26%) |
+| 2011-2015, 0.002 | 7.1% / 11.0% (-33%) | 6.2% / 10.8% (-33%) |
+
+The rebalance is what moved them; the definition of turnover moved none
+of these by more than 0.1. ADR-043's two rows with the rebalance every
+twelve days come from the same engine and are for that ADR to redo.
+
+**Price times volume across a split.** The figure is right only if a
+source restates its volumes with its prices. The store of NSE's files
+does. Kite's were compared with NSE's printed turnover over the 40
+sessions on each side of 735 recorded splits, bonuses and consolidations.
+The ratio of the two is the same on both sides, within 5%, at all 514
+from 2021 on. It is not at 40 of the 221 before that, 29 of them in 2019.
+A live run reads candles of the last seven months.
 
 What we do not know:
 
@@ -239,11 +465,16 @@ What we do not know:
 - **How much of the gap the live price-band rule already closes**
   (ADR-034). The paragraph in Context is one run with a stand-in, not
   the rule itself.
+- **Whether the buffer of one and a half matters.** Over 2011-2026, on
+  five weekdays and at both risk factors, the engine sold no holding for
+  passing it: the other exits came first each time.
 
-Put to the owner:
+**Questions the draft put to the owner.** The owner passed them to the
+reviewer with this ADR on 2026-12-29, and the answers are the reviewer's.
 
-1. **The list it narrows.** The Decision leaves `USE_FULL_NIFTY_UNIVERSE`
-   in charge of the list and adds the count on top. The alternative is
-   one setting with three values.
-2. **`MIN_VOLUME` once the mode is on.** It could go to 0, which lets
-   MRF in. Not changed here.
+1. **The list it narrows**: keep `USE_FULL_NIFTY_UNIVERSE` in charge of
+   the list and add the count on its own (Option 5).
+2. **`MIN_VOLUME` once the mode is on**: keep it, and test taking it away
+   separately.
+3. **The default**: off. The values to validate are 500, 750 and Rs 10.
+4. **`RISK_FACTOR`**: unchanged.
