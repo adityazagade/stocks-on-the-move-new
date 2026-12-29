@@ -433,11 +433,9 @@ class KiteBroker:
             return {}
         out: dict[str, float] = {}
         for key, val in self.call("quotes", self._kite.ltp, keys, read=True).items():
-            try:
-                price = float(val.get("last_price", 0.0))
-            except (AttributeError, TypeError, ValueError):
-                continue
-            if price > 0 and math.isfinite(price):
+            # a price is a finite number above nought: not a flag, not text that is no number, not one too large
+            price = _figure(val.get("last_price")) if isinstance(val, Mapping) else None
+            if price is not None and price > 0:
                 out[key] = price
         return out
 

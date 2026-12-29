@@ -733,16 +733,23 @@ What was built, step by step:
    - **"No quote" is a symbol the broker's answer does not have.** A
      quote of nought that came back stands, which is how a replay's
      write-down is left alone.
-   - **Kite's last price is no quote when it is nought, missing,
-     below nought or not a number.**
+   - **Kite's last price is no quote unless it is a finite number
+     above nought.** Nought, a missing one, one below nought, a flag,
+     text that is no number and a number too large are none, and the
+     other names asked for with it keep their quotes.
    - **The WARNING is logged once a run for each such holding**, and
      `run.json` has `unpriced`: each name and the close it was
-     valued at, empty where it had none. A run that reached step 12
-     with every quote has it empty; a kill-switch run and a run that
-     ended early do not have it.
+     valued at, empty where it had none. It is written when the
+     first such holding is met, so a run that fails later has it,
+     and again at step 12, where a run with every quote has it
+     empty. A kill-switch run, and a run that ended before it met
+     one, do not have it.
    - **Four valuations use it**: step 9's, step 10's, the one after
      each purchase at step 11 and step 12's closing equity. Step 3's
      opening figure is computed as before.
+
+   The reviewer's reading of the first commit brought the flag and
+   the number too large.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

@@ -131,6 +131,10 @@ class FakeKite:
             "NSE:NOLAST": {"instrument_token": 4},
             "NSE:NOTANUMBER": {"instrument_token": 5, "last_price": float("nan")},
             "NSE:BELOW": {"instrument_token": 6, "last_price": -1.5},
+            "NSE:FLAG": {"instrument_token": 7, "last_price": True},  # float() would make a rupee of it
+            "NSE:HUGE": {"instrument_token": 8, "last_price": 10**400},  # float() would raise, and lose the batch
+            "NSE:ENDLESS": {"instrument_token": 9, "last_price": float("inf")},
+            "NSE:NOROW": None,
         }
 
     def quote(self, keys):
@@ -525,8 +529,10 @@ def test_a_last_price_of_nought_or_none_at_all_is_no_quote():
     """ADR-042: what counts as no price is the broker's to say, and Kite says nought for a name not trading."""
     b, _ = broker(FakeKite())
     keys = ["NSE:TCS", "NSE:HALTED", "NSE:NOLAST", "NSE:NOTANUMBER", "NSE:BELOW"]
-    assert b.ltp(keys) == {"NSE:TCS": 3500.5}
-    assert PaperBroker(b).ltp(keys) == {"NSE:TCS": 3500.5}  # a paper run and a plan read through the same call
+    keys += ["NSE:FLAG", "NSE:HUGE", "NSE:ENDLESS", "NSE:NOROW"]
+    priced = {"NSE:TCS": 3500.5}  # the one real price is kept, whatever the other keys of the batch hold
+    assert b.ltp(keys) == priced
+    assert PaperBroker(b).ltp(keys) == priced  # a paper run and a plan read through the same call
 
 
 def test_a_quote_with_depth_is_left_as_it_is_and_still_carries_a_bid_and_an_ask_beside_a_last_price_of_nought():
