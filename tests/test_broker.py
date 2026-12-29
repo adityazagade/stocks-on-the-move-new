@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from dataclasses import fields as dataclass_fields
 from datetime import date
 from typing import Any
@@ -624,33 +625,95 @@ def test_holdings_keep_five_fields_of_a_row_and_nothing_else():
     }  # no price, no average, no profit: none of it is the strategy's to read
 
 
-def test_a_holdings_row_tolerates_missing_fields_and_an_account_that_holds_nothing():
+def test_a_holdings_row_tolerates_missing_fields_and_only_an_empty_list_is_an_empty_account():
     kite = FakeKite()
-    kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": None}, {"isin": "INE000000037", "t1_quantity": "4"}]
+    kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": None}, {"isin": " ine000000037 ", "t1_quantity": "4"}]
     b, _ = broker(kite)
     assert b.holdings() == [Holding("TCS", "", "", 0, 0), Holding("", "", "INE000000037", 0, 4)]
-    kite.holding_rows = None
+    kite.holding_rows = []
     assert b.holdings() == []
 
 
-@pytest.mark.parametrize("bad", ["not-a-number-4711", 2.5, float("nan"), True, ["4711"]], ids=repr)
-def test_a_holdings_row_that_cannot_be_read_is_an_error_that_does_not_quote_it(bad):
+@pytest.mark.parametrize("answer", [None, {}, False, 0, "", ("TCS",), ["SECRETCO"], [{"quantity": 1}, None]], ids=repr)
+def test_a_holdings_answer_that_is_not_a_list_of_rows_is_an_error_and_never_an_empty_account(answer):
+    kite = FakeKite()
+    kite.holding_rows = answer
+    b, _ = broker(kite)
+    with pytest.raises(BrokerError, match="holdings could not be read") as err:
+        b.holdings()
+    assert "SECRETCO" not in formatted(err.value)
+
+
+def formatted(exc: BaseException) -> str:
+    """The error as a traceback prints it, chain and all: what a log or a terminal would show."""
+    return "".join(traceback.format_exception(exc))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-number-4711",
+        2.5,
+        float("nan"),
+        float("inf"),
+        True,
+        ["4711"],
+        {"qty": 4711},
+        "1.0000000000000001",  # a float would round it to one share
+        "1e-400",  # and this to none
+        "-4711",
+        10**13,
+        "1e999999999",
+    ],
+    ids=repr,
+)
+def test_a_quantity_that_is_not_a_whole_number_of_shares_is_an_error_that_does_not_quote_the_row(bad):
     kite = FakeKite()
     kite.holding_rows = [{"tradingsymbol": "SECRETCO", "isin": "INE000000045", "quantity": bad}]
     b, _ = broker(kite)
     with pytest.raises(BrokerError, match="holdings could not be read") as err:
         b.holdings()
-    assert "SECRETCO" not in str(err.value) and "4711" not in str(err.value) and "INE0" not in str(err.value)
-    assert err.value.__cause__ is None and err.value.__suppress_context__  # nor does a traceback's chain
+    shown = formatted(err.value)
+    assert "SECRETCO" not in shown and "4711" not in shown and "INE0" not in shown
+    assert err.value.__cause__ is None and err.value.__suppress_context__  # the chain is cut, not only the message
 
 
-def test_a_holdings_answer_that_is_not_rows_is_the_same_error():
+@pytest.mark.parametrize("good, shares", [("12", 12), (" 12 ", 12), (12.0, 12), ("12.0", 12), (0, 0), ("", 0)])
+def test_a_whole_quantity_is_read_exactly_whatever_its_form(good, shares):
     kite = FakeKite()
-    kite.holding_rows = ["SECRETCO"]
+    kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": good, "t1_quantity": good}]
+    b, _ = broker(kite)
+    assert b.holdings() == [Holding("TCS", "", "", shares, shares)]
+
+
+@pytest.mark.parametrize("field", ["tradingsymbol", "exchange", "isin"])
+@pytest.mark.parametrize("value", [{"nested": "SECRETCO"}, ["SECRETCO"], 4711, True], ids=repr)
+def test_a_name_that_is_not_text_is_an_error_not_a_string_made_of_it(field, value):
+    kite = FakeKite()
+    kite.holding_rows = [{"tradingsymbol": "TCS", "exchange": "NSE", "isin": "INE000000011", "quantity": 1}]
+    kite.holding_rows[0][field] = value
     b, _ = broker(kite)
     with pytest.raises(BrokerError, match="holdings could not be read") as err:
         b.holdings()
-    assert "SECRETCO" not in str(err.value)
+    shown = formatted(err.value)
+    assert "SECRETCO" not in shown and "4711" not in shown
+
+
+@pytest.mark.parametrize("read", ["holdings", "margins"])
+def test_an_answer_the_sdk_could_not_parse_does_not_reach_the_error_it_raises(read):
+    """The SDK puts the body it could not parse into its ``DataException``; that body is the account's."""
+    kite = FakeKite()
+
+    def unparseable(*args, **kwargs):
+        raise DataException("Couldn't parse the JSON response received from the server: b'SECRETCO 4711'")
+
+    setattr(kite, read, unparseable)
+    b, _ = broker(kite)
+    with pytest.raises(BrokerError, match="could not be parsed") as err:
+        READS[read](b)
+    shown = formatted(err.value)
+    assert "SECRETCO" not in shown and "4711" not in shown
+    assert err.value.__cause__ is None and err.value.__suppress_context__
 
 
 def test_funds_keep_the_equity_segments_four_cash_figures():
@@ -665,6 +728,11 @@ def test_a_cash_figure_that_is_missing_or_not_a_number_is_none_not_nought():
     kite = FakeKite()
     kite.equity_margins = {"net": "n/a", "available": {"cash": None, "live_balance": True}}
     b, _ = broker(kite)
+    assert b.funds() == Funds(None, None, None, None)
+    unrepresentable = {"cash": float("nan"), "opening_balance": float("inf"), "live_balance": 10**400}
+    kite.equity_margins = {"net": "1e999", "available": unrepresentable}
+    assert b.funds() == Funds(None, None, None, None)  # not finite, or too large for a float
+    kite.equity_margins = {"net": {"nested": 1}, "available": {"cash": [1]}}
     assert b.funds() == Funds(None, None, None, None)
     kite.equity_margins = {"net": 12.5, "available": None}
     assert b.funds() == Funds(12.5, None, None, None)

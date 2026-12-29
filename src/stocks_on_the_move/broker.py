@@ -18,14 +18,16 @@ order filled in full on the first poll. Tests use ``tests/fakes.FakeBroker``.
 from __future__ import annotations
 
 import logging
+import math
 import random
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal, Protocol, TypedDict
 
-from kiteconnect.exceptions import KiteException, NetworkException
+from kiteconnect.exceptions import DataException, KiteException, NetworkException
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
@@ -227,37 +229,54 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
     )
 
 
+MAX_SHARES = 10**12  # no holding is a million million shares: a larger figure is not a quantity
+
+
 def _shares(value: Any) -> int:
-    """A quantity as a whole number of shares: nought when the row has none, an error when it is not one."""
+    """A quantity as a whole number of shares, read exactly: nought when the row has none, an error otherwise.
+
+    Through ``Decimal`` and never through a float, which would round
+    ``1.0000000000000001`` to one share and ``1e-400`` to none.
+    """
     if value is None or value == "":
         return 0
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         raise TypeError("a quantity is a number")
-    number = float(value)
-    if number != int(number):  # also raises for a nan or an infinity
+    number = Decimal(value.strip()) if isinstance(value, str) else Decimal(value)
+    if not number.is_finite() or number != number.to_integral_value() or not 0 <= number <= MAX_SHARES:
         raise ValueError("a quantity is a whole number of shares")
     return int(number)
+
+
+def _name(value: Any) -> str:
+    """A trading symbol, an exchange or an ISIN: text, upper-cased; empty when the row has none."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise TypeError("a name is text")
+    return value.strip().upper()
 
 
 def _holding_from(row: Mapping[str, Any]) -> Holding:
     """Our ``Holding`` from one row of Kite's holdings; nothing else is read."""
     return Holding(
-        tradingsymbol=str(row.get("tradingsymbol") or "").upper(),
-        exchange=str(row.get("exchange") or "").upper(),
-        isin=str(row.get("isin") or "").upper(),
+        tradingsymbol=_name(row.get("tradingsymbol")),
+        exchange=_name(row.get("exchange")),
+        isin=_name(row.get("isin")),
         quantity=_shares(row.get("quantity")),
         t1_quantity=_shares(row.get("t1_quantity")),
     )
 
 
 def _figure(value: Any) -> float | None:
-    """A cash figure as a float; ``None`` when the answer had none, or one that is not a number."""
-    if value is None or isinstance(value, bool):
+    """A cash figure as a float; ``None`` when the answer had none, or one that is not a finite number."""
+    if value is None or isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None
 
 
 class KiteBroker:
@@ -470,16 +489,31 @@ class KiteBroker:
     def cancel_order(self, order_id: str) -> None:
         self.call("other", self._kite.cancel_order, self._kite.VARIETY_REGULAR, order_id, read=False)
 
-    def holdings(self) -> list[Holding]:
-        rows = self.call("other", self._kite.holdings, read=True)
+    def _account_read(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
+        """One of the account's two reads, paced and retried like any read (ADR-042).
+
+        The SDK quotes a response it could not parse in the error it raises,
+        and that response is the account's. The error that leaves here says
+        only that the answer could not be parsed (rule 9).
+        """
         try:
-            return [_holding_from(row) for row in rows or []]
-        except (AttributeError, TypeError, ValueError, OverflowError):
+            return self.call("other", fn, *args, read=True)
+        except DataException:
+            raise BrokerError(f"Kite's {what} could not be read: the answer could not be parsed") from None
+
+    def holdings(self) -> list[Holding]:
+        rows = self._account_read("holdings", self._kite.holdings)
+        # only an empty list says the account holds nothing; no answer, or one of another shape, says nothing
+        if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+            raise BrokerError("Kite's holdings could not be read: the answer is not a list of rows")
+        try:
+            return [_holding_from(row) for row in rows]
+        except (TypeError, ValueError, ArithmeticError):
             # never the row, and never the error that quotes it: what it holds is the account's (rule 9)
             raise BrokerError("Kite's holdings could not be read: a row is not in the form expected") from None
 
     def funds(self) -> Funds:
-        raw = self.call("other", self._kite.margins, "equity", read=True)
+        raw = self._account_read("equity margins", self._kite.margins, "equity")
         if not isinstance(raw, Mapping):
             raise BrokerError("Kite's equity margins could not be read: the answer is not in the form expected")
         available = raw.get("available")

@@ -636,12 +636,20 @@ What was built, step by step:
    build settled:
    - **A row that cannot be read is a `BrokerError` that quotes
      nothing of it**, and its traceback has no chain to the error
-     that would. A quantity that is not a whole number of shares is
-     such a row, and so is an answer that is not rows.
-   - **A cash figure that is missing or not a number is `None`**,
-     never nought.
+     that would. The same goes for an answer the SDK could not parse:
+     its own error quotes the body, so it is replaced.
+   - **Only an empty list is an empty account.** No answer, or one
+     that is not a list of rows, is an error.
+   - **A quantity is a whole number of shares, read exactly**, not
+     through a float, and a name is text. Anything else is a row
+     that cannot be read.
+   - **A cash figure that is missing, not a number or not finite is
+     `None`**, never nought.
    - **`FakeBroker`'s account is empty, with no figures, until a test
      sets it**, and `account_error` is what both reads then raise.
+
+   The reviewer's reading of the first commit brought the second,
+   third and fourth of these, and the SDK's error in the first.
 
 ## Notes
 
