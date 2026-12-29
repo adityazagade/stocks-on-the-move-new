@@ -37,7 +37,11 @@ it disagrees with an Accepted ADR, the ADR wins and this file is fixed.
    ADR in the subject or body of every implementation commit; the final
    implementation commit sets the ADR to Implemented and updates the index.
 9. **Never log or print a credential**: not the API key, not the secret, not
-   a request or access token, not the contents of a Kite response.
+   a request or access token, not the contents of a Kite response. The one
+   exception is the comparison's report, in a run's log and its own files
+   (ADR-042): the broker's quantity for a holding the ledger has and its
+   exchange, how many of those had T+1 shares, how many holdings the ledger
+   lacks, and the equity segment's funds figures.
 10. **Strategy code holds no module-level mutable state and touches the
     broker only through the `Broker` protocol** (ADR-008). New behaviour is
     tested against `tests/fakes.FakeBroker`, never against Kite.

@@ -681,6 +681,40 @@ What was built, step by step:
      it gives up with a WARNING, and the run goes on.
 
    The reviewer's reading of the first commit brought the last five.
+3. **The comparison, reporting only** (2026-12-29). `reconcile.py`
+   has the two reads of step 3, the comparison and its report, and
+   `RECONCILE` is `warn` or `off`, with `warn` the default.
+   `CLAUDE.md` rule 9 names what may be written. What the build
+   settled:
+   - **`fewer` and `more` say what the broker has** against the
+     ledger. `broker_qty` is blank, not nought, where no row was
+     found.
+   - **Holdings that share an ISIN keep each its own `ledger_qty`**
+     and share the broker's quantity and the verdict of the two sums.
+   - **A holding with an ISIN from the list is never matched by its
+     symbol.** If Kite's row has no ISIN the holding reads `absent`
+     and the row is counted as one the ledger does not have.
+   - **A row of the broker's with no share in it is no holding**: it
+     is not counted among those the ledger does not have.
+   - **A group is `traded_today` when any name with its ISIN, or its
+     symbol, has a trade booked today**, held or sold out.
+   - **Holdings compared** are those not `traded_today`.
+   - **The broker's cash is `live_balance`**, and the difference is
+     the broker's figure less the ledger's. A figure Kite did not
+     give leaves the difference empty: nothing is set against nought.
+     `run.json` has each of the four figures and each one's
+     difference from the ledger's cash.
+   - **A cash difference above Rs 100 is a WARNING.** The setting
+     for it comes with step 6.
+   - **`run.json` says so when a run does not compare**, with the
+     reason: `paper` or `off`.
+   - **One read failing leaves the other compared**, and the entry
+     reads `failed` with the read's name. So does a comparison that
+     breaks: it is caught, logged by its type, and the run goes on.
+   - **An error is logged by its type alone.** Its message may quote
+     Kite's answer.
+   - **With an empty list the comparison is still made**, before the
+     run ends for want of a universe, by trading symbol.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

@@ -96,6 +96,14 @@ class Settings(BaseSettings):
             "address; paper and plan runs only report it. Empty turns the check off."
         ),
     )
+    reconcile: Literal["warn", "off"] = Field(
+        "warn",
+        description=(
+            "'warn' = a live run, and a plan of one, reads the account's holdings and funds from Kite, compares them "
+            "with the ledger and reports what differs; it changes no trade (ADR-042). 'off' = neither read is made. "
+            "A paper run never compares."
+        ),
+    )
 
     # ── Universe and regime ──────────────────────────────────────────────
     index_symbol: str = Field(
@@ -374,7 +382,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Safety switches",
-        ("allow_kite_execution", "kill_switch", "force_resize", "plan_only", "kite_registered_ips"),
+        ("allow_kite_execution", "kill_switch", "force_resize", "plan_only", "kite_registered_ips", "reconcile"),
     ),
     ("Universe and regime", ("index_symbol", "index_exchange", "use_full_nifty_universe")),
     (

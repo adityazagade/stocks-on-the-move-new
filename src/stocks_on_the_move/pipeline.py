@@ -53,6 +53,8 @@ from stocks_on_the_move.ledger import (
     write_portfolio,
 )
 from stocks_on_the_move.params import StrategyParams
+from stocks_on_the_move.reconcile import read_account
+from stocks_on_the_move.reconcile import report as report_account
 from stocks_on_the_move.reporting import (
     CANDIDATE_COLUMNS,
     EXIT_COLUMNS,
@@ -596,9 +598,13 @@ def run(ctx: RunContext) -> None:
         positions_before=dict(sorted(pf.positions.items())),
         charges=described(s),  # what this run's trades are charged, and the schedule's date and rates (ADR-040)
     )
+    # What the account holds, where this run compares its ledger with the broker (ADR-042): two reads, neither
+    # of which can stop the run
+    account = read_account(ctx)
 
     # 3.5) KILL SWITCH – liquidate everything and exit
     if s.kill_switch:
+        report_account(ctx, account, None)  # no list is read on this path: by trading symbol alone; it reports only
         liquidate_all(ctx)
         _write_snapshot(ctx)
         logger.warning("KILL SWITCH run finished. Final cash: %.2f", pf.cash)
@@ -610,6 +616,8 @@ def run(ctx: RunContext) -> None:
     symbols = source.symbols()
     logger.info("Universe symbols loaded: %d", len(symbols))
     art.record(universe_size=len(symbols))
+    # The comparison, as soon as the list is read: its ISINs say which of the broker's rows is a holding's (ADR-042)
+    report_account(ctx, account, source)
     if not symbols:
         logger.error("Empty universe – aborting run to avoid accidental actions")
         _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)

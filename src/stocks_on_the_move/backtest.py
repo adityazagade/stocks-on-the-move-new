@@ -1454,7 +1454,11 @@ def _changed(settings: Settings, **changes: Any) -> Settings:
 
 
 def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
-    """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory."""
+    """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory.
+
+    A replay has no account to compare its ledger with, so it makes neither
+    of the account's reads (ADR-042).
+    """
     return _changed(
         settings,
         starting_cash=cash,
@@ -1462,6 +1466,7 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
         allow_kite_execution=False,
         kill_switch=False,
         force_resize=False,
+        reconcile="off",
         env_cashflow=0.0,
         portfolio_file=str(state_dir / "portfolio.csv"),
         out_file=str(state_dir / "next_portfolio.csv"),
