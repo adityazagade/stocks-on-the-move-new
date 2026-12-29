@@ -69,6 +69,7 @@ from stocks_on_the_move.rules import (
     Regime,
     RegimeReadError,
     Sizing,
+    by_turnover,
     evaluate,
     exit_check,
     missing_closes,
@@ -179,6 +180,8 @@ def index_regime(ctx: RunContext) -> IndexRead:
 def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
     """Step 6: gather, evaluate every instrument into universe.csv, rank, write ranking.csv (ADR-033).
 
+    ``universe.csv`` gives every name its turnover and its place by it (ADR-044).
+
     The ranking holds what ``rank_scope`` asks for — the qualified names, or
     every name that has a score with its qualification beside it — followed by
     the names with no score at all, listed but never placed.
@@ -186,7 +189,7 @@ def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
     params = strategy_params(ctx)
     bands = price_bands(ctx)
     gather_snapshots(ctx, universe)
-    evaluations = [evaluate(ctx.snapshots[i.tradingsymbol], params, bands) for i in universe]
+    evaluations = by_turnover(evaluate(ctx.snapshots[i.tradingsymbol], params, bands) for i in universe)
     ctx.artifacts.write_table("universe", UNIVERSE_COLUMNS, [e.row() for e in evaluations])
     ranks = rank(evaluations, params)
     ctx.artifacts.write_table(

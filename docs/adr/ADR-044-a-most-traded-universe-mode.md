@@ -440,7 +440,16 @@ and two figures on the second. It recommended accepting the third as it
 stands. One point went the other way: it withdrew its answer for a
 shorter lookback in favour of the one in the Decision.
 
-Nothing is implemented yet.
+What was built:
+
+- **Step 1, the figure and the two columns** (2026-12-29).
+  `median_turnover` in `indicators.py` and the snapshot's field of that
+  name; `turnover_lookback` in `StrategyParams`; `by_turnover` in
+  `rules.py`, which gives each name with a figure its place; `turnover`
+  and `turnover_rank` at the end of `universe.csv`. No decision reads
+  either yet. The two golden `universe.csv` files were written again for
+  these columns. With the two columns dropped each is byte for byte the
+  file before it, and no other golden file moved.
 
 ## References
 

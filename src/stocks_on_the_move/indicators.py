@@ -82,6 +82,19 @@ def _max_gap(closes: pd.Series, lookback: int) -> float:
     return float(tail.pct_change().abs().iloc[1:].max())
 
 
+def median_turnover(frame: pd.DataFrame, lookback: int) -> float:
+    """The median rupees traded a day, close times volume, over the frame's last ``lookback`` candles (ADR-044).
+
+    They are the name's own candles: a session it has none for is not one of them, and is not counted as a
+    zero. ``nan``, which is no figure, with fewer candles than that or a median that is not a number above zero.
+    """
+    if len(frame) < lookback:
+        return math.nan
+    tail = frame.iloc[-lookback:]
+    figure = float((tail["close"].astype(float) * tail["volume"].astype(float)).median(skipna=False))
+    return figure if math.isfinite(figure) and figure > 0 else math.nan
+
+
 class SnapshotError(RuntimeError):
     """A snapshot could not be built; ``str(exc)`` is the description the snapshot keeps of the cause (ADR-050)."""
 
@@ -107,6 +120,7 @@ class Snapshot:
     ma200: float  # the regime's simple moving average, nan until regime_ma_period closes exist
     atr: float
     avg_vol_20: float
+    median_turnover: float  # rupees a day over the name's last turnover_lookback candles, nan for no figure (ADR-044)
     rolling_high: float  # the highest close over the trailing stop's window
     max_gap: float  # the largest one-day close-to-close move over the gap window, nan with fewer than two closes
     score: float
@@ -133,6 +147,7 @@ class Snapshot:
             ma200=_sma(closes, params.regime_ma_period),
             atr=atr(frame, params.atr_period),
             avg_vol_20=float(frame["volume"].iloc[-20:].mean()),
+            median_turnover=median_turnover(frame, params.turnover_lookback),
             rolling_high=float(closes.rolling(params.stop_window).max().iloc[-1]),
             max_gap=_max_gap(closes, params.gap_lookback),
             score=score,
@@ -155,6 +170,7 @@ class Snapshot:
             ma200=nan,
             atr=nan,
             avg_vol_20=nan,
+            median_turnover=nan,
             rolling_high=nan,
             max_gap=nan,
             score=nan,

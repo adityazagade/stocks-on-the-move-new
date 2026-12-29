@@ -731,6 +731,8 @@ def test_run_writes_the_whole_artifact_set(make_context, caplog):
 
     universe = read_table(path / "universe.csv")
     assert {r["status"] for r in universe} == {"ranked"} and len(universe) == 5
+    assert sorted(int(r["turnover_rank"]) for r in universe) == [1, 2, 3, 4, 5]  # each name's place (ADR-044)
+    assert all(float(r["turnover"]) > 0 for r in universe)
 
     candidates = {r["symbol"]: r for r in read_table(path / "candidates.csv")}
     assert candidates["AAA"]["decision"] == "BUY" and candidates["BBB"]["decision"] == "BUY"

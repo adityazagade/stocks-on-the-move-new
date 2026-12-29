@@ -13,7 +13,22 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from stocks_on_the_move.rules import RankItem
 
-UNIVERSE_COLUMNS = ["symbol", "token", "status", "reason", "last", "ma100", "avg_vol_20", "atr", "atr_pct", "max_gap"]
+# `turnover` is the median rupees traded a day over the name's last 126 candles and `turnover_rank` its place by it,
+# 1 for the highest; both blank for a name with no figure (ADR-044)
+UNIVERSE_COLUMNS = [
+    "symbol",
+    "token",
+    "status",
+    "reason",
+    "last",
+    "ma100",
+    "avg_vol_20",
+    "atr",
+    "atr_pct",
+    "max_gap",
+    "turnover",
+    "turnover_rank",
+]
 
 
 RANKING_COLUMNS = [

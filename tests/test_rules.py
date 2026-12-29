@@ -16,6 +16,7 @@ from stocks_on_the_move.rules import (
     ExitCheck,
     RankItem,
     RegimeReadError,
+    by_turnover,
     evaluate,
     exit_check,
     rank,
@@ -91,11 +92,47 @@ def test_snapshot_marks_a_short_frame_and_leaves_the_windows_it_cannot_fill_nan(
     assert math.isnan(snap.score) and math.isnan(snap.r2)  # fewer than 91 closes
 
 
+def turnover_of(closes, volumes) -> float:
+    frame = pd.DataFrame(make_candles(closes, end=TODAY))
+    frame["volume"] = volumes
+    return Snapshot.from_candles("AAA", 1, frame, P).median_turnover
+
+
+def test_the_turnover_is_the_median_of_close_times_volume_over_the_last_126_candles():
+    closes = [float(n) for n in range(1, 131)]  # 1 to 130; the last 126 are 5 to 130
+    assert turnover_of(closes, 10) == pytest.approx(10 * (5 + 130) / 2)
+    # each day's own product, not the median close times the median volume
+    volumes = [1_000 // n for n in range(1, 131)]
+    products = sorted(c * v for c, v in zip(closes[-126:], volumes[-126:], strict=True))
+    assert turnover_of(closes, volumes) == pytest.approx((products[62] + products[63]) / 2)
+    # one day of a hundred times the volume, a block deal, moves it by nothing
+    assert turnover_of([100.0] * 130, [500] * 129 + [50_000]) == 50_000
+
+
+def test_a_name_has_a_turnover_only_with_126_candles_and_a_median_above_zero():
+    assert turnover_of([100.0] * 126, 5) == 500
+    assert math.isnan(turnover_of([100.0] * 125, 5))
+    assert math.isnan(turnover_of([100.0] * 130, 0))
+    # half its candles without a trade: the median is between nothing and something, and is a figure
+    assert turnover_of([100.0] * 126, [0] * 63 + [5] * 63) == 250
+    assert math.isnan(turnover_of([100.0] * 126, [0] * 64 + [5] * 62))
+    # a volume that is not a number is no figure, inside the window; outside it nothing reads it
+    assert math.isnan(turnover_of([100.0] * 130, [5.0] * 129 + [math.nan]))
+    assert turnover_of([100.0] * 130, [math.nan] * 4 + [5.0] * 126) == 500
+
+
+def test_a_session_the_name_did_not_trade_in_is_not_counted_as_a_zero():
+    frame = pd.DataFrame(make_candles([100.0] * 260, end=TODAY, volume=5))
+    every_other = frame.iloc[::2]  # 130 candles over 260 sessions
+    assert Snapshot.from_candles("AAA", 1, every_other, P).median_turnover == 500
+
+
 def test_an_empty_frame_and_a_failed_build():
     empty = Snapshot.from_candles("NONE", 1, pd.DataFrame(), P)
     assert empty.rows == 0 and math.isnan(empty.last) and not empty.enough_history
     failed = Snapshot.failed("X", 1, RuntimeError("boom"))
     assert (failed.error, failed.error_type) == ("RuntimeError", "RuntimeError")  # never its text (ADR-050)
+    assert math.isnan(empty.median_turnover) and math.isnan(failed.median_turnover)
 
 
 # ── the composite score ──────────────────────────────────────────────────
@@ -231,6 +268,38 @@ def test_a_name_with_no_score_is_excluded_and_never_ranked():
     assert failed.row()["status"] == "excluded"
 
     assert unrankable([short, failed]) == [("SHORT", "history"), ("X", "error:RuntimeError")]
+
+
+def test_the_turnover_rank_counts_every_name_with_a_figure_highest_first():
+    """Whatever became of the name, and a tie in alphabetical order (ADR-044)."""
+    steady = trending_closes(150)
+    evaluations = [
+        evaluate(snapshot("TIED-B", [100.0] * 150, volume=200), P),
+        evaluate(snapshot("FAILED", steady), P),
+        evaluate(snapshot("NEW", trending_closes(125), volume=10_000_000), P),
+        evaluate(snapshot("FALLER", trending_closes(150, daily=-0.003)), P),  # disqualified, and still counted
+        evaluate(snapshot("TIED-A", [100.0] * 150, volume=200), P),
+        evaluate(snapshot("BUSY", steady, volume=5_000_000), P),
+        evaluate(snapshot("UNSCORED", trending_closes(126), volume=9_000_000), P),  # a figure and no score
+    ]
+    evaluations[1] = evaluate(Snapshot.failed("FAILED", 1, RuntimeError("boom")), P)
+
+    placed = by_turnover(evaluations)
+
+    assert [e.symbol for e in placed] == [e.symbol for e in evaluations]  # the table keeps its order
+    assert {e.symbol: e.turnover_rank for e in placed} == {
+        "UNSCORED": 1,
+        "BUSY": 2,
+        "FALLER": 3,
+        "TIED-A": 4,
+        "TIED-B": 5,
+        "NEW": None,
+        "FAILED": None,
+    }
+    assert [dataclasses.replace(e, turnover_rank=None) for e in placed] == evaluations  # and changes nothing else
+    row = placed[0].row()
+    assert (row["turnover"], row["turnover_rank"]) == (20_000.0, 5)
+    assert placed[2].row()["turnover"] is None
 
 
 def test_rank_orders_by_score_and_scopes_the_list():

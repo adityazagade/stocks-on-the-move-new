@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import numpy as np
@@ -100,7 +100,11 @@ def regime(index: Snapshot, params: StrategyParams) -> Regime:
 # ── 2 ▸ filter chain and ranking ─────────────────────────────────────────
 @dataclass(frozen=True)
 class Evaluation:
-    """Why an instrument was ranked or excluded, with the metrics known at that point (universe.csv)."""
+    """Why an instrument was ranked or excluded, with the metrics known at that point (universe.csv).
+
+    ``turnover`` is the snapshot's median rupee turnover, whatever became of the name, ``None`` where it has no
+    figure; ``turnover_rank`` is its place by it, which only ``by_turnover`` can give (ADR-044).
+    """
 
     symbol: str
     token: int
@@ -112,6 +116,8 @@ class Evaluation:
     atr: float | None = None
     atr_pct: float | None = None
     max_gap: float | None = None
+    turnover: float | None = None
+    turnover_rank: int | None = None
 
     @property
     def status(self) -> str:
@@ -133,6 +139,8 @@ class Evaluation:
             "atr": self.atr,
             "atr_pct": self.atr_pct,
             "max_gap": self.max_gap,
+            "turnover": self.turnover,
+            "turnover_rank": self.turnover_rank,
         }
 
 
@@ -198,9 +206,10 @@ def evaluate(snap: Snapshot, params: StrategyParams, bands: PriceBands = NO_BAND
     atr_value: float | None = None
     atr_pct: float | None = None
     max_gap: float | None = None
+    turnover = None if math.isnan(snap.median_turnover) else snap.median_turnover
 
     def verdict(*, rank: RankItem | None = None, reason: str | None = None) -> Evaluation:
-        return Evaluation(sym, tok, rank, reason, last, ma100, avg_vol_20, atr_value, atr_pct, max_gap)
+        return Evaluation(sym, tok, rank, reason, last, ma100, avg_vol_20, atr_value, atr_pct, max_gap, turnover)
 
     if snap.error is not None:
         return verdict(reason=f"error:{snap.error_type}")
@@ -230,6 +239,18 @@ def evaluate(snap: Snapshot, params: StrategyParams, bands: PriceBands = NO_BAND
         reason=reason,
     )
     return verdict(rank=item, reason=reason)
+
+
+def by_turnover(evaluations: Iterable[Evaluation]) -> list[Evaluation]:
+    """The same names in the same order, each that has a turnover with its place by it: 1 for the highest (ADR-044).
+
+    Equal figures go by symbol, in alphabetical order. A name with no figure has no place and takes none.
+    """
+    evaluations = list(evaluations)
+    with_figure = [e for e in evaluations if e.turnover is not None]
+    with_figure.sort(key=lambda e: (-(e.turnover or 0.0), e.symbol))
+    places = {e.symbol: place for place, e in enumerate(with_figure, start=1)}
+    return [replace(e, turnover_rank=places.get(e.symbol)) for e in evaluations]
 
 
 def rank(evaluations: Iterable[Evaluation], params: StrategyParams) -> list[RankItem]:

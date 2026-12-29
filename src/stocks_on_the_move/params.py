@@ -44,6 +44,7 @@ class StrategyParams:
     # a name's place is its momentum, and the qualification only decides whether step 11 may open it.
     rank_scope: Literal["qualified", "universe"] = "universe"
     gap_lookback: int = 90  # trading days the gap filter looks back over (ADR-025)
+    turnover_lookback: int = 126  # the name's own candles the median turnover is taken over (ADR-044)
     trend_ma_period: int = 100  # a stock must close above this simple moving average to be ranked (ADR-024)
     regime_ma_period: int = 200  # the index must close above this simple moving average for buys
     trading_days_yr: int = 250
