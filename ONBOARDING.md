@@ -723,13 +723,20 @@ frames (`traced`), with each error of the chain named the same way, and the
 replay's `warm` ends an error the same way. The reason Kite gave is
 therefore not in the log. Make a read again by hand to see it. **Never send
 an order or a cancel again to learn why one failed**: look at Kite's order
-book first. Two rules keep this true when you add code:
+book first. Four rules keep this true when you add code:
 
 - an error class of the package never takes another error's text into its
   own, only words of ours and `describe(cause)`;
 - an error raised in our own words under a type of Python's loses them in
   these lines, so give it a class of the package when its words matter, as
-  `LoginError` and `SizingError` have.
+  `LoginError` and `SizingError` have;
+- a command's last `except` only keeps the error, and reports it after the
+  block. Whatever is raised while an error is being handled, an interrupt or
+  a full disk, carries that error with it, and Python prints the two
+  together, text and all;
+- a log handler comes from `logging_setup.py`. One of ours that cannot write
+  a line says so once, by the type of the write's error; Python's own prints
+  the error that was being handled when the line was logged.
 
 **Fills are confirmed, not assumed** (ADR-019). Every order waits, inside
 `safe_buy` or `safe_sell`, until the broker reports it `COMPLETE`, `REJECTED`

@@ -2564,6 +2564,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not universe:
                 logger.error("Empty universe; nothing to warm")
                 return 1
+        counts: dict[str, int] = {}
+        failure: BaseException | None = None
         try:
             broker = authenticate(settings)
             counts = warm_cache(
@@ -2575,15 +2577,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 indices=args.index,
                 index_only=args.index_only,
             )
-        except NoIndexFetched as exc:
-            logger.error("%s", exc)
+        except (Exception, KeyboardInterrupt) as exc:
+            # Only kept here, and dealt with below, where no error is being handled: what is raised while
+            # one is carries it along, and Python prints the two together, text and all (ADR-050)
+            failure = exc
+        if isinstance(failure, KeyboardInterrupt):
+            raise KeyboardInterrupt  # a new one: the one that came may have landed while an error of Kite's was handled
+        if isinstance(failure, NoIndexFetched):
+            logger.error("%s", failure)
             return 1
-        except KeyboardInterrupt:
-            raise KeyboardInterrupt from None  # without the error that was being handled when it landed (ADR-050)
-        except Exception as exc:
+        if failure is not None:
             # The one other command that logs in. An error of Kite's ends it as it ends the weekly run: by its
             # description and its frames, and never by its text, which Python would print (ADR-050)
-            logger.error("Warm failed: %s\n%s", describe(exc), traced(exc))
+            logger.error("Warm failed: %s\n%s", describe(failure), traced(failure))
             return 1
         if args.index_only:
             logger.info(

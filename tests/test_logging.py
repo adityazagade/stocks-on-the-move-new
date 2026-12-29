@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import json
 import logging
 import traceback
@@ -9,12 +11,19 @@ from collections.abc import Callable
 from datetime import datetime
 
 import pytest
-from kiteconnect.exceptions import KiteException, NetworkException, PermissionException, TokenException
+from kiteconnect.exceptions import (
+    DataException,
+    KiteException,
+    NetworkException,
+    PermissionException,
+    TokenException,
+)
 from pydantic import ValidationError
 
 from fakes import LAST_SESSION, FakeBroker, trending_closes
 from stocks_on_the_move import egress, momentum, pipeline
 from stocks_on_the_move import logging_setup as ls
+from stocks_on_the_move.artifacts import RunArtifacts
 from stocks_on_the_move.broker import BrokerError, Instrument, KiteBroker, PaperBroker
 from stocks_on_the_move.context import IST, RunContext
 from stocks_on_the_move.indicators import SnapshotError
@@ -192,6 +201,11 @@ def entry_point(monkeypatch, tmp_path, capsys, clean_package_logger):
     monkeypatch.setattr(momentum, "authenticate", lambda settings: state.login())
     monkeypatch.setattr(momentum, "run", lambda ctx: state.pipeline(ctx))
     return state
+
+
+def printed_by_python(error: BaseException) -> str:
+    """What Python prints for an error that nothing caught: the error, and every error before it."""
+    return "".join(traceback.format_exception(error))
 
 
 def raising(error: BaseException) -> Callable[..., object]:
@@ -386,8 +400,117 @@ def test_an_interrupt_that_lands_while_an_error_of_kites_is_handled_leaves_witho
     with pytest.raises(KeyboardInterrupt) as raised:
         momentum.main()
 
-    # what Python prints for an uncaught error is its chain: there must be nothing of Kite's on it
-    assert raised.value.__suppress_context__ and raised.value.__cause__ is None
-    assert MARKER not in "".join(traceback.format_exception(raised.value))
+    assert raised.value.__context__ is None and MARKER not in printed_by_python(raised.value)
     assert entry_point.status() == "failed:KeyboardInterrupt"
     assert MARKER not in entry_point.left()
+
+
+def test_a_second_interrupt_while_the_first_is_dealt_with_leaves_without_kites_error(entry_point, monkeypatch):
+    def interrupted(ctx):
+        try:
+            raise PermissionException(f"{MARKER} said Kite", code=403)
+        except KiteException:
+            raise KeyboardInterrupt  # noqa: B904  (the first, while the error is being handled)
+
+    entry_point.pipeline = interrupted
+    monkeypatch.setattr(RunArtifacts, "finish", raising(KeyboardInterrupt()))  # the second, as the run is closed
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        momentum.main()
+
+    assert raised.value.__context__ is None and MARKER not in printed_by_python(raised.value)
+    assert MARKER not in entry_point.left()
+
+
+def test_an_interrupt_while_a_failure_of_kites_is_reported_leaves_without_it(entry_point, monkeypatch):
+    entry_point.pipeline = raising(PermissionException(f"{MARKER} said Kite", code=403))
+    monkeypatch.setattr(momentum, "traced", raising(KeyboardInterrupt()))  # as the last line is put together
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        momentum.main()
+
+    assert raised.value.__context__ is None and MARKER not in printed_by_python(raised.value)
+    assert MARKER not in entry_point.left()
+
+
+def test_an_error_while_a_failure_of_kites_is_reported_leaves_without_it(entry_point, monkeypatch):
+    entry_point.pipeline = raising(DataException(f"{MARKER} said Kite", code=502))
+    monkeypatch.setattr(RunArtifacts, "finish", raising(OSError(errno.ENOSPC, "No space left on device")))
+
+    with pytest.raises(OSError, match="No space left") as raised:
+        momentum.main()
+
+    assert raised.value.__context__ is None and MARKER not in printed_by_python(raised.value)
+    assert "Run failed: DataException (code 502)" in entry_point.left() and MARKER not in entry_point.console
+
+
+# ── a line that cannot be written (ADR-050) ──────────────────────────────
+
+
+class FullDisk(io.StringIO):
+    """A stream that takes nothing, as a full disk or a closed pipe does."""
+
+    def write(self, text: str) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def log_while_handling_an_error_of_kites(line: str, *args: object) -> None:
+    try:
+        raise DataException(f"{MARKER} said Kite", code=502)
+    except KiteException:
+        logging.getLogger("stocks_on_the_move.pipeline").warning(line, *args)
+
+
+@pytest.mark.parametrize("which", ["the console", "the run's log"])
+def test_a_line_that_cannot_be_written_is_said_once_and_nothing_of_the_error_being_handled(
+    which, clean_package_logger, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(clean_package_logger, "handlers", [])  # no handler of an earlier test writes beside this one
+    if which == "the console":
+        handler = ls.configure_logging("DEBUG")
+        said = "a line for the console could not be written (OSError)"
+    else:
+        handler = ls.file_handler(str(tmp_path / "run.log"))
+        clean_package_logger.addHandler(handler)
+        said = f"a line for {tmp_path / 'run.log'} could not be written (OSError)"
+    assert isinstance(handler, logging.StreamHandler)
+    before = handler.setStream(FullDisk())
+    if which != "the console" and before is not None:
+        before.close()
+
+    log_while_handling_an_error_of_kites("a line with %s", "ITS-ARGUMENT")
+    first = capsys.readouterr().err
+    log_while_handling_an_error_of_kites("a second line")
+
+    assert said in first and first.count("\n") == 1
+    # Python's own prints the write's error, the error before it, and the record's message and arguments
+    assert MARKER not in first and "ITS-ARGUMENT" not in first and "Traceback" not in first
+    assert capsys.readouterr().err == ""  # said once
+
+
+def test_a_line_that_cannot_be_put_together_is_said_the_same_way(clean_package_logger, monkeypatch, capsys):
+    monkeypatch.setattr(clean_package_logger, "handlers", [])
+    monkeypatch.setattr(clean_package_logger, "propagate", False)  # pytest's own handler fails a test on such a line
+    ls.configure_logging("DEBUG")
+
+    log_while_handling_an_error_of_kites("a number: %d", "ITS-ARGUMENT")
+
+    printed = capsys.readouterr().err
+    assert "a line for the console could not be written (TypeError)" in printed and printed.count("\n") == 1
+    assert MARKER not in printed and "ITS-ARGUMENT" not in printed
+
+
+def test_a_run_whose_log_cannot_be_written_prints_nothing_of_the_error_being_handled(entry_point, monkeypatch):
+    def failing(ctx):
+        log_while_handling_an_error_of_kites("logged while the error is handled")
+        raise DataException(f"{MARKER} said Kite", code=502)
+
+    entry_point.pipeline = failing
+    monkeypatch.setattr(ls.RunLogHandler, "_open", lambda self: FullDisk())
+
+    assert entry_point.run() == 1
+
+    assert MARKER not in entry_point.left()
+    assert entry_point.console.count("could not be written (OSError). Later ones are not reported") == 1
+    assert "Run failed: DataException (code 502)" in entry_point.console  # the console still has the run
+    assert entry_point.status() == "failed:DataException"

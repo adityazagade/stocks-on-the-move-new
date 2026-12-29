@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import errno
+import io
 import json
 import logging
 import math
 import os
 import shutil
+import traceback
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
@@ -26,6 +29,7 @@ from stocks_on_the_move.charges import SCHEDULE, buy_cost, charges, label
 from stocks_on_the_move.context import RunContext, TradeIntent
 from stocks_on_the_move.execution import live_value, trade
 from stocks_on_the_move.ledger import write_portfolio
+from stocks_on_the_move.logging_setup import ConsoleHandler
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.pipeline import run as run_pipeline
 from stocks_on_the_move.ui import research
@@ -1414,7 +1418,51 @@ def test_the_warm_command_interrupted_while_an_error_of_kites_is_handled_leaves_
     monkeypatch.setattr(bt, "authenticate", interrupted)
     with pytest.raises(KeyboardInterrupt) as raised:
         bt.main(["warm", "--index-only", "--history-days", "1095"])
-    assert raised.value.__suppress_context__ and raised.value.__cause__ is None  # Python prints no chain for it
+    assert raised.value.__context__ is None  # Python prints an error with the ones before it
+    assert "SECRET-MARKER" not in "".join(traceback.format_exception(raised.value))
+
+
+def test_the_warm_command_interrupted_while_its_failure_is_reported_leaves_without_kites_error(
+    warm_command, monkeypatch
+):
+    def refused(settings):
+        raise PermissionException("SECRET-MARKER said Kite", code=403)
+
+    def interrupted(error):
+        raise KeyboardInterrupt  # as the last line is put together
+
+    monkeypatch.setattr(bt, "authenticate", refused)
+    monkeypatch.setattr(bt, "traced", interrupted)
+    with pytest.raises(KeyboardInterrupt) as raised:
+        bt.main(["warm", "--index-only", "--history-days", "1095"])
+    assert raised.value.__context__ is None
+    assert "SECRET-MARKER" not in "".join(traceback.format_exception(raised.value))
+
+
+def test_the_warm_command_whose_console_cannot_be_written_prints_nothing_of_the_error_being_handled(
+    warm_command, monkeypatch, capsys
+):
+    class ClosedPipe(io.StringIO):
+        def write(self, text: str) -> int:
+            raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    def refused(settings):
+        try:
+            raise PermissionException("SECRET-MARKER said Kite", code=403)
+        except PermissionException:
+            logging.getLogger("stocks_on_the_move.kite_auth").error("logged while the error is handled")
+            raise
+
+    console = ConsoleHandler(ClosedPipe())
+    package = logging.getLogger("stocks_on_the_move")
+    monkeypatch.setattr(package, "handlers", [console])
+    monkeypatch.setattr(bt, "authenticate", refused)
+
+    assert bt.main(["warm", "--index-only", "--history-days", "1095"]) == 1
+
+    printed = capsys.readouterr()
+    assert "SECRET-MARKER" not in printed.out + printed.err
+    assert printed.err.count("a line for the console could not be written (BrokenPipeError)") == 1
 
 
 # ── the command ──────────────────────────────────────────────────────────

@@ -356,7 +356,8 @@ What the build settled that the text leaves open:
      ADR-035 decided the verdicts and not that text.
    - **An interrupt that lands while an error is being handled.**
      Python prints an uncaught error with the one before it, text and
-     all. `main` and `warm` raise the interrupt anew, without it.
+     all. `main` and `warm` raise the interrupt anew, without it. The
+     correction below took this further.
 4. **The last field of `OrderStatus` is given by name only.** With one
    field fewer, a sixth value by position would have been taken for
    `filled_known`.
@@ -365,11 +366,42 @@ Left as it is, and worth knowing:
 
 - An order's status word is Kite's and is logged and written, as the
   Consequences say. So are its id, quantities and price.
-- The login's redirect listener hands a request it could not parse
+- The login's redirect listener handed a request it could not parse
   to its DEBUG log through Python's own handler, which quotes the
-  request line. ADR-005 keeps the line of a good request out of the
-  log. A malformed one is a question of its own and was not looked
-  into here.
+  request line. The reviewer found the request token there. It is
+  ADR-005's rule that was broken, and the correction is recorded in
+  that ADR's status.
+
+Corrected on 2026-12-29, on the reviewer's findings. Each printed the
+text of an error of Kite's by a way that is Python's and no line of
+ours:
+
+1. **A line that could not be written.** `logging` prints the error
+   of a failed write with every error before it, and then the
+   record. A line logged while an error of Kite's is being handled,
+   on a full disk or a closed pipe, printed Kite's text. The console
+   handler and the run log's handler are now classes of
+   `logging_setup.py`: one that cannot write a line says so on the
+   console, once, by the type of the write's error, and prints
+   neither an error nor the record.
+2. **An interrupt or an error while a failure is reported.** What is
+   raised while an error is being handled carries that error with
+   it, and Python prints the two together. The handler beside the
+   run caught an interrupt that landed in the run, and not one that
+   landed while the failure was being reported, nor a second one. In
+   `main` and in `warm` the last `except` now only keeps the error.
+   The line is logged, the run is finished and the interrupt is
+   raised anew after the block, where nothing is being handled, so
+   an interrupt or a full disk there has no error before it.
+
+   What is left is the one statement inside that `except`. An
+   interrupt that lands on it leaves with the error it interrupted.
+
+Tests: a stream that takes nothing under each handler, through `main`
+and through `warm`; a line that cannot be put together; an interrupt
+as the last line is built, in both commands; a second interrupt as
+the run is finished; a full disk as the run is finished. Each wrong
+version that was tried fails a test.
 
 ## Notes
 

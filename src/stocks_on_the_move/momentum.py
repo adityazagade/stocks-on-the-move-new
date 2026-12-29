@@ -146,33 +146,40 @@ def main() -> None:
         raise SystemExit(1)
 
     kite: KiteBroker | None = None
+    failure: BaseException | None = None
     try:
-        kite = authenticate(settings)
-        paper = not settings.allow_kite_execution or settings.plan_only  # a plan never reaches the real broker
-        broker: Broker = PaperBroker(kite) if paper else kite
-        ctx = RunContext(
-            settings=settings,
-            broker=broker,
-            # The run's date is the IST date it started on (ADR-018), and stays that for a run that
-            # crosses midnight: every name is decided on candles before the same day (ADR-037)
-            candles=CandleStore(broker, settings.cache_dir, today=started.date, refresh=settings.refresh_candles),
-            now=ist_now,
-            started=started,
-            paper=paper,
-            artifacts=artifacts,
-        )
-        run(ctx)
-    except KeyboardInterrupt:
-        artifacts.finish("failed:KeyboardInterrupt")
-        # Not the interrupt as it came. Python prints an uncaught error with the one that was being handled
-        # when it landed, text and all, and that one may be Kite's (ADR-050)
-        raise KeyboardInterrupt from None
-    except Exception as exc:
-        # By its description and its frames, and never by its text: that may be Kite's, or quote an
-        # answer of Kite's that could not be read (ADR-050)
-        logger.error("Run failed: %s\n%s", describe(exc), traced(exc))
-        artifacts.finish(f"failed:{type(exc).__name__}")
-        raise SystemExit(1) from None
+        try:
+            kite = authenticate(settings)
+            paper = not settings.allow_kite_execution or settings.plan_only  # a plan never reaches the real broker
+            broker: Broker = PaperBroker(kite) if paper else kite
+            ctx = RunContext(
+                settings=settings,
+                broker=broker,
+                # The run's date is the IST date it started on (ADR-018), and stays that for a run that
+                # crosses midnight: every name is decided on candles before the same day (ADR-037)
+                candles=CandleStore(broker, settings.cache_dir, today=started.date, refresh=settings.refresh_candles),
+                now=ist_now,
+                started=started,
+                paper=paper,
+                artifacts=artifacts,
+            )
+            run(ctx)
+        except (Exception, KeyboardInterrupt) as exc:
+            # Only kept here, and dealt with below. Whatever is raised while an error is being handled
+            # carries that error with it, and Python prints the two together, text and all: an interrupt
+            # or a full disk while a failure of Kite's is reported would print Kite's words (ADR-050)
+            failure = exc
+        if isinstance(failure, KeyboardInterrupt):
+            artifacts.finish("failed:KeyboardInterrupt")
+            # A new one, raised where nothing is being handled: the one that came may have landed
+            # while an error of Kite's was, and would be printed with it
+            raise KeyboardInterrupt
+        if failure is not None:
+            # By its description and its frames, and never by its text: that may be Kite's, or quote an
+            # answer of Kite's that could not be read (ADR-050)
+            logger.error("Run failed: %s\n%s", describe(failure), traced(failure))
+            artifacts.finish(f"failed:{type(failure).__name__}")
+            raise SystemExit(1)
     finally:
         # However the run ended. The run's log file is closed by now, so the line reaches the console only;
         # run.json takes the counts either way (ADR-036)
