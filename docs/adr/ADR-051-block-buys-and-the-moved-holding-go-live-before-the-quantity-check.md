@@ -214,11 +214,12 @@ Plan step 1 was built on 2026-12-29, in one commit.
 
 - `RECONCILE` defaults to `block_buys`, and `.env.example` is
   regenerated. `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is true.
-- The setting's description, the module's own summary and
-  `ONBOARDING.md` (sections 3 to 5) say that `warn` holds back no
-  trade and still follows, name a holding that could not be followed
-  among the causes, and say that the quantities are unchecked until a
-  run has compared every holding and found each to agree.
+- The setting's description says that `warn` holds back no trade and
+  that a moved holding is followed under `warn` and `block_buys`
+  alike. The module's own summary says the same and names a holding
+  that could not be followed among the causes. `ONBOARDING.md`
+  (sections 4 and 5) says both, and that the quantities are unchecked
+  until a run has compared every holding and found each to agree.
 - A test of a live run names the mode it runs under: the tests of
   what the comparison reports name `warn`, and the two live-run tests
   that are not about it name theirs. The entry of a run that agrees
