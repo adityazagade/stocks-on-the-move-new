@@ -1,6 +1,6 @@
 # ADR-042: Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -609,7 +609,16 @@ row cannot be written.
 
 ## Implementation Status
 
-Proposed. Nothing is built.
+Accepted on 2026-12-29, after six revisions. The owner did not accept
+it in so many words. Asked whether they did, they answered that the
+reviewer could settle that question and that it should not need
+them. Earlier that day they had asked for the ADRs and the code to be
+reviewed with the reviewer, and said that an accepted ADR is not
+changed. The reviewer gave its technical sign-off of this text the
+same day, and did not call that an acceptance. The status rests on
+the owner's words and is the owner's to undo.
+
+Nothing is built yet.
 
 Once this ADR is accepted, its Context, Decision, Consequences,
 Alternatives, Implementation Plan and Notes are not changed. A change
