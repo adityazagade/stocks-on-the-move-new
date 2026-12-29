@@ -40,12 +40,11 @@ def annualise(slope_day: float, trading_days_yr: int = 250) -> float:
 def composite_momentum(closes: pd.Series, params: StrategyParams) -> tuple[float, float, float]:
     """Return (score, annual_slope, r2) or (nan, nan, nan) if insufficient data.
 
-    With ``params.score == "blend"``, the code's own score: (w_short·R_short +
-    w_mid·R_mid + w_long·R_long) × R²(reg_lookback), a weighted sum of the simple
-    returns over the three lookbacks scaled by the R² of a log-linear fit over
-    ``reg_lookback`` days. With ``"slope"``, the book's: that fit's slope,
-    annualised, times the same R² (ADR-028). annual_slope and r2 are returned
-    either way.
+    With ``params.score == "slope"``, the default and the book's: the slope of a
+    log-linear fit over ``reg_lookback`` days, annualised, times the fit's R²
+    (ADR-028). With ``"blend"``: w_short·R_short + w_mid·R_mid + w_long·R_long, a
+    weighted sum of the simple returns over the three lookbacks, without R².
+    annual_slope and r2 are returned either way.
     """
     if len(closes) < params.score_history:
         return math.nan, math.nan, math.nan

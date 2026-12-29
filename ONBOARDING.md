@@ -51,13 +51,10 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 Where this port deviates from the book, or did, and it matters when you read
 the code:
 
-- The ranking score is the book's: the annualised slope of a 90-day
-  log-linear fit times its R² (`StrategyParams.score = "slope"`), the
-  default since commit `4d5c7ab` of 2026-09-14. Before it the score was a
-  blend of trailing returns times the same R². `--set score=blend` still
-  replays the blend, today with the 21, 63 and 126-day returns at equal
-  weights, where it once was 5, 15 and 45 days at 0.6, 0.3 and 0.1
-  (`e5fe55e`). The live run ranks by the slope alone.
+- The live ranking score is the annualised slope of a 90-day log-linear
+  regression multiplied by its R², the default since `4d5c7ab`. A backtest
+  with `--set score=blend` uses the sum of the 21, 63 and 126-day returns
+  at equal weights, without R², since `e5fe55e`.
 - The ADRs have not caught up with that default: ADR-028, which proposed
   it, is Rejected, and ADR-030 is Proposed. Changing the score or a
   lookback again is a strategy ADR with the golden test as its evidence

@@ -27,7 +27,7 @@ def _setting_default(name: str) -> Any:
 @dataclass(frozen=True)
 class StrategyParams:
     # ── fixed by the strategy; changing one is a strategy ADR with backtest evidence (ADR-016) ──
-    # The blend's lookbacks and weights. They were 5/15/45 days at 0.6/0.3/0.1 until e5fe55e (2026-09-13).
+    # The blend's lookbacks and weights: a plain sum of the three returns, without R², since e5fe55e.
     # Only score="blend" weighs the returns; lookback_long also sets the history a name needs under either score.
     lookback_short: int = 21
     lookback_mid: int = 63
