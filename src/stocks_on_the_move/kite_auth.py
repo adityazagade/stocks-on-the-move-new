@@ -170,7 +170,10 @@ class _RedirectHandler(BaseHTTPRequestHandler):
     server: RedirectListener
 
     def do_GET(self) -> None:  # noqa: N802 (name fixed by http.server)
-        query = parse_qs(urlsplit(self.path).query)
+        try:
+            query = parse_qs(urlsplit(self.path).query)
+        except ValueError:  # a path that is no URL: answered like any request that is not the redirect
+            query = {}
         token = query.get("request_token", [""])[0].strip()
         status = query.get("status", ["success"])[0]
         if token and status == "success":
@@ -187,13 +190,17 @@ class _RedirectHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    # The stock implementations print the request line, whose query string carries the
-    # request token. Log the path only, and only at DEBUG.
+    # The stock implementations print the request line, whose query string carries the request
+    # token. Nothing the request said is logged, at any level: not its line, and not its method
+    # or its path either, since a request that is not the redirect may carry the token in any of them.
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        logger.debug("redirect listener: %s %s -> %s", self.command, urlsplit(self.path).path, code)
+        logger.debug(
+            "redirect listener: a request answered with %s", int(code) if isinstance(code, int) else "no status"
+        )
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  (name fixed by the base class)
-        logger.debug("redirect listener: " + format, *args)
+        # Reached with what the parser says of a request it could not read, and that quotes the request
+        logger.debug("redirect listener: a request could not be read")
 
 
 class RedirectListener(HTTPServer):
@@ -209,6 +216,10 @@ class RedirectListener(HTTPServer):
         self._token: str | None = None
         self._received = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # The stock one prints the error with its text, and an error raised over a request may quote it
+        logger.debug("redirect listener: a request failed (%s)", type(sys.exception()).__name__)
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind resolves the host with getfqdn(), which can stall on DNS.

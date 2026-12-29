@@ -2,7 +2,7 @@
 
 - **Status**: Implemented
 - **Date**: 2026-09-12
-- **Last Updated**: 2026-09-12
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
@@ -289,6 +289,20 @@ Code complete on 2026-09-12; awaiting plan step 2 and step 4 by the owner.
   second without a prompt; then a master logout from Kite Web followed by a
   run that must detect the dead token and log in again. Status moves to
   Implemented after that.
+
+Corrected on 2026-12-29, on the reviewer's finding. The listener's log
+could carry the request token after all. Python's server logs what its
+parser says of a request it could not read, and that quotes the request
+line, or the word where it expected the method or the version. The
+listener's own line named the method and the path, and a request that is
+not the redirect may carry the token in either. An error raised over a
+request was printed with its text, which may quote the request too. So
+the listener now logs nothing a request said, at any level: that a
+request was answered and with which status, that one could not be read,
+or that one failed and by what type of error. A target that is no URL is
+answered with 400, as any request that is not the redirect.
+`tests/test_kite_auth.py` sends six such requests and a failing one, and
+finds the token neither in the log nor on the console.
 
 ## Notes
 

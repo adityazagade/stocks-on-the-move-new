@@ -166,6 +166,59 @@ def test_listener_captures_the_redirect_and_ignores_other_requests(caplog):
         listener.close()
 
 
+def _raw(port: int, request: bytes) -> bytes:
+    """What the listener answers to these bytes, read until it closes the connection."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(request)
+        sock.shutdown(socket.SHUT_WR)
+        answer = b""
+        while chunk := sock.recv(4096):
+            answer += chunk
+    return answer
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    [
+        f"GET /?request_token={TOKEN}&status=success one word too many HTTP/1.1",  # the parser quotes the whole line
+        f"GET /?status=success request_token={TOKEN}",  # ... or the word where the version belongs
+        f"request_token={TOKEN} / HTTP/1.1",  # ... or the method
+        f"BREW /?request_token={TOKEN}&status=success HTTP/1.1",
+        f"GET /request_token={TOKEN} HTTP/1.1",  # in the path, where no query is
+        f"GET http://[{TOKEN}]/ HTTP/1.1",  # a target that is no URL, and the error that says so quotes it
+    ],
+    ids=["a word too many", "no version", "as the method", "another method", "in the path", "no url"],
+)
+def test_the_listener_logs_nothing_a_request_said_when_it_is_not_the_redirect(request_line, caplog, capsys):
+    listener = ka.RedirectListener(0).start()
+    try:
+        with caplog.at_level(logging.DEBUG, logger=ka.logger.name):
+            _raw(listener.port, request_line.encode() + b"\r\n\r\n")
+        assert listener.wait(0) is None
+        # it did log that there was one, and how it was answered ...
+        assert any(f"redirect listener: a request answered with {status}" in caplog.text for status in (400, 501))
+        printed = capsys.readouterr()
+        assert TOKEN not in caplog.text + printed.out + printed.err  # ... and nothing of what it said
+    finally:
+        listener.close()
+
+
+def test_a_request_that_fails_in_the_listener_is_logged_by_the_errors_type(monkeypatch, caplog, capsys):
+    def broken(handler) -> None:
+        raise ValueError(f"cannot read {handler.path}")
+
+    monkeypatch.setattr(ka._RedirectHandler, "do_GET", broken)
+    listener = ka.RedirectListener(0).start()
+    try:
+        with caplog.at_level(logging.DEBUG, logger=ka.logger.name):
+            assert _raw(listener.port, f"GET /{REDIRECT_QUERY} HTTP/1.1\r\n\r\n".encode()) == b""
+        assert "redirect listener: a request failed (ValueError)" in caplog.text
+        printed = capsys.readouterr()
+        assert TOKEN not in caplog.text + printed.out + printed.err  # Python's own prints the error, text and all
+    finally:
+        listener.close()
+
+
 def test_listener_frees_its_port_on_close():
     listener = ka.RedirectListener(0).start()
     port = listener.port
