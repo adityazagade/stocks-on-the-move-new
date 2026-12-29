@@ -54,6 +54,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-047](ADR-047-no-size-increase-in-a-holding-the-run-tried-to-exit.md) | No size increase in a holding the run tried to exit | Implemented | 2026-12-25 |
 | [ADR-048](ADR-048-no-buy-of-a-name-sold-the-same-day.md) | No buy of a name sold the same day | Implemented | 2026-12-25 |
 | [ADR-049](ADR-049-a-send-is-tried-again-only-on-a-429-by-its-status.md) | A send is tried again only on a 429 by its status | Proposed | 2026-12-29 |
+| [ADR-050](ADR-050-an-error-of-kites-is-logged-by-its-type-and-status.md) | An error of Kite's is logged by its type and status | Proposed | 2026-12-29 |
 
 ## Writing a new ADR
 
