@@ -25,6 +25,7 @@ from stocks_on_the_move.settings import Settings
 
 if TYPE_CHECKING:
     from stocks_on_the_move.execution import Executor
+    from stocks_on_the_move.rules import Unplaced
     from stocks_on_the_move.universe import PriceBands, UniverseSource
 
 # Timezone: run scheduling and the rebalance cadence in IST
@@ -145,7 +146,9 @@ class RunContext:
     ``artifacts`` receives every table the run writes (ADR-006); the default
     writes nothing. ``sleep`` is what the wait for a fill sleeps with (ADR-019);
     tests pass a no-op. ``snapshots`` is filled once per run by the pipeline's
-    gather step (ADR-021); ``params`` overrides the parameters built from the
+    gather step (ADR-021), and ``unplaced`` by its rank step: the holdings the
+    ranking does not hold, with the most-traded universe on (ADR-044);
+    ``params`` overrides the parameters built from the
     settings, for a backtest's variants; ``executor`` overrides the one the
     settings imply, the broker's or the plan's (ADR-022). ``bands`` is the
     price-band lookup the entry rules read (ADR-034): ``None`` means NSE's
@@ -165,6 +168,7 @@ class RunContext:
     artifacts: Artifacts = field(default_factory=NoArtifacts)
     sleep: Callable[[float], None] = time.sleep
     snapshots: dict[str, Snapshot] = field(default_factory=dict)  # symbol -> what the rules read (ADR-021)
+    unplaced: dict[str, Unplaced] = field(default_factory=dict)  # holding -> why it is not ranked (ADR-044)
     params: StrategyParams | None = None
     executor: Executor | None = None
     bands: PriceBands | None = None  # the price bands (ADR-034); None is NSE's list, resolved by the run

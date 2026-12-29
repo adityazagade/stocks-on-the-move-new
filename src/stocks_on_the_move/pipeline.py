@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -64,18 +64,23 @@ from stocks_on_the_move.reporting import (
     ranking_rows,
 )
 from stocks_on_the_move.rules import (
+    Evaluation,
     ExitCheck,
     RankItem,
     Regime,
     RegimeReadError,
     Sizing,
+    Unplaced,
     by_turnover,
     evaluate,
     exit_check,
+    left_out,
     missing_closes,
+    most_traded,
     rank,
     regime,
     size,
+    unplaced,
     unrankable,
 )
 from stocks_on_the_move.universe import NO_BANDS, NseArchives, NsePriceBands, PriceBands, get_universe
@@ -180,7 +185,9 @@ def index_regime(ctx: RunContext) -> IndexRead:
 def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
     """Step 6: gather, evaluate every instrument into universe.csv, rank, write ranking.csv (ADR-033).
 
-    ``universe.csv`` gives every name its turnover and its place by it (ADR-044).
+    ``universe.csv`` gives every name its turnover and its place by it (ADR-044). With ``UNIVERSE_MOST_TRADED``
+    set, only that many names by turnover are ranked, and the holdings the ranking does not hold go to
+    ``ctx.unplaced``, which steps 7, 8 and 9 read.
 
     The ranking holds what ``rank_scope`` asks for — the qualified names, or
     every name that has a score with its qualification beside it — followed by
@@ -190,15 +197,37 @@ def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
     bands = price_bands(ctx)
     gather_snapshots(ctx, universe)
     evaluations = by_turnover(evaluate(ctx.snapshots[i.tradingsymbol], params, bands) for i in universe)
+    evaluations = most_traded(evaluations, params)
     ctx.artifacts.write_table("universe", UNIVERSE_COLUMNS, [e.row() for e in evaluations])
     ranks = rank(evaluations, params)
+    held = ctx.portfolio.positions
+    ctx.unplaced = unplaced(evaluations, ranks, held, params)
     ctx.artifacts.write_table(
-        "ranking", RANKING_COLUMNS, ranking_rows(ranks, ctx.portfolio.positions, unrankable(evaluations))
+        "ranking", RANKING_COLUMNS, ranking_rows(ranks, held, unrankable(evaluations), ctx.unplaced.values())
     )
     ctx.artifacts.record(ranked_count=len(ranks))
     buyable = sum(1 for r in ranks if r.qualified)
     logger.info("Ranked universe: %d symbols, %d of them buyable", len(ranks), buyable)
+    if params.universe_most_traded:
+        _log_most_traded(ctx, evaluations, params)
     return ranks
+
+
+def _log_most_traded(ctx: RunContext, evaluations: Sequence[Evaluation], params: StrategyParams) -> None:
+    """The one line on the most-traded universe: its size, what its last name trades, the holdings kept outside it."""
+    traded = [
+        e.turnover
+        for e in evaluations
+        if e.turnover is not None and left_out(e.turnover_rank, ctx.snapshots[e.symbol].last, params) is None
+    ]
+    kept = [symbol for symbol, out in ctx.unplaced.items() if out.kept is not None]
+    logger.info(
+        "Most traded: %d of the first %d names by turnover, the last at Rs %.2f crore a day; kept outside them: %s",
+        len(traded),
+        params.universe_most_traded,
+        min(traded, default=0.0) / 1e7,
+        ", ".join(kept) or "none",
+    )
 
 
 def size_for(ctx: RunContext, sym: str, account_equity: float) -> Sizing:
@@ -222,7 +251,11 @@ def _reference(snap: Snapshot | None) -> float:
 # ── 7 ▸ exits ────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class ExitDecision:
-    """One holding's verdict at step 7: the rules that fired and the sell they imply, if any."""
+    """One holding's verdict at step 7: the rules that fired and the sell they imply, if any.
+
+    ``ranked`` is what it was judged on: its place in the ranking, or the score of a holding kept outside the
+    most-traded names, which has none (ADR-044).
+    """
 
     symbol: str
     qty: int
@@ -237,8 +270,14 @@ def decide_exits(
     ranks: list[RankItem],
     snapshots: dict[str, Snapshot],
     params: StrategyParams,
+    unplaced: Mapping[str, Unplaced] | None = None,
 ) -> list[ExitDecision]:
-    """Step 7's decisions, pure: every holding against the exit rules (ADR-022)."""
+    """Step 7's decisions, pure: every holding against the exit rules (ADR-022).
+
+    ``unplaced`` is what the rank step found of the holdings the ranking does not hold, with the most-traded
+    universe on (ADR-044). One it kept is judged at its own percentile; one beyond the hold rank is sold as
+    ``unranked:turnover``.
+    """
     idx = {r.symbol: i for i, r in enumerate(ranks)}
     rmap = {r.symbol: r for r in ranks}
     total = len(ranks)
@@ -248,7 +287,13 @@ def decide_exits(
         pct = (idx[sym] + 1) / total if sym in idx else 1.0
         snap = snapshots.get(sym)
         cause = None
-        if ranked is None and snap is not None:  # say which filter dropped a held name (ADR-025)
+        out = (unplaced or {}).get(sym)
+        if ranked is None and out is not None and out.kept is not None:
+            ranked = out.kept
+            pct = 1.0 if out.pct_rank is None else out.pct_rank
+        elif ranked is None and out is not None and out.reason == "turnover":
+            cause = out.reason
+        elif ranked is None and snap is not None:  # say which filter dropped a held name (ADR-025)
             cause = evaluate(snap, params).reason or "not_in_universe"
         check = exit_check(snap, ranked, pct, params, unranked_cause=cause)
         intent = None
@@ -278,7 +323,7 @@ def prune_portfolio(ctx: RunContext, ranks: list[RankItem]) -> None:
     idx = {r.symbol: i for i, r in enumerate(ranks)}
     rows: list[dict[str, Any]] = []
     stranded: dict[str, float] = {}
-    for d in decide_exits(dict(pf.positions), ranks, ctx.snapshots, params):
+    for d in decide_exits(dict(pf.positions), ranks, ctx.snapshots, params, ctx.unplaced):
         band = bands.band_of(d.symbol)
         if band is not None and params.min_price_band_pct > 0 and band < params.min_price_band_pct:
             stranded[d.symbol] = band
@@ -331,7 +376,9 @@ def resize_positions(
     The date is written back when a rebalance was performed, trades or not;
     a plan reads it and leaves it alone. An increase into a name the entry
     filters refuse is skipped — new money at new risk is what those filters
-    decide — and a decrease always goes (ADR-034). Nor is a holding this run
+    decide — and a decrease always goes (ADR-034). With the most-traded
+    universe on, so is an increase of any holding the ranking does not hold,
+    under the reason ``universe.csv`` gives it (ADR-044). Nor is a holding this run
     tried to exit increased, whatever became of the exit's order: refused,
     unfilled or filled in part, the run wanted it closed (ADR-047). Nor one
     with a sale booked on the run's date, by this run or an earlier one of
@@ -404,6 +451,10 @@ def resize_positions(
         return
 
     disqualified = {r.symbol: r.reason for r in ranks if not r.qualified}
+    if params.universe_most_traded:  # no new money into a holding the ranking does not hold, whatever keeps it out
+        placed = {r.symbol for r in ranks}
+        for sym in pf.positions.keys() - placed:
+            disqualified[sym] = ctx.unplaced[sym].reason if sym in ctx.unplaced else "not_in_universe"
     exit_wanted = {i.symbol for i, _ in pf.intents if i.reason.startswith("exit:")}  # step 7's intents, filled or not
     prices = ltp_map(ctx.broker, [i.symbol for i in buys]) if buys else {}
     for intent in buys:
@@ -445,6 +496,10 @@ def liquidate_all(ctx: RunContext) -> None:
 def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     """If cash < 0 (withdrawal > cash), sell worst-ranked holdings to cover.
 
+    A holding with no place goes first. One kept outside the most-traded
+    names goes at the percentile it was judged at, before a ranked one that
+    has the same, and the worse score of two such first (ADR-044).
+
     Each sale is sized on the whole sale, at the price its order goes out
     at, with the DP charge counted once where the stock has no sale booked
     that date (ADR-040). A holding the sale of which would bring in nothing
@@ -455,10 +510,13 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
         return
     need = -pf.cash + 1e-6
 
-    idx = {r.symbol: i for i, r in enumerate(ranks)}
+    place = {r.symbol: ((i + 1) / len(ranks), 0, 0.0) for i, r in enumerate(ranks)}
+    for sym, out in ctx.unplaced.items():
+        if out.kept is not None and out.pct_rank is not None:
+            place[sym] = (out.pct_rank, 1, -out.kept.score)
 
-    def sort_key(sym: str) -> int:
-        return idx.get(sym, 10**9)
+    def sort_key(sym: str) -> tuple[float, int, float]:
+        return place.get(sym, (math.inf, 0, 0.0))
 
     hold_syms = sorted(pf.positions.keys(), key=sort_key, reverse=True)
 

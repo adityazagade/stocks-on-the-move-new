@@ -453,6 +453,13 @@ What was built:
   one volume in the 126 that is not a number failed the snapshot, and a
   failed snapshot sells the holding. It now costs the name its figure
   alone. A lookback under 1 is refused.
+- **Step 2, the mode** (2026-12-29). The three settings, with the same
+  three fields in `StrategyParams`, which refuses the values the settings
+  refuse. `most_traded` in `rules.py` takes the names outside the set out
+  of the ranking and `unplaced` gives each holding the ranking does not
+  hold its reason and, for a kept one, its percentile. The rank step puts
+  those on the run's context, where steps 7, 8 and 9 read them. With the
+  mode off there are none and every step decides as it did.
 
 ## References
 

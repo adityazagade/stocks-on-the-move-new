@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import annotated_types
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -34,6 +34,12 @@ class SettingsError(ValueError):
 
 
 _DEFAULT_RUNS_DIR = Path("runs")
+
+# what the settings and the strategy's parameters both say of such a hold rank (ADR-044)
+HOLD_RANK_TOO_LOW = (
+    "a hold rank below UNIVERSE_MOST_TRADED would sell names the run may buy; "
+    "give that count or more, or 0 for one and a half times it"
+)
 
 
 def _state_file(name: str, description: str) -> Any:
@@ -125,6 +131,33 @@ class Settings(BaseSettings):
     index_exchange: str = Field("NSE", description="Exchange segment of that index.")
     use_full_nifty_universe: bool = Field(
         False, description="1 = rank every NSE equity instead of the NIFTY 500 constituents."
+    )
+    universe_most_traded: int = Field(
+        0,
+        ge=0,
+        description=(
+            "Rank, and open positions in, only this many names of the list above: the ones with the highest median "
+            "rupee turnover over their last 126 candles (ADR-044). 500 with USE_FULL_NIFTY_UNIVERSE=1 is the most "
+            "traded 500 of the exchange. 0 = the whole list, as if the rule were not there."
+        ),
+    )
+    universe_hold_rank: int = Field(
+        0,
+        ge=0,
+        description=(
+            "With UNIVERSE_MOST_TRADED set, keep a holding that has left those names while its place by turnover is "
+            "this or better, judged by the usual exits and never increased (ADR-044). 0 = one and a half times the "
+            "count, rounded down. A value below the count is refused."
+        ),
+    )
+    universe_min_price: float = Field(
+        10,
+        ge=0,
+        allow_inf_nan=False,
+        description=(
+            "With UNIVERSE_MOST_TRADED set, open no position in a name whose last close is under this many rupees "
+            "(ADR-044). It is no reason to sell a holding. 0 = no floor."
+        ),
     )
 
     # ── Sizing and risk ──────────────────────────────────────────────────
@@ -311,6 +344,14 @@ class Settings(BaseSettings):
     def _expand_user(cls, value: Path) -> Path:
         return value.expanduser()
 
+    @field_validator("universe_hold_rank")
+    @classmethod
+    def _hold_rank_covers_the_count(cls, value: int, info: ValidationInfo) -> int:
+        """Not between nothing and the count; a count that is itself refused has its own message (ADR-044)."""
+        if 0 < value < info.data.get("universe_most_traded", 0):
+            raise ValueError(HOLD_RANK_TOO_LOW)
+        return value
+
     @field_validator("kite_registered_ips")
     @classmethod
     def _canonical_addresses(cls, value: str) -> str:
@@ -405,7 +446,17 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "reconcile_cash_tolerance",
         ),
     ),
-    ("Universe and regime", ("index_symbol", "index_exchange", "use_full_nifty_universe")),
+    (
+        "Universe and regime",
+        (
+            "index_symbol",
+            "index_exchange",
+            "use_full_nifty_universe",
+            "universe_most_traded",
+            "universe_hold_rank",
+            "universe_min_price",
+        ),
+    ),
     (
         "Sizing and risk",
         (

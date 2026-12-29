@@ -5,17 +5,18 @@ lookbacks and their weights, the regression window, the two moving-average
 periods, trading days in a year, the share floor. And the knobs the operator
 sets through ``Settings`` (ADR-007): the ATR period, the risk factor, the
 weight cap, the ranking cut-off, the stop multiple, the volume and ATR
-filters, the price-band floor (ADR-034). A rule is a function of a snapshot
+filters, the price-band floor (ADR-034), the most-traded universe (ADR-044). A rule is a function of a snapshot
 and one of these, so the live run builds one from its settings and a backtest
 builds variants without touching the environment.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from stocks_on_the_move.settings import Settings
+from stocks_on_the_move.settings import HOLD_RANK_TOO_LOW, Settings
 
 
 def _setting_default(name: str) -> Any:
@@ -62,11 +63,21 @@ class StrategyParams:
     max_gap_pct: float = _setting_default("max_gap_pct")
     min_position_fraction: float = _setting_default("min_position_fraction")
     min_price_band_pct: float = _setting_default("min_price_band_pct")
+    # The most-traded universe (ADR-044): off while the count is 0, and the other two then do nothing
+    universe_most_traded: int = _setting_default("universe_most_traded")
+    universe_hold_rank: int = _setting_default("universe_hold_rank")
+    universe_min_price: float = _setting_default("universe_min_price")
 
     def __post_init__(self) -> None:
         """What a rule cannot be asked with, however the value came: ``--set`` passes no setting (ADR-044)."""
         if self.turnover_lookback < 1:
             raise ValueError("turnover_lookback is a number of candles, 1 or more")
+        if self.universe_most_traded < 0 or self.universe_hold_rank < 0:
+            raise ValueError("universe_most_traded and universe_hold_rank are 0 or more")
+        if not (math.isfinite(self.universe_min_price) and self.universe_min_price >= 0):
+            raise ValueError("universe_min_price is a finite number of rupees, 0 or more")
+        if 0 < self.universe_hold_rank < self.universe_most_traded:
+            raise ValueError(HOLD_RANK_TOO_LOW)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> StrategyParams:
@@ -82,12 +93,25 @@ class StrategyParams:
             max_gap_pct=settings.max_gap_pct,
             min_position_fraction=settings.min_position_fraction,
             min_price_band_pct=settings.min_price_band_pct,
+            universe_most_traded=settings.universe_most_traded,
+            universe_hold_rank=settings.universe_hold_rank,
+            universe_min_price=settings.universe_min_price,
         )
 
     @property
+    def hold_rank(self) -> int:
+        """The last place by turnover a holding is kept at: the one given, else one and a half times the count."""
+        return self.universe_hold_rank or self.universe_most_traded * 3 // 2
+
+    @property
     def history_days(self) -> int:
-        """Candles a stock needs before any rule looks at it, and the window one snapshot is built from."""
-        return max(self.trend_ma_period, self.lookback_long + 1, self.reg_lookback + 1)
+        """Candles a stock needs before any rule looks at it, and the window one snapshot is built from.
+
+        With the most-traded universe on, never fewer than the turnover is taken over: a shorter window would
+        leave every name without a figure, and the ranking empty (ADR-044).
+        """
+        turnover = self.turnover_lookback if self.universe_most_traded else 0
+        return max(self.trend_ma_period, self.lookback_long + 1, self.reg_lookback + 1, turnover)
 
     @property
     def regime_history_days(self) -> int:

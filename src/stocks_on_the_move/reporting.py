@@ -7,11 +7,11 @@ that fills them.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from stocks_on_the_move.rules import RankItem
+    from stocks_on_the_move.rules import RankItem, Unplaced
 
 # `turnover` is the median rupees traded a day over the name's last 126 candles and `turnover_rank` its place by it,
 # 1 for the highest; both blank for a name with no figure (ADR-044)
@@ -72,8 +72,12 @@ def ranking_rows(
     ranks: Sequence[RankItem],
     held: Collection[str],
     unrankable: Sequence[tuple[str, str]] = (),
+    kept: Iterable[Unplaced] = (),
 ) -> list[dict[str, Any]]:
     """``ranking.csv``: the ranked names best first, then the ones with no score at all (ADR-033).
+
+    Between them, with the most-traded universe on, the holdings ``kept`` outside it, best score first
+    (ADR-044): each with its score and the percentile it is judged at, and no rank, for it has no place.
 
     ``pct_rank`` maps best to near 0 and worst to 1 over the ranked names.
     ``qualified`` says whether the entry filters let a name be bought and
@@ -97,6 +101,22 @@ def ranking_rows(
             "held": r.symbol in held,
         }
         for i, r in enumerate(ranks)
+    ]
+    outside = [(out.kept, out.pct_rank) for out in kept if out.kept is not None]
+    rows += [
+        {
+            "symbol": r.symbol,
+            "pct_rank": pct,
+            "score": r.score,
+            "annual_slope": r.annual_slope,
+            "r2": r.r2,
+            "close": r.close,
+            "ma100": r.ma100,
+            "qualified": r.qualified,
+            "reason": r.reason,
+            "held": True,
+        }
+        for r, pct in sorted(outside, key=lambda one: one[0].score, reverse=True)
     ]
     rows += [{"symbol": sym, "qualified": False, "reason": reason, "held": sym in held} for sym, reason in unrankable]
     return rows

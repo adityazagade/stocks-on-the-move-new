@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -103,7 +103,8 @@ class Evaluation:
     """Why an instrument was ranked or excluded, with the metrics known at that point (universe.csv).
 
     ``turnover`` is the snapshot's median rupee turnover, whatever became of the name, ``None`` where it has no
-    figure; ``turnover_rank`` is its place by it, which only ``by_turnover`` can give (ADR-044).
+    figure; ``turnover_rank`` is its place by it, which only ``by_turnover`` can give (ADR-044). ``outside`` is
+    the score of a name ``most_traded`` leaves out: it has one, and no place in the ranking, so ``rank`` is ``None``.
     """
 
     symbol: str
@@ -118,11 +119,13 @@ class Evaluation:
     max_gap: float | None = None
     turnover: float | None = None
     turnover_rank: int | None = None
+    outside: RankItem | None = None
 
     @property
     def status(self) -> str:
         """``ranked`` when it may be bought, ``disqualified`` when it has a score but failed an entry filter,
-        ``excluded`` when there is no score to place it by at all (ADR-033)."""
+        ``excluded`` when there is no score to place it by at all (ADR-033), or it is outside the most-traded
+        names and is not placed (ADR-044)."""
         if self.rank is None:
             return "excluded"
         return "ranked" if self.rank.qualified else "disqualified"
@@ -253,6 +256,34 @@ def by_turnover(evaluations: Iterable[Evaluation]) -> list[Evaluation]:
     return [replace(e, turnover_rank=places.get(e.symbol)) for e in evaluations]
 
 
+def left_out(turnover_rank: int | None, close: float, params: StrategyParams) -> str | None:
+    """Why a name is not one of the most traded that may be bought, or ``None`` when it is (ADR-044).
+
+    ``turnover`` for a place beyond the count or none at all; ``price`` when only the close, under the floor,
+    keeps it out. The next name down does not take the place of one the price keeps out.
+    """
+    if turnover_rank is None or turnover_rank > params.universe_most_traded:
+        return "turnover"
+    return None if close >= params.universe_min_price else "price"
+
+
+def most_traded(evaluations: Iterable[Evaluation], params: StrategyParams) -> list[Evaluation]:
+    """The same names, those with a score that are outside the most traded taken out of the ranking (ADR-044).
+
+    With the count at 0 the rule is off and nothing changes. A name with no score keeps the reason it has none;
+    one the rule takes out reads ``turnover`` or ``price`` in place of whatever an entry filter said of it, and
+    its score goes to ``outside``, where a holding is still judged by it.
+    """
+    if not params.universe_most_traded:
+        return list(evaluations)
+    narrowed = []
+    for e in evaluations:
+        if e.rank is not None and (reason := left_out(e.turnover_rank, e.rank.close, params)) is not None:
+            e = replace(e, rank=None, reason=reason, outside=replace(e.rank, qualified=False, reason=reason))
+        narrowed.append(e)
+    return narrowed
+
+
 def rank(evaluations: Iterable[Evaluation], params: StrategyParams) -> list[RankItem]:
     """The ranking list, best score first (ADR-033).
 
@@ -273,7 +304,45 @@ def unrankable(evaluations: Iterable[Evaluation]) -> list[tuple[str, str]]:
     ranking that was assigned rather than measured, and where it would land
     moves with the market (ADR-033, Option 4).
     """
-    return [(e.symbol, e.reason or "unknown") for e in evaluations if e.rank is None]
+    return [(e.symbol, e.reason or "unknown") for e in evaluations if e.rank is None and e.outside is None]
+
+
+@dataclass(frozen=True)
+class Unplaced:
+    """A holding on the list that the ranking does not hold, with the most-traded universe on (ADR-044).
+
+    ``reason`` is the one ``universe.csv`` gives it. ``kept`` is its score, for one that is outside the most
+    traded and still within the hold rank: it is judged at ``pct_rank``, the percentile that score would have,
+    which is ``None`` when the ranking is empty and there is nothing to be a share of.
+    """
+
+    reason: str
+    kept: RankItem | None = None
+    pct_rank: float | None = None
+
+
+def unplaced(
+    evaluations: Iterable[Evaluation], ranks: Sequence[RankItem], held: Collection[str], params: StrategyParams
+) -> dict[str, Unplaced]:
+    """Every holding on the list that is not in the ranking, by symbol; nothing with the rule off (ADR-044).
+
+    The percentile is one more than the ranked names with a strictly higher score, over the count of the ranking,
+    and never more than 1. The holding itself is in neither, so no other name's place depends on it.
+    """
+    if not params.universe_most_traded:
+        return {}
+    placed = {r.symbol for r in ranks}
+    found = {}
+    for e in evaluations:
+        if e.symbol not in held or e.symbol in placed:
+            continue
+        kept = pct = None
+        if e.outside is not None and e.turnover_rank is not None and e.turnover_rank <= params.hold_rank:
+            kept = e.outside
+            above = sum(1 for r in ranks if r.score > kept.score)
+            pct = min((above + 1) / len(ranks), 1.0) if ranks else None
+        found[e.symbol] = Unplaced(e.reason or "unknown", kept, pct)
+    return found
 
 
 # ── 3 ▸ ATR position size ────────────────────────────────────────────────
