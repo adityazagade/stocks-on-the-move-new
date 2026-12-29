@@ -26,9 +26,9 @@ def _setting_default(name: str) -> Any:
 
 @dataclass(frozen=True)
 class StrategyParams:
-    # ── fixed by the strategy; the values momentum.py carried (ADR-016) ──
-    # Shortened from the book's 21/63/126 before version control, for a reason
-    # nobody recorded; changing them is a strategy ADR with backtest evidence.
+    # ── fixed by the strategy; changing one is a strategy ADR with backtest evidence (ADR-016) ──
+    # The blend's lookbacks and weights. They were 5/15/45 days at 0.6/0.3/0.1 until e5fe55e (2026-09-13).
+    # Only score="blend" weighs the returns; lookback_long also sets the history a name needs under either score.
     lookback_short: int = 21
     lookback_mid: int = 63
     lookback_long: int = 126
@@ -36,9 +36,9 @@ class StrategyParams:
     weight_mid: float = 1
     weight_long: float = 1
     reg_lookback: int = 90
-    # Which momentum score ranks the universe: the trailing-return blend the code has always used, or the
-    # book's annualised regression slope times R². The switch exists so the backtest can compare them
-    # (ADR-028); the live run uses the blend until that ADR is Accepted.
+    # Which momentum score ranks the universe: the book's annualised regression slope times R², the live default
+    # since 4d5c7ab (2026-09-14), or the trailing-return blend that was used before it. The backtest compares them.
+    # ADR-028, which proposed the slope, is Rejected and ADR-030 is Proposed: the default is ahead of its record.
     score: Literal["blend", "slope"] = "slope"
     # Which names the ranking list holds: every name that has a score, each carrying whether it may be
     # bought, or only those that pass every entry filter (ADR-033). The universe scope is the live default:

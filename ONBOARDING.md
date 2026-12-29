@@ -48,16 +48,20 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
 | `ui/` | the operator console: pages over `runs/`, the account files, the backtests and the settings, served on loopback; imports none of the above but the column lists and the readers (ADR-031) |
 
-Where this port deviates from the book, and it matters when you read the code:
+Where this port deviates from the book, or did, and it matters when you read
+the code:
 
-- The ranking score is not the book's "annualised regression slope x R²".
-  It is a weighted blend of trailing returns, `0.6*R5 + 0.3*R15 + 0.1*R45`,
-  multiplied by the R² of a 90-day log-linear fit. The annualised slope is
-  computed and logged but does not affect the order.
-- The lookbacks are 5, 15 and 45 trading days (`LOOKBACK_SHORT/MID/LONG`,
-  weights `WEIGHT_SHORT/MID/LONG`), shortened from the book's 21/63/126 before
-  version control for a reason nobody recorded. Changing them again is a
-  strategy ADR with the golden test as its evidence (ADR-016).
+- The ranking score is the book's: the annualised slope of a 90-day
+  log-linear fit times its R² (`StrategyParams.score = "slope"`), the
+  default since commit `4d5c7ab` of 2026-09-14. Before it the score was a
+  blend of trailing returns times the same R². `--set score=blend` still
+  replays the blend, today with the 21, 63 and 126-day returns at equal
+  weights, where it once was 5, 15 and 45 days at 0.6, 0.3 and 0.1
+  (`e5fe55e`). The live run ranks by the slope alone.
+- The ADRs have not caught up with that default: ADR-028, which proposed
+  it, is Rejected, and ADR-030 is Proposed. Changing the score or a
+  lookback again is a strategy ADR with the golden test as its evidence
+  (ADR-016).
 
 ## 2. Your first hour
 
@@ -890,7 +894,7 @@ made with.
 
 | Option of `run` | What it does |
 | --- | --- |
-| `--set lookback_short=21` | overrides a `StrategyParams` field for a variant; `--set score=slope` ranks by the book's regression slope (ADR-028's comparison); `--set rank_scope=universe` ranks every scoreable name with its qualification beside it (ADR-033's comparison, where it pairs with `--set cut_off_pct=...` because the denominator changes) |
+| `--set lookback_short=21` | overrides a `StrategyParams` field for a variant; `--set score=blend` ranks by the trailing-return blend the score was before it was the book's slope (ADR-028's comparison); `--set rank_scope=universe` ranks every scoreable name with its qualification beside it (ADR-033's comparison, where it pairs with `--set cut_off_pct=...` because the denominator changes) |
 | `--fill close --locked fill --slippage flat` | the conventions every replay had before ADR-038, one flag each, kept so that the size of each assumption can be measured |
 | `--slippage-scale 2` | doubles the slippage table, for a stress run |
 | `--weekdays 0,1,2,3,4` | replays each weekday under `<label>-mon` to `<label>-fri` and writes a combined summary under the plain label: the mean, the worst and the best return, the deepest daily fall, the largest holding |
