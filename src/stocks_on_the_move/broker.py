@@ -98,7 +98,10 @@ class OrderStatus:
 
     ``status`` keeps Kite's spelling: ``COMPLETE``, ``REJECTED``, ``CANCELLED``,
     ``OPEN`` and the interim states. These six fields are all the strategy ever
-    reads of the broker's answer, and all it ever logs.
+    reads of the broker's answer, and all it ever logs. ``filled_known`` is
+    ours: false when the answer gave no filled quantity that is a whole
+    number of shares, so that the nought booked for it is not written down
+    as the broker's word that nothing filled (ADR-042).
     """
 
     order_id: str
@@ -107,6 +110,7 @@ class OrderStatus:
     pending_quantity: int
     average_price: float  # 0 until something filled
     status_message: str | None = None
+    filled_known: bool = True
 
     @property
     def terminal(self) -> bool:
@@ -234,14 +238,27 @@ class CallCounts:
 def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
     """Our ``OrderStatus`` from one entry of Kite's order history; nothing else is read."""
     message = row.get("status_message")
+    filled = row.get("filled_quantity")
     return OrderStatus(
         order_id=order_id,
         status=str(row.get("status") or "UNKNOWN").upper(),
-        filled_quantity=int(row.get("filled_quantity") or 0),
+        filled_quantity=int(filled or 0),  # what is booked, as it always was (ADR-019)
         pending_quantity=int(row.get("pending_quantity") or 0),
         average_price=float(row.get("average_price") or 0.0),
         status_message=str(message) if message else None,
+        filled_known=_is_share_count(filled),
     )
+
+
+def _is_share_count(value: Any) -> bool:
+    """Whether Kite's field is a whole number of shares, nought included; absent, null or a part of a share is not."""
+    if value is None or value == "":
+        return False
+    try:
+        _shares(value)
+    except (TypeError, ArithmeticError, ValueError):
+        return False
+    return True
 
 
 MAX_SHARES = 10**12  # no holding is a million million shares: a larger figure is not a quantity
@@ -379,20 +396,42 @@ class KiteBroker:
 
         Raises ``BrokerError`` when the 429 retries run out. ``read`` says the
         call changes nothing at the broker, so sending it twice is harmless.
+
+        A call that is no read may be tried again after an answer that does
+        not prove the first attempt was not taken: a rate limit told by its
+        message and not by a 4xx status (ADR-036). What a later attempt
+        raises then says nothing of the earlier one, so it leaves as a
+        ``BrokerError``, which ``refused`` never takes for a refusal
+        (ADR-042); and a later attempt that goes through is logged at ERROR.
         """
         counts = self._counts[kind]
         delay = 0.25
         rate_limited = 0
         lost = 0
         last: Exception | None = None
+        doubt = False  # an earlier attempt of a call that is no read may have been taken
         while rate_limited < self._max_retries:
             started = self._wait_turn(kind)
             counts.requests += 1
             try:
-                return fn(*args, **kwargs)
+                answer = fn(*args, **kwargs)
+                if doubt:
+                    logger.error(
+                        "A request that changes something at Kite went through on a later attempt, after an "
+                        "answer that does not prove the earlier attempt was not taken: Kite's order book says "
+                        "whether there are two"
+                    )
+                return answer
             except KiteException as exc:
                 if not _is_rate_limit(exc):
+                    if doubt:
+                        raise BrokerError(
+                            f"Kite answered a later attempt with an error ({type(exc).__name__}), after an answer "
+                            "that does not prove the earlier attempt was not taken: what became of it is not known"
+                        ) from exc
                     raise
+                if not read and not refused(exc):
+                    doubt = True
                 last = exc
                 rate_limited += 1
                 counts.rate_limited += 1
@@ -504,7 +543,7 @@ class KiteBroker:
     def order_status(self, order_id: str) -> OrderStatus:
         history = self.call("other", self._kite.order_history, order_id, read=True)
         if not history:  # not yet visible to the order book; the caller polls again
-            return OrderStatus(order_id, "UNKNOWN", 0, 0, 0.0)
+            return OrderStatus(order_id, "UNKNOWN", 0, 0, 0.0, filled_known=False)
         return _order_status_from(order_id, history[-1])
 
     def cancel_order(self, order_id: str) -> None:

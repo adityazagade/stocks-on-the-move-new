@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     reconcile_cash_tolerance: float = Field(
         100.0,
         ge=0,
+        allow_inf_nan=False,  # an infinite tolerance would let any shortfall through
         description=(
             "Rupees by which the broker's cash may differ from the ledger's before the comparison says so "
             "(ADR-042). Under RECONCILE=block_buys a shortfall beyond it holds back the run's buys."

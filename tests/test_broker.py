@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import traceback
 from dataclasses import fields as dataclass_fields
 from datetime import date
@@ -9,7 +10,14 @@ from typing import Any
 
 import pytest
 import requests.exceptions
-from kiteconnect.exceptions import DataException, GeneralException, NetworkException, TokenException
+from kiteconnect.exceptions import (
+    DataException,
+    GeneralException,
+    InputException,
+    NetworkException,
+    PermissionException,
+    TokenException,
+)
 
 from fakes import FakeBroker
 from stocks_on_the_move.broker import (
@@ -24,6 +32,7 @@ from stocks_on_the_move.broker import (
     OrderStatus,
     PaperBroker,
     Quote,
+    refused,
 )
 
 # Two rows with the keys of Zerodha's own sample of the holdings call (kiteconnect-mocks, holdings.json), and
@@ -624,15 +633,129 @@ def test_order_status_keeps_the_rejection_message_and_tolerates_missing_fields()
     kite.history["1"] = [{"status": "REJECTED", "status_message": "Insufficient funds", "average_price": None}]
     kite.history["2"] = [{"status": "open"}]
     b, _ = broker(kite)
-    assert b.order_status("1") == OrderStatus("1", "REJECTED", 0, 0, 0.0, "Insufficient funds")
-    assert b.order_status("2") == OrderStatus("2", "OPEN", 0, 0, 0.0, None)
+    # nought is booked for a quantity Kite did not give, and it is not taken for Kite's word (ADR-042)
+    assert b.order_status("1") == OrderStatus("1", "REJECTED", 0, 0, 0.0, "Insufficient funds", filled_known=False)
+    assert b.order_status("2") == OrderStatus("2", "OPEN", 0, 0, 0.0, None, filled_known=False)
+
+
+@pytest.mark.parametrize(
+    "given, booked, known",
+    [
+        (0, 0, True),
+        (7, 7, True),
+        ("7", 7, True),
+        (7.0, 7, True),
+        (None, 0, False),
+        ("", 0, False),
+        (0.5, 0, False),  # a part of a share: what is booked is what was always booked, and it is no nought of Kite's
+        (2.5, 2, False),
+        (-1, -1, False),
+        (float("nan"), None, False),
+        (True, 1, False),
+    ],
+)
+def test_a_filled_quantity_is_kites_word_only_when_it_is_a_whole_number_of_shares(given, booked, known):
+    kite = FakeKite()
+    kite.history["1"] = [{"status": "CANCELLED", "filled_quantity": given, "pending_quantity": 0}]
+    b, _ = broker(kite)
+    if booked is None:  # what could never be booked still is not: the read fails, as it did
+        with pytest.raises(ValueError):
+            b.order_status("1")
+        return
+    status = b.order_status("1")
+    assert (status.filled_quantity, status.filled_known) == (booked, known)
+
+
+def test_a_cancelled_order_with_no_filled_quantity_is_missing_the_field_and_not_the_shares():
+    kite = FakeKite()
+    kite.history["1"] = [{"status": "CANCELLED"}]
+    b, _ = broker(kite)
+    assert b.order_status("1") == OrderStatus("1", "CANCELLED", 0, 0, 0.0, None, filled_known=False)
 
 
 def test_order_status_with_no_history_yet_is_unknown_not_terminal():
     b, _ = broker(FakeKite())
     status = b.order_status("fresh")
-    assert status == OrderStatus("fresh", "UNKNOWN", 0, 0, 0.0)
+    assert status == OrderStatus("fresh", "UNKNOWN", 0, 0, 0.0, filled_known=False)
     assert not status.terminal
+
+
+# ── KiteBroker: a send that was tried again (ADR-042) ────────────────────
+class AnsweringKite(FakeKite):
+    """A client whose ``place_order`` and ``profile`` raise ``answers`` in turn, and then go through."""
+
+    def __init__(self, *answers: Exception):
+        super().__init__()
+        self.answers = list(answers)
+        self.attempts = 0
+
+    def _answer(self):
+        self.attempts += 1
+        if self.answers:
+            raise self.answers.pop(0)
+
+    def place_order(self, **kwargs):
+        self._answer()
+        return super().place_order(**kwargs)
+
+    def profile(self):
+        self._answer()
+        return super().profile()
+
+
+BUY_ONE = Order("TCS", "BUY", 1, "MARKET")
+TOLD_BY_ITS_WORDS = NetworkException("SECRET-MARKER gateway said 429", code=503)  # a rate limit by ADR-036's reading
+
+
+def test_a_send_tried_again_after_an_answer_that_proves_nothing_is_never_a_refusal():
+    kite = AnsweringKite(TOLD_BY_ITS_WORDS, PermissionException("SECRET-MARKER not allowed", code=403))
+    b, _ = broker(kite, interval=0.0)
+
+    with pytest.raises(BrokerError) as raised:
+        b.place_order(BUY_ONE)
+
+    # the 403 is the second attempt's; the first may have been taken, and a refusal would let a later run buy again
+    assert kite.attempts == 2 and not refused(raised.value)
+    assert isinstance(raised.value.__cause__, PermissionException) and refused(raised.value.__cause__)
+    assert "PermissionException" in str(raised.value) and "SECRET-MARKER" not in str(raised.value)
+
+
+def test_a_send_tried_again_after_a_429_by_its_status_is_refused_when_the_next_answer_is_a_4xx():
+    last = InputException("the order was at fault", code=400)
+    kite = AnsweringKite(NetworkException("Too many requests", code=429), GeneralException("slow down", code=429), last)
+    b, _ = broker(kite, retries=5, interval=0.0)
+
+    with pytest.raises(InputException) as raised:
+        b.place_order(BUY_ONE)
+
+    assert raised.value is last and refused(raised.value) and kite.attempts == 3  # every attempt was a 4xx
+
+
+def test_a_send_that_goes_through_after_an_answer_that_proves_nothing_is_said_at_error(caplog):
+    kite = AnsweringKite(TOLD_BY_ITS_WORDS)
+    b, _ = broker(kite, interval=0.0)
+
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
+        assert b.place_order(BUY_ONE) == "240912000001"
+
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(said) == 1 and "does not prove the earlier attempt was not taken" in said[0]
+    assert kite.attempts == 2 and "SECRET-MARKER" not in caplog.text
+
+
+def test_a_send_that_goes_through_after_a_429_by_its_status_says_nothing_at_error(caplog):
+    b, _ = broker(AnsweringKite(GeneralException("slow down", code=429)), interval=0.0)
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
+        assert b.place_order(BUY_ONE) == "240912000001"
+    assert [r for r in caplog.records if r.levelno == logging.ERROR] == []
+
+
+def test_a_read_tried_again_raises_what_kite_answered_as_it_came():
+    last = PermissionException("not allowed", code=403)
+    b, _ = broker(AnsweringKite(TOLD_BY_ITS_WORDS, last), interval=0.0)
+    with pytest.raises(PermissionException) as raised:
+        b.profile()
+    assert raised.value is last  # a read changes nothing at Kite: there is no earlier attempt to be in doubt about
 
 
 # ── KiteBroker: the account's holdings and funds (ADR-042) ───────────────

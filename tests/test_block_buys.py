@@ -8,9 +8,11 @@ account is ``FakeBroker``'s, never Kite's, and every name here is made up.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -33,9 +35,9 @@ from stocks_on_the_move import execution, pipeline, reconcile
 from stocks_on_the_move.artifacts import NoArtifacts, RunArtifacts
 from stocks_on_the_move.broker import BrokerError, Funds, refused
 from stocks_on_the_move.execution import ORDER_COLUMNS, OrderNotRecorded, safe_buy, safe_sell, write_orders
+from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import init_cash_balance, write_portfolio
 from stocks_on_the_move.pipeline import run
-from stocks_on_the_move.reconcile import unsettled_orders
 from stocks_on_the_move.universe import StaticUniverse
 from test_reconcile import DRIFTS, LISTED, LOG, NIFTY, A, bull_market, entry, held, read_table, todays_ledger
 
@@ -87,6 +89,9 @@ def test_the_setting_takes_block_buys_and_a_tolerance_that_is_not_below_nought(m
     assert make_settings(reconcile="block_buys", reconcile_cash_tolerance=0).reconcile_cash_tolerance == 0.0
     with pytest.raises(ValidationError, match="reconcile_cash_tolerance"):
         make_settings(reconcile_cash_tolerance=-0.01)
+    for endless in ("inf", "1e999", "nan", float("inf")):  # a tolerance without end would let any shortfall through
+        with pytest.raises(ValidationError, match="reconcile_cash_tolerance"):
+            make_settings(reconcile_cash_tolerance=endless)
     with pytest.raises(ValidationError, match="reconcile"):
         make_settings(reconcile="block")
 
@@ -118,6 +123,43 @@ def earlier_run(ctx, name: str, rows: list[dict], *, live: bool = True, plan: bo
 
 def order_row(status: str, filled: object = 0, **more) -> dict:
     return {"order_id": "X-1", "symbol": "ZZZ", "side": "BUY", "status": status, "filled_qty": filled} | more
+
+
+def unsettled_orders(ctx) -> int:
+    """The day's earlier orders as the comparison counts them, for the date the context's clock gives."""
+    return reconcile.unsettled_orders(ctx, ctx.now().date())
+
+
+def within(seconds: float, fn, *args):
+    """What ``fn`` returns, or a failure if it has not returned in ``seconds``: for a read that must never wait."""
+    got: list = []
+
+    def work() -> None:
+        try:
+            got.append((fn(*args), None))
+        except BaseException as exc:  # handed back to the test's own thread, and raised there
+            got.append((None, exc))
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    assert not worker.is_alive(), f"{fn.__name__} was still waiting after {seconds}s"
+    answer, error = got[0]
+    if error is not None:
+        raise error
+    return answer
+
+
+def a_pipe_at(path: Path):
+    """Put a pipe nobody writes to where ``path`` is; returns what lets a reader held by it go."""
+    path.unlink(missing_ok=True)
+    os.mkfifo(path)
+
+    def let_go() -> None:
+        with contextlib.suppress(OSError):  # an error when nobody was held by it
+            os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))  # a writer that comes and goes ends the read
+
+    return let_go
 
 
 def a_quantity_differs(ctx, broker, monkeypatch):
@@ -333,6 +375,7 @@ def scan(make_context):
         ([order_row("rejected", "0.000000")], 0),
         ([], 0),  # a table with its header and no row
         ([order_row("REFUSED"), order_row("PLACED"), order_row("COMPLETE", 3)], 2),
+        ([order_row("CANCELLED", None)], 1),  # the verdict gave no filled quantity: the row leaves it blank
     ],
 )
 def test_an_order_counts_unless_its_row_says_finally_that_nothing_filled(make_context, rows, expected):
@@ -394,7 +437,37 @@ def unreadable_tables():
     def no_permission(path: Path):
         path.chmod(0)
 
-    return [not_text, other_columns, nothing_in_it, a_quote_never_closed, a_directory, no_permission]
+    def the_status_named_twice(path: Path):
+        path.write_text("status,filled_qty,status\nREJECTED,0,REJECTED\n")  # which of the two is the order's?
+
+    def the_quantity_named_twice(path: Path):
+        path.write_text("status,filled_qty,filled_qty\nREJECTED,5,0\n")
+
+    def another_column_named_twice(path: Path):
+        path.write_text("symbol,status,filled_qty,symbol\nZZZ,REJECTED,0,ZZZ\n")
+
+    def a_link_to_a_table(path: Path):
+        good = path.with_name("elsewhere.csv")
+        path.rename(good)  # a table that reads, with nothing filled: what stands in its place is still a link
+        path.symlink_to(good)
+
+    def a_link_to_nothing(path: Path):
+        path.unlink()
+        path.symlink_to(path.with_name("gone.csv"))
+
+    return [
+        not_text,
+        other_columns,
+        nothing_in_it,
+        a_quote_never_closed,
+        a_directory,
+        no_permission,
+        the_status_named_twice,
+        the_quantity_named_twice,
+        another_column_named_twice,
+        a_link_to_a_table,
+        a_link_to_nothing,
+    ]
 
 
 @pytest.mark.parametrize("spoil", unreadable_tables(), ids=lambda f: f.__name__)
@@ -410,6 +483,72 @@ def test_a_table_that_cannot_be_read_counts_as_an_order(make_context, spoil):
     finally:
         if (run_dir / "orders.csv").is_file():
             (run_dir / "orders.csv").chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("X-1,ZZZ,BUY,REJECTED,0,1", 0),
+        ("X-1,ZZZ,BUY,REJECTED,0,1,7", 1),  # a cell too many: which cell is the quantity is a guess
+        ("X-1,ZZZ,BUY,REJECTED,0", 1),  # and a cell too few, though the two cells read here are there
+        ("X-1,ZZZ,BUY,REJECTED", 1),
+        ("REJECTED,0", 1),
+        ("X-1,ZZZ,BUY,REJECTED,0,1\nX-2,ZZZ,BUY,REJECTED,0", 1),
+    ],
+)
+def test_a_row_with_a_cell_too_many_or_too_few_counts_as_an_order(make_context, line, expected):
+    ctx = scan(make_context)
+    run_dir = earlier_run(ctx, "090000-live", [])
+    (run_dir / "orders.csv").write_text(f"order_id,symbol,side,status,filled_qty,polls\n{line}\n")
+    assert unsettled_orders(ctx) == expected
+
+
+@pytest.mark.parametrize("name", ["orders.csv", "run.json"])
+def test_a_pipe_where_a_runs_file_belongs_counts_as_an_order_and_is_never_waited_on(make_context, name):
+    ctx = scan(make_context)
+    run_dir = earlier_run(ctx, "090000-paper", [order_row("REJECTED")], live=name == "orders.csv")
+    assert unsettled_orders(ctx) == 0
+    let_go = a_pipe_at(run_dir / name)
+    try:
+        # as run.json it hides that the run was a paper one, and the table is then read; as orders.csv it is the table
+        assert within(5.0, unsettled_orders, ctx) == (1 if name == "orders.csv" else 0)
+        if name == "run.json":
+            (run_dir / "orders.csv").write_text("status,filled_qty\nPLACED,0\n")
+            assert within(5.0, unsettled_orders, ctx) == 1
+    finally:
+        let_go()
+
+
+def test_a_link_where_a_runs_settings_belong_is_not_followed(make_context):
+    ctx = scan(make_context)
+    run_dir = earlier_run(ctx, "090000-paper", [order_row("COMPLETE", 10)], live=False)
+    assert unsettled_orders(ctx) == 0  # a paper run's order
+    (run_dir / "run.json").rename(run_dir / "paper.json")
+    (run_dir / "run.json").symlink_to(run_dir / "paper.json")
+    assert unsettled_orders(ctx) == 1  # what the link points to says paper, and it is not what the run wrote
+
+
+def test_only_a_regular_file_is_read(tmp_path):
+    whole = tmp_path / "whole.txt"
+    whole.write_bytes(b"a,b\r\n1,2\r\n")
+    assert read_regular(whole) == "a,b\r\n1,2\r\n"  # as it is on the disk, line ends and all
+
+    with pytest.raises(FileNotFoundError):
+        read_regular(tmp_path / "absent.txt")
+    (tmp_path / "link").symlink_to(whole)
+    (tmp_path / "dangling").symlink_to(tmp_path / "absent.txt")
+    (tmp_path / "folder").mkdir()
+    let_go = a_pipe_at(tmp_path / "pipe")
+    try:
+        for name in ("link", "dangling", "folder", "pipe"):
+            with pytest.raises(OSError) as refused_it:
+                within(5.0, read_regular, tmp_path / name)
+            assert not isinstance(refused_it.value, FileNotFoundError), name  # there is something there
+    finally:
+        let_go()
+    (tmp_path / "binary").write_bytes(b"\xff\xfe")
+    with pytest.raises(UnicodeDecodeError):
+        read_regular(tmp_path / "binary")
 
 
 def test_a_run_directory_that_cannot_be_entered_counts_as_an_order(make_context):
@@ -567,6 +706,44 @@ def test_an_orders_table_that_cannot_be_read_holds_back_a_later_runs_buys(make_c
     assert error is None and its_row(first)["status"] == "REJECTED"
     (first.artifacts.path / "orders.csv").write_bytes(b"\xff\xfe\x00\x81")
     assert_held_back(make_context)
+
+
+@pytest.mark.parametrize("status", ["CANCELLED", "REJECTED"])
+def test_a_verdict_that_gives_no_filled_quantity_holds_back_a_later_runs_buys(make_context, caplog, status):
+    broker = bull_market(DRIFTS).script_fills("AAA", (status, None, 0.0))
+    with caplog.at_level(logging.INFO, logger=LOG):
+        first, error = first_run(make_context, broker)
+
+    # nothing is booked, as ever; but the row does not put down a nought that the broker never gave
+    assert error is None and read_table(first.settings.trades_ledger_file) == []
+    assert (its_row(first)["status"], its_row(first)["filled_qty"]) == (status, "")
+    assert (
+        f"The verdict on BUY AAA x18 ({status}) gave no filled quantity that is a whole number of shares: its row "
+        "leaves the quantity blank, and a later run today does not take it that nothing filled"
+    ) in caplog.text
+    assert_held_back(make_context)
+
+
+def test_a_run_that_crosses_midnight_keeps_the_evidence_of_the_day_it_started_on(make_context):
+    first, error = first_run(make_context, bull_market(DRIFTS))  # bought AAA and booked it, on the Wednesday
+    assert error is None and its_row(first)["status"] == "COMPLETE"
+    Path(first.settings.out_file).unlink()  # not promoted: the ledger's portfolio is still empty
+
+    def started_before_midnight(started, now):
+        broker = agreeing(bull_market(DRIFTS), {})
+        ctx = live_run(make_context, broker, {}, cut_off_pct=0.2, plan_only=True, now=lambda: now)
+        ctx.started = started
+        init_cash_balance(ctx)
+        return reconcile.report(ctx, reconcile.read_account(ctx), ctx.universe)
+
+    late = EVEN_WEEK_WEDNESDAY.replace(hour=23, minute=59)
+    after = late + timedelta(minutes=2)  # the comparison is made on the Thursday
+    assert started_before_midnight(late, after) == ("traded_today", "orders_today")
+    # a run that started on the Thursday has the fill in the holdings it reads: the Wednesday's orders are not its day's
+    assert started_before_midnight(after, after) == ()
+    # where nothing fixed a start, the date is read from the clock once, and both reads go by it
+    assert started_before_midnight(None, late) == ("traded_today", "orders_today")
+    assert started_before_midnight(None, after) == ()
 
 
 def assert_not_held_back(make_context, **overrides) -> None:

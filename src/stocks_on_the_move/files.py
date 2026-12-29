@@ -1,14 +1,36 @@
-"""A file replaced whole, or left as it was (ADR-042).
+"""A file replaced whole, or left as it was; and a file read only if it is one (ADR-042).
 
-The one helper here imports nothing of the strategy, so that what the run
-directory writes and what the universe saves can share it.
+Nothing here imports the strategy, so that what the run directory writes,
+what the universe saves and what a later run reads of an earlier one's can
+share it.
 """
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
+import stat
 from pathlib import Path
+
+
+def read_regular(path: Path) -> str:
+    """The text of the regular file at ``path``; an ``OSError`` for anything else that stands there (ADR-042).
+
+    Opened without following a link at ``path`` and without waiting, and
+    looked at before a byte is read. A link, a pipe, a directory and a
+    device are refused: what stands in a file's place is never read as the
+    file, and a pipe nobody writes to never holds the reader.
+    ``FileNotFoundError`` when nothing is there.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read().decode("utf-8")
+    finally:
+        os.close(fd)
 
 
 def write_atomically(path: Path, text: str, *, newline: str | None = None) -> None:

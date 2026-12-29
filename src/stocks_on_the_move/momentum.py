@@ -157,6 +157,7 @@ def main() -> None:
             # crosses midnight: every name is decided on candles before the same day (ADR-037)
             candles=CandleStore(broker, settings.cache_dir, today=started.date, refresh=settings.refresh_candles),
             now=ist_now,
+            started=started,
             paper=paper,
             artifacts=artifacts,
         )

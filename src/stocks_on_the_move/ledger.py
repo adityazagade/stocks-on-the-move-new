@@ -132,16 +132,17 @@ def init_cash_balance(ctx: RunContext) -> float:
     return ctx.portfolio.cash
 
 
-def read_booked_today(ctx: RunContext) -> dict[str, set[str]]:
+def read_booked_today(ctx: RunContext, on: date | None = None) -> dict[str, set[str]]:
     """The sides booked for each stock on the run's date, read now and kept nowhere.
 
     The ledger's rows of that date, then this run's; a plan writes no row
     and is counted all the same. The date is the run's, in IST, against the
     date each row's timestamp starts with. The comparison with the broker
     reads the day's trades through this (ADR-042), so that looking does not
-    fix the moment at which the run's own record is taken.
+    fix the moment at which the run's own record is taken; it names the
+    date, ``on``, the one the run started on.
     """
-    day = ctx.now().date().isoformat()
+    day = (on if on is not None else ctx.now().date()).isoformat()
     rows: list[dict[str, Any]] = []
     path = ctx.settings.trades_ledger_file
     if os.path.isfile(path):

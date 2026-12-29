@@ -342,6 +342,14 @@ def test_a_live_run_from_a_registered_address_goes_on(entry):
     assert entry.run_json()["egress"]["verdict"] == "match"
 
 
+def test_the_run_is_handed_the_moment_that_names_its_directory(entry):
+    """The comparison with the broker takes "today" from it, whatever the clock says by then (ADR-042)."""
+    seen: list[tuple] = []
+    entry.during_run = lambda ctx: seen.append((ctx.started, ctx.artifacts.path.parent.name))
+    momentum.main()
+    assert seen == [(WEDNESDAY, WEDNESDAY.date().isoformat())]
+
+
 def test_a_kill_run_stops_on_a_mismatch_and_goes_on_when_the_check_cannot_run(entry):
     entry.env.setenv("KITE_REGISTERED_IPS", "203.0.113.10")
     entry.env.setenv("KILL_SWITCH", "1")

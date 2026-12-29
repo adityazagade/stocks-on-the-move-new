@@ -279,7 +279,10 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
     broker made of the order. It becomes ``REFUSED``, a final verdict, when
     the broker answered the send with a 4xx status: the request was at fault
     and no order was taken. Any other error proves nothing, and the row
-    stays ``SENDING``. The error itself leaves as it came.
+    stays ``SENDING``. The error itself leaves as it came. A verdict that
+    gives no filled quantity that can be read leaves the row's quantity
+    blank: what is booked is what was always booked (ADR-019), and the row
+    does not say that nothing filled.
     """
     pf = ctx.portfolio
     limit = price if order_type == "LIMIT" else None
@@ -325,9 +328,18 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
     _update_orders(ctx, order, "PLACED")  # a crash mid-wait still leaves the order id
 
     status, polls, waited = await_fill(ctx, order_id)
+    if not status.filled_known and not ctx.paper:
+        logger.error(
+            "The verdict on %s %s x%d (%s) gave no filled quantity that is a whole number of shares: its row "
+            "leaves the quantity blank, and a later run today does not take it that nothing filled",
+            side,
+            sym,
+            qty,
+            status.status,
+        )
     row.update(
         status=status.status,
-        filled_qty=status.filled_quantity,
+        filled_qty=status.filled_quantity if status.filled_known else None,  # blank: never a nought nobody gave
         average_price=status.average_price,
         status_message=status.status_message,
         polls=polls,

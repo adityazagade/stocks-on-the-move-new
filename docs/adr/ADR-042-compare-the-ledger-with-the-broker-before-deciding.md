@@ -829,6 +829,39 @@ decides what becomes of what was built.
      `main` makes it, and the two tests that sent a live order
      without a run directory were given one.
 
+   The reviewer's findings on that commit, corrected in the next
+   (2026-12-29):
+   - **`REFUSED` only where every attempt of the send was answered
+     with a 4xx.** A send is tried again after a rate limit, and a
+     rate limit is told by its message as well as by its status
+     (ADR-036), so the attempt before may have been taken. An error
+     of a later attempt then leaves as a `BrokerError`, the row
+     stays `SENDING` and the run ends `failed:BrokerError`; a later
+     attempt that goes through is logged at ERROR. Whether a send is
+     tried again at all after such an answer is ADR-036's rule, and
+     ADR-049 proposes the change to it.
+   - **A verdict with no filled quantity leaves the row's quantity
+     blank.** Absent, null or not a whole number of shares: what is
+     booked is what ADR-019 always booked, the run logs an ERROR,
+     and a later run that day does not take it that nothing filled.
+     An order the order book does not show yet reads the same.
+   - **What is read of an earlier run is a regular file**, opened
+     without following a link and without waiting. A link or a pipe
+     where `orders.csv` belongs is a table that cannot be read, and
+     where `run.json` belongs a run that could send. A table that
+     names a column twice cannot be read, and a row with a cell too
+     many or too few is an order that may have filled.
+   - **"Today" is the date the run started on**, the one that names
+     its directory. `main` hands it to the context, and the
+     comparison reads the day's trades and the day's orders by it,
+     so a run that crosses midnight keeps its day's evidence. Where
+     nothing fixed a start the date is read from the clock once.
+   - **`RECONCILE_CASH_TOLERANCE` is a finite number.**
+
+   The reviewer also found that the last line a failed run logs
+   carries the text of Kite's error, as it has since ADR-015. That
+   is not this ADR's to change, and ADR-050 proposes it.
+
 ## Notes
 
 What we do not know, and the owner's own account settles (steps 5 and

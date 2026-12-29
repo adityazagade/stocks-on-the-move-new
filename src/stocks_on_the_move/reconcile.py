@@ -42,18 +42,21 @@ comparison, so that looking changes no decision.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import os
 import stat
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
 from stocks_on_the_move.broker import Funds, Holding
 from stocks_on_the_move.context import RunContext
+from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import read_booked_today
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import Listing, UniverseSource, base_symbol, series_of
@@ -277,10 +280,11 @@ def _sent_orders(run_dir: Path) -> bool:
 
     A kill-switch run is named alike whether it sold in the account or on
     paper, so the directory's name does not say. A ``run.json`` that cannot
-    be read, or does not say, counts as a run that could.
+    be read, or does not say, counts as a run that could; so does one that
+    is no regular file, which is never opened to be waited on.
     """
     try:
-        settings = json.loads((run_dir / "run.json").read_text())["settings"]
+        settings = json.loads(read_regular(run_dir / "run.json"))["settings"]
         live, plan = settings["ALLOW_KITE_EXECUTION"], settings["PLAN_ONLY"]
     except Exception:
         return True
@@ -293,8 +297,12 @@ def _nothing_filled(row: Mapping[str, Any]) -> bool:
     """Whether an order's row says finally that nothing filled: a final status, and a filled quantity of nought.
 
     The quantity is read exactly, never through a float, which would make
-    nought of ``1e-400``. One that is no number says nothing.
+    nought of ``1e-400``. One that is no number says nothing, and nor does
+    a row with a cell too many or too few: which cell is which is then a
+    guess.
     """
+    if None in row or any(cell is None for cell in row.values()):
+        return False
     try:
         unfilled = Decimal(str(row.get("filled_qty")).strip()) == 0
     except ArithmeticError:
@@ -307,36 +315,37 @@ def _may_have_filled(run_dir: Path) -> int:
 
     No table is no order: a live run sends none without its row. A row with
     no final verdict may have filled, and one that filled may not have been
-    booked.
+    booked. A table that cannot be read is one that is no regular file (a
+    link, a pipe), is not text, has no header, names a column twice or
+    lacks the two columns read here.
     """
-    path = run_dir / "orders.csv"
     try:
-        path.stat()
+        text = read_regular(run_dir / "orders.csv")
     except FileNotFoundError:
         return 0
-    except OSError:
+    except Exception:
         return 1
     try:
-        with path.open(newline="") as f:
-            reader = csv.DictReader(f, strict=True)
-            if reader.fieldnames is None or not {"status", "filled_qty"} <= set(reader.fieldnames):
-                return 1
-            return sum(1 for row in reader if not _nothing_filled(row))
+        reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+        names = reader.fieldnames
+        if names is None or len(set(names)) != len(names) or not {"status", "filled_qty"} <= set(names):
+            return 1
+        return sum(1 for row in reader if not _nothing_filled(row))
     except Exception:
         return 1
 
 
-def unsettled_orders(ctx: RunContext) -> int:
-    """The orders of the day's earlier live runs that may have changed the account (ADR-042).
+def unsettled_orders(ctx: RunContext, day: date) -> int:
+    """The orders of the earlier live runs of ``day`` that may have changed the account (ADR-042).
 
     Read from the ``orders.csv`` each run left in its own directory under
-    the run date's, this run's own left out. A fill of today is not in the
+    that date's, this run's own left out. A fill of today is not in the
     holdings until the next trading day, so the comparison cannot see what
     such an order did. A paper run's orders and a plan's count for nothing,
     and so does an order of the day before. What cannot be looked at counts
     as one order: the directory of the day, an entry in it, or a run's table.
     """
-    day_dir = Path(ctx.settings.runs_dir) / ctx.now().date().isoformat()
+    day_dir = Path(ctx.settings.runs_dir) / day.isoformat()
     try:
         names = sorted(os.listdir(day_dir))
         own = None if ctx.artifacts.path is None else ctx.artifacts.path.resolve()
@@ -450,7 +459,9 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
     counts: dict[str, int | None] = dict.fromkeys(
         ("holdings_compared", "holdings_with_t1", "holdings_differ", "holdings_traded_today", "broker_only")
     )
-    booked = read_booked_today(ctx)
+    # "today" is the date the run started on, taken once: a run that crosses midnight keeps its day's evidence
+    day = (ctx.started or ctx.now()).date()
+    booked = read_booked_today(ctx, day)
     not_compared: list[str] = []
     if account.holdings is not None:
         result = compare(pf.positions, account.holdings, listings, booked)
@@ -492,7 +503,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
             len(booked),
             ", ".join(not_compared) or "none",
         )
-    unsettled = unsettled_orders(ctx)
+    unsettled = unsettled_orders(ctx, day)
     if unsettled:
         warned = True
         causes.append("orders_today")

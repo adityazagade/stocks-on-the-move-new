@@ -128,8 +128,15 @@ class Portfolio:
 class RunContext:
     """Everything a run needs, assembled once by ``main()`` (ADR-008).
 
-    ``paper`` only labels the trade log lines; paper mode itself is the choice
-    of a ``PaperBroker`` as ``broker``. ``universe`` supplies the base symbols
+    ``paper`` is the run's word that no order leaves: ``main`` sets it with
+    the choice of a ``PaperBroker`` as ``broker``. It labels the trade log
+    lines, and it is what excuses an order from needing its row in
+    ``orders.csv`` before it is sent (ADR-042); a context that does not say
+    paper needs the row. ``started`` is the moment ``main`` took as the
+    run's start, the one that names its directory: the comparison with the
+    broker takes "today" from it, so that a run which crosses midnight keeps
+    the date it started on. ``None`` where nothing fixed one, and the date
+    is then read from ``now``. ``universe`` supplies the base symbols
     the strategy may hold; ``None`` means the NSE archives with their last-good
     copy (ADR-020), per settings.
     ``artifacts`` receives every table the run writes (ADR-006); the default
@@ -147,6 +154,7 @@ class RunContext:
     broker: Broker
     candles: CandleSource
     now: Callable[[], datetime] = ist_now
+    started: datetime | None = None
     paper: bool = False
     portfolio: Portfolio = field(default_factory=Portfolio)
     tokens: dict[str, int] = field(default_factory=dict)  # "EXCH:SYMBOL" -> instrument_token
