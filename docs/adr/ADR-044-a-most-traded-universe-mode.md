@@ -116,10 +116,10 @@ wherever a `StrategyParams` is built, `--set` included.
   A session on which the name has no candle is not one of the 126 and is
   not counted as a zero. `Snapshot` gains it as `median_turnover`.
 - **There is a figure only when** the snapshot has 126 candles and their
-  median is a finite number above zero. Otherwise there is none. A
-  snapshot sees the 203 calendar days before the run, which held 132 to
-  144 sessions over 2010-2026, so a name with a figure missed at most 18
-  of them.
+  median is a finite number above zero. Otherwise there is none. With
+  the lookbacks as they are a snapshot sees the 203 calendar days before
+  the run. They held 132 to 144 sessions over 2010-2026, so a name with a
+  figure missed at most 18 of them.
 - **`turnover_rank`** places the names of the list that have a figure,
   1 for the highest. Equal figures go by symbol, in alphabetical order.
   A holding that is not on the list takes no place.
@@ -127,7 +127,14 @@ wherever a `StrategyParams` is built, `--set` included.
   off. Only the mode reads them.
 
 126 is a constant of the strategy, `turnover_lookback`, beside the gap
-filter's 90. The candles a snapshot needs stay at 127.
+filter's 90.
+
+**The candles a snapshot needs** stay at 127 with the lookbacks as they
+are. A backtest can shorten those: `--set lookback_long=90` asks for 100
+candles and reads 176 calendar days, which held at most 125 sessions
+over 2010-2026, so no name would have a figure and every ranking would be
+empty. With the mode on, `history_days` is therefore never under
+`turnover_lookback`. With it off, `history_days` is what it is today.
 
 ### The buyable set and the ranking
 
@@ -160,11 +167,14 @@ terms.
   the ranking, and never more than 1.
 - **The usual exits judge it** at that percentile: `rank_cutoff`,
   `below_ma100`, `gap` and `trailing_stop`.
-- **It is never increased.** The size rebalance skips an increase of any
-  holding outside the buyable set, whether it is kept or not, as
-  `SKIP:disqualified:turnover` or `SKIP:disqualified:price`. A decrease
-  goes. Today's rule, which refuses an increase only to a name the
-  ranking marks as disqualified, would let it through.
+- **It is never increased.** With the mode on, the size rebalance skips
+  an increase of every holding that is not in the ranking, kept or not,
+  as `SKIP:disqualified:<reason>`. The reason is the one `universe.csv`
+  gives the name: `turnover` or `price` for a kept one, `history` for one
+  with too few candles for a score. It is `not_in_universe` for a holding
+  that is not on the list. A decrease goes. Today's rule, which refuses
+  an increase only to a name the ranking marks as disqualified, would let
+  all of these through.
 - **A withdrawal sells it at its place.** Step 8 sells the worst
   percentile first, a kept holding by its own percentile, and before a
   ranked one that has the same. A holding with no place at all goes
@@ -176,12 +186,21 @@ A holding on the list with a score, and with a `turnover_rank` beyond
 What a run says of a holding today it still says, and first: a snapshot
 that failed is `unranked:error:<type>`, a short history
 `unranked:history`, no score `unranked:insufficient_data`, and a name
-that is not on the list is judged as now. A name with a score has at
-least 127 candles in the same window, so it lacks a figure only when its
-median is not a number above zero.
+that is not on the list is judged as now. A name with a score has the
+candles for a figure, so it lacks one only when its median is not a
+number above zero.
 
-**An empty ranking still sells nothing.** The guard of step 7 reads the
-ranking alone, and kept holdings do not fill it.
+**An empty ranking** is one with no name in it, however many holdings are
+outside the set. Each step then does what it does today, but for one:
+
+- step 7 judges no holding and forms no exit;
+- step 8 still raises cash for a withdrawal, every holding being one with
+  no place;
+- step 9 still decreases, and with the mode on it increases nothing;
+- step 11 buys nothing.
+
+A kept holding's percentile has nothing to be a share of. It is blank in
+`ranking.csv`.
 
 ### What the tables say
 
@@ -219,10 +238,10 @@ exchange that can be most of it. It is read as a `PLAN_ONLY=1` run first.
 
 ### Positive
 
-- The cut-off is never wider than a fifth of the count, and it hardly
-  moves: 480 to 500 names were ranked on every run date of the replays
-  over 2016-2026, 469 to 495 over 2011-2015. They are names an order of the
-  owner's size can trade: on 2026-12-23 the 500th traded Rs 21.8 crore a
+- The cut-off is never wider than `CUT_OFF_PCT` of the count, 100 names
+  of 500 at the default, and it hardly moves: 480 to 500 names were
+  ranked on every run date of the replays over 2016-2026, 469 to 495 over
+  2011-2015. They are names an order of the owner's size can trade: on 2026-12-23 the 500th traded Rs 21.8 crore a
   day, the 750th Rs 9.8 crore, the 1,000th Rs 4.8 crore.
 - Under today's rules the replay's cost over 2016-2026 is 3.9% of a
   Rs 1 lakh account a year in place of 7.4%, and its worst fall 34% in
@@ -363,16 +382,23 @@ What the outside engine did.
      one under the floor is kept; one past the buffer is sold as
      `unranked:turnover`; a failed snapshot, a short history and a name
      off the list keep their reasons;
-   - neither kind is increased, and both are decreased; the same with an
-     empty ranking, in which nothing is sold either;
+   - neither kind is increased, and both are decreased; nor is a holding
+     with exactly 126 candles, which has a turnover figure and an ATR size
+     and no score;
+   - with an empty ranking no exit is formed, a withdrawal is raised, a
+     decrease goes, no holding is increased and nothing is bought;
    - a withdrawal sells in the order of the percentiles;
+   - with `--set lookback_long=90` and the mode on, names have figures;
+     with the mode off, `history_days` is 100 as it was;
    - a hold rank below the count is refused from the environment and from
      `--set`, and one left at 0 follows a count given with `--set`.
 3. **Docs**, one commit: `ONBOARDING.md` sections 1, 3 and 4.
 4. **Validation, before Implemented.** All of it runs without the owner's
    account.
    - The suite, `uv run ty check` and the hooks are green. A replay with
-     the mode off writes the same files as the commit before step 1.
+     the mode off writes the files the commit before step 1 wrote, byte
+     for byte, on either source. `params.json` alone may differ, by the
+     new parameters and settings and nothing else.
    - **Beside the outside engine**, over the Kite candles of the research
      kit and at least three years of run dates, with the engine's two
      faults corrected, its indicators over each name's own candles, and
@@ -382,11 +408,17 @@ What the outside engine did.
      candles hold survivors only: the comparison is of mechanics, and no
      return is read from it.
    - **Over the store of NSE's files**, 2016-2026, a separate program
-     reads the printed candles and works out, for each run date, the
-     turnover ranks, the buyable set and the kept holdings. They are the
-     run's. Every new position was in the set. No increase went to a
-     holding outside it. Every `unranked:turnover` sale was of a holding
-     beyond the hold rank or without a figure.
+     rebuilds each run date's candles from the store's tables, on that
+     date's share basis: the printed candles, the links up to the date and
+     the factors in force on it. An earlier price carries every factor and
+     an earlier volume the count factors alone, as a replay reads them.
+     From those it works out the turnover ranks, the buyable set and the
+     kept holdings, and they are the run's. Every new position was in the
+     set. No increase went to a holding outside the ranking. Every
+     `unranked:turnover` sale was of a holding beyond the hold rank or
+     without a figure. A replay keeps no ranking tables, so the check runs
+     it with a recorder that captures them. The recorder is the check's
+     and not the package's.
    - The figures of that replay, the mode on and off, are recorded in
      Implementation Status with their summary's note. No level of them is
      a condition: the store pays for rights and demergers, writes down
@@ -425,8 +457,9 @@ Proposed; nothing implemented.
 the outside engine and found two places where it was not this ADR.
 
 1. Its size rebalance added to a holding outside the buyable set. The
-   draft said that such a holding is never topped up. Over 2016-2026 it
-   did so 30 to 38 times in a replay of the 500, by the row.
+   draft said that such a holding is never topped up. In a replay of the
+   500 over 2016-2026 it tried to 30 to 38 times, by the row, and filled
+   26 to 38 of them, each a mean of five weekdays.
 2. Its turnover carried a missing session as a zero, over the calendar's
    126 sessions. The repository's snapshot has only the name's own
    candles.
@@ -447,8 +480,8 @@ What moved, in the first draft's figures for the 500 on NSE's files:
 | 2011-2015, 0.002 | 7.1% / 11.0% (-33%) | 6.2% / 10.8% (-33%) |
 
 The rebalance is what moved them; the definition of turnover moved none
-of these by more than 0.1. ADR-043's two rows with the rebalance every
-twelve days come from the same engine and are for that ADR to redo.
+of these by as much as 0.15 points. ADR-043's two rows with the rebalance
+every twelve days come from the same engine and are for that ADR to redo.
 
 **Price times volume across a split.** The figure is right only if a
 source restates its volumes with its prices. The store of NSE's files
