@@ -12,7 +12,9 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
 *Stocks on the Move*. Once a week it:
 
 1. checks whether the market is in a bull regime (NIFTY 50 above its 200-day moving average),
-2. ranks the NIFTY 500 by a momentum score,
+2. ranks the NIFTY 500 by a momentum score, or every NSE equity with
+   `USE_FULL_NIFTY_UNIVERSE=1`; `UNIVERSE_MOST_TRADED=500` narrows either
+   to its 500 most traded names (ADR-044; off by default),
 3. sells holdings that fell out of the top of the ranking, dropped below their
    100-day moving average, or hit a trailing stop,
 4. every second week (twelve or more days since the last time), resizes what
@@ -205,10 +207,10 @@ behind each step.
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
 | 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up, and exits and decreases go (ADR-042; section 4) |
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
-| 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; writes `universe.csv` and `ranking.csv`; see section 4 |
-| 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034) |
-| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first; each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
+| 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
+| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
+| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, so is one of any holding the ranking does not hold: `SKIP:disqualified:turnover`, `:price`, `:history` or whatever keeps it out (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `safe_buy` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
@@ -261,18 +263,41 @@ divides the whole scoreable universe, not the names that happened to pass the
 filters, so its width no longer moves with market breadth — and the same
 percentage covers many more names than it used to.
 
+**The most-traded names** (ADR-044) are a question between the two, asked
+only with `UNIVERSE_MOST_TRADED` above 0. A name's turnover is the median of
+close times volume over its own last 126 candles, and `turnover_rank` is its
+place by it among the names of the list. Both are the last two columns of
+`universe.csv` on every run, the mode on or off. With it on, a name with a
+score is ranked only when its place is within the count and its last close
+is at least `UNIVERSE_MIN_PRICE` (default Rs 10). Any other reads `excluded`,
+`turnover` or `price`, and takes no place, so `CUT_OFF_PCT` divides the
+names that are left: a fifth of 500 is 100. A name with fewer than 126
+candles, or a median that is not above zero, has no turnover and no place.
+
+A holding that has left those names is **kept** while its place is within
+`UNIVERSE_HOLD_RANK`, by default one and a half times the count, and so is
+one whose close has fallen under the floor. It is not in the ranking or its
+count. `ranking.csv` lists it after the ranked names, with its score, the
+percentile that score would have and no rank. The run's log has one line
+with the size of the set, the turnover of its last name and the holdings
+kept outside it.
+
 Every instrument's verdict — `ranked`, `disqualified` or `excluded`, with the
 rule that stopped it (`history`, `non_compliant`, `price_band`, `below_ma100`,
-`volume`, `atr_pct`, `gap`, `insufficient_data`, `error:<type>`) and every metric measured whatever
-failed — is a row in the run's `universe.csv` (ADR-006), so a symbol
-disappearing from the ranking is a file open, not a re-run at DEBUG.
+`volume`, `atr_pct`, `gap`, `insufficient_data`, `error:<type>`, `turnover`,
+`price`) and every metric measured whatever failed — is a row in the run's
+`universe.csv` (ADR-006), so a symbol disappearing from the ranking is a file
+open, not a re-run at DEBUG.
 
 ### Exit rules (step 7)
 
 A holding is sold when any of these hold:
 
 - it is not in the ranking at all — there was no score to place it by, or it
-  left the index; `exits.csv` says which as `unranked:<reason>` (ADR-025),
+  left the index; `exits.csv` says which as `unranked:<reason>` (ADR-025).
+  With `UNIVERSE_MOST_TRADED` set, one whose place by turnover is beyond
+  the hold rank is `unranked:turnover`; one within it is judged by the
+  rules below at its own percentile (ADR-044),
 - its percentile rank is worse than `CUT_OFF_PCT` (default top 20 %), over
   whatever `rank_scope` put in the list,
 - its close is at or below its 100-day moving average,
@@ -351,6 +376,16 @@ derived value a rule needs. `evaluate`, `rank`, `exit_check`, `trailing_stop`,
 `size` and `regime` in `rules.py` take a snapshot and a `StrategyParams` and
 nothing else, which is what lets a backtest call them. Do not give a rule the
 context, the broker or the settings back.
+
+**The most-traded rule narrows the ranking; it is not an entry filter**
+(ADR-044). `most_traded` takes a name out before `rank` sees it. The same
+test inside `disqualification()` would leave every illiquid name in the
+ranking and the cut-off as wide as the exchange. What the rank step finds
+of the holdings the ranking does not hold goes to `ctx.unplaced`, and steps
+7, 8 and 9 read it there. Step 9 works out for itself which holdings those
+are and increases none of them, so do not give it a list to trust. The
+turnover can cost a name its place, and must never fail its snapshot: a
+failed snapshot sells the holding.
 
 **Instrument tokens come from one `instruments()` download per run.**
 `token_of` is a lookup in `ctx.tokens` with a single fallback scan, and

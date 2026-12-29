@@ -460,6 +460,7 @@ What was built:
   hold its reason and, for a kept one, its percentile. The rank step puts
   those on the run's context, where steps 7, 8 and 9 read them. With the
   mode off there are none and every step decides as it did.
+- **Step 3, the docs** (2026-12-29). `ONBOARDING.md` sections 1, 3 and 4.
 
 ## References
 
