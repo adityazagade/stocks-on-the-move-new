@@ -52,13 +52,41 @@ def ltp_map(broker: Broker, syms: Iterable[str]) -> dict[str, float]:
     return {key.split(":", 1)[1]: price for key, price in data.items() if ":" in key}
 
 
-def live_value(ctx: RunContext) -> float:
-    """Mark-to-market portfolio value using LTP (batched)."""
+def live_value(ctx: RunContext, *, last_close: bool = False) -> float:
+    """Mark-to-market portfolio value using LTP (batched).
+
+    ``last_close`` is for the valuations from step 9 on, by when the rank
+    step has read every holding's candles (ADR-042): a holding the broker
+    gave no quote for is valued at the last close in its snapshot, and not
+    at nothing, which shrank the account and every size cut from it. A
+    quote that came back stands, nought included. Without ``last_close``,
+    or with no close to go by, such a holding counts for nothing.
+    """
     pf = ctx.portfolio.positions
     if not pf:
         return 0.0
     prices = ltp_map(ctx.broker, pf.keys())
+    if last_close:
+        for sym in pf:
+            if sym not in prices:
+                prices[sym] = _last_close_for(ctx, sym)
     return float(sum(pf[s] * prices.get(s, 0.0) for s in pf))
+
+
+def _last_close_for(ctx: RunContext, sym: str) -> float:
+    """What a holding without a quote is valued at: its snapshot's last close, or nothing; said once a run."""
+    snap = ctx.snapshots.get(sym)
+    close = snap.last if snap is not None else math.nan
+    usable = math.isfinite(close) and close > 0
+    seen = ctx.portfolio.unpriced
+    if sym not in seen:
+        seen[sym] = close if usable else None
+        if usable:
+            logger.warning("No live price for %s: valued at its last close, %.2f", sym, close)
+        else:
+            logger.warning("No live price for %s and no close to value it at: it counts for nothing", sym)
+        ctx.artifacts.record(unpriced=dict(sorted(seen.items())))
+    return close if usable else 0.0
 
 
 def gross_cost_for_buy(settings: Settings, price: float, qty: int) -> float:

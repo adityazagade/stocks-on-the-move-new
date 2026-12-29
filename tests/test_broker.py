@@ -124,7 +124,14 @@ class FakeKite:
     def ltp(self, keys):
         self._maybe_429()
         self.calls.append(("ltp", keys))
-        return {"NSE:TCS": {"instrument_token": 1, "last_price": 3500.5}, "NSE:BAD": {"last_price": "n/a"}}
+        return {
+            "NSE:TCS": {"instrument_token": 1, "last_price": 3500.5},
+            "NSE:BAD": {"last_price": "n/a"},
+            "NSE:HALTED": {"instrument_token": 3, "last_price": 0},  # not trading: Kite answers nought
+            "NSE:NOLAST": {"instrument_token": 4},
+            "NSE:NOTANUMBER": {"instrument_token": 5, "last_price": float("nan")},
+            "NSE:BELOW": {"instrument_token": 6, "last_price": -1.5},
+        }
 
     def quote(self, keys):
         return {
@@ -133,6 +140,10 @@ class FakeKite:
                 "depth": {"buy": [{"price": 9.9, "quantity": 5}], "sell": [{"price": 10.1, "quantity": 5}]},
             },
             "NSE:EMPTY": {"last_price": 5.0, "depth": {"buy": [], "sell": []}},
+            "NSE:HALTED-BE": {
+                "last_price": 0,
+                "depth": {"buy": [{"price": 7.4, "quantity": 5}], "sell": [{"price": 7.6, "quantity": 5}]},
+            },
         }
 
     def historical_data(self, token, from_date, to_date, interval, continuous=False, oi=False):
@@ -508,6 +519,19 @@ def test_ltp_skips_unparseable_prices():
     b, _ = broker(FakeKite())
     assert b.ltp(["NSE:TCS", "NSE:BAD"]) == {"NSE:TCS": 3500.5}
     assert b.ltp([]) == {}
+
+
+def test_a_last_price_of_nought_or_none_at_all_is_no_quote():
+    """ADR-042: what counts as no price is the broker's to say, and Kite says nought for a name not trading."""
+    b, _ = broker(FakeKite())
+    keys = ["NSE:TCS", "NSE:HALTED", "NSE:NOLAST", "NSE:NOTANUMBER", "NSE:BELOW"]
+    assert b.ltp(keys) == {"NSE:TCS": 3500.5}
+    assert PaperBroker(b).ltp(keys) == {"NSE:TCS": 3500.5}  # a paper run and a plan read through the same call
+
+
+def test_a_quote_with_depth_is_left_as_it_is_and_still_carries_a_bid_and_an_ask_beside_a_last_price_of_nought():
+    b, _ = broker(FakeKite())
+    assert b.quote(["NSE:HALTED-BE"])["NSE:HALTED-BE"] == Quote(last_price=0.0, best_bid=7.4, best_ask=7.6)
 
 
 def test_quote_reads_top_of_book_and_tolerates_an_empty_book():

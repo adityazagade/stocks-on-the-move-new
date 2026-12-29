@@ -100,6 +100,8 @@ class Portfolio:
     refusals: dict[TradeIntent, str] = field(default_factory=dict)  # why an intent was not sent at all (ADR-034)
     # the sides booked for each stock on the run's date, the ledger's rows and this run's; None until asked (ADR-040)
     booked_today: dict[str, set[str]] | None = None
+    # holdings the broker gave no quote for, and the last close each was valued at; None with no close (ADR-042)
+    unpriced: dict[str, float | None] = field(default_factory=dict)
 
     def apply(self, fill: Fill, cash_delta: float, *, exit: bool = False) -> None:
         """The one place a position changes (ADR-022): by what filled, never by what was asked.

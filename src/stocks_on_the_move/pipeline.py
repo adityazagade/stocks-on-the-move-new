@@ -352,7 +352,7 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
         save_state(s.state_file, {**state, "last_resize_date": today.isoformat()})
     gather_snapshots(ctx, ())
 
-    account_equity = pf.cash + live_value(ctx)
+    account_equity = pf.cash + live_value(ctx, last_close=True)  # a holding without a quote at its last close (ADR-042)
 
     rows: dict[str, dict[str, Any]] = {}
     sells: list[TradeIntent] = []
@@ -536,7 +536,7 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
             fill = trade(ctx, intent)  # the position is what filled, not what was asked (ADR-019)
             row["decision"] = outcome_for(ctx, intent, fill)
             if filled_qty(fill):
-                account_equity = pf.cash + live_value(ctx)  # update for subsequent picks
+                account_equity = pf.cash + live_value(ctx, last_close=True)  # update for subsequent picks
                 row["cash_after"] = pf.cash
     else:
         logger.info("No new buys – bear regime or no cash.")
@@ -664,7 +664,7 @@ def run(ctx: RunContext) -> None:
 
     # 10) Cash left after re-sizing
     cash_left = pf.cash
-    account_equity = cash_left + live_value(ctx)
+    account_equity = cash_left + live_value(ctx, last_close=True)
     logger.info(
         "After resize → Equity: %.0f  | Cash: %.0f  | Positions: %d", account_equity, cash_left, len(pf.positions)
     )
@@ -674,7 +674,8 @@ def run(ctx: RunContext) -> None:
 
     # 12) Write next portfolio snapshot
     _write_snapshot(ctx)
-    equity_after = pf.cash + live_value(ctx)
+    equity_after = pf.cash + live_value(ctx, last_close=True)
+    art.record(unpriced=dict(sorted(pf.unpriced.items())))  # the holdings no quote came back for, if any (ADR-042)
     logger.info(
         "Done. Final → Equity: %.0f  | Cash: %.0f  | Holdings: %d",
         equity_after,

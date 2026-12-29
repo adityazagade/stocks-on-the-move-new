@@ -726,6 +726,23 @@ What was built, step by step:
 
    The reviewer's reading of the first commit brought the two on
    the day's trades.
+4. **The unpriced holding** (2026-12-29). `KiteBroker`'s last-price
+   call gives no quote for a last price that is not above nought.
+   From step 9 on, `live_value` values a holding no quote came back
+   for at the last close in its snapshot. What the build settled:
+   - **"No quote" is a symbol the broker's answer does not have.** A
+     quote of nought that came back stands, which is how a replay's
+     write-down is left alone.
+   - **Kite's last price is no quote when it is nought, missing,
+     below nought or not a number.**
+   - **The WARNING is logged once a run for each such holding**, and
+     `run.json` has `unpriced`: each name and the close it was
+     valued at, empty where it had none. A run that reached step 12
+     with every quote has it empty; a kill-switch run and a run that
+     ended early do not have it.
+   - **Four valuations use it**: step 9's, step 10's, the one after
+     each purchase at step 11 and step 12's closing equity. Step 3's
+     opening figure is computed as before.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

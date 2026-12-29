@@ -422,15 +422,23 @@ class KiteBroker:
         return self._instruments[exchange]
 
     def ltp(self, keys: Iterable[str]) -> dict[str, float]:
+        """The last price of every key Kite priced. A last price of zero, or none, is no quote (ADR-042).
+
+        Kite answers so for a name that is not trading. Every reader takes a
+        missing quote and nought alike, but one: the run's valuations, which
+        fall back on a holding's last close only where no quote came back.
+        """
         keys = list(keys)
         if not keys:
             return {}
         out: dict[str, float] = {}
         for key, val in self.call("quotes", self._kite.ltp, keys, read=True).items():
             try:
-                out[key] = float(val.get("last_price", 0.0))
+                price = float(val.get("last_price", 0.0))
             except (AttributeError, TypeError, ValueError):
                 continue
+            if price > 0 and math.isfinite(price):
+                out[key] = price
         return out
 
     def quote(self, keys: Iterable[str]) -> dict[str, Quote]:
