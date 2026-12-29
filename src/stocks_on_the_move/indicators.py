@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from stocks_on_the_move.broker import describe
 from stocks_on_the_move.params import StrategyParams
 
 
@@ -82,7 +83,7 @@ def _max_gap(closes: pd.Series, lookback: int) -> float:
 
 
 class SnapshotError(RuntimeError):
-    """A snapshot could not be built; ``str(exc)`` is ``"<Type>: <message>"`` of the cause."""
+    """A snapshot could not be built; ``str(exc)`` is the description the snapshot keeps of the cause (ADR-050)."""
 
 
 @dataclass(frozen=True)
@@ -92,7 +93,10 @@ class Snapshot:
     Fields are ``nan`` where the frame is too short for them. ``enough_history``
     is the filter chain's first rule. ``error`` is set, and every number ``nan``,
     when the frame could not be fetched or built; ``evaluate`` turns that into
-    an ``error:<type>`` exclusion.
+    an ``error:<type>`` exclusion. ``error_type`` is the error's class name,
+    which is what the tables record, and ``error`` is what a log line may say
+    of it: never the text of an error that is not the package's own, which
+    may be Kite's (ADR-050).
     """
 
     symbol: str
@@ -111,6 +115,7 @@ class Snapshot:
     enough_history: bool
     closes: np.ndarray = field(repr=False, compare=False, default_factory=lambda: np.array([], dtype=float))
     error: str | None = None
+    error_type: str | None = None
 
     @classmethod
     def from_candles(cls, symbol: str, token: int, frame: pd.DataFrame, params: StrategyParams) -> Snapshot:
@@ -138,7 +143,7 @@ class Snapshot:
         )
 
     @classmethod
-    def empty(cls, symbol: str, token: int, *, error: str | None = None) -> Snapshot:
+    def empty(cls, symbol: str, token: int, *, error: str | None = None, error_type: str | None = None) -> Snapshot:
         """No rows: every number ``nan``, nothing enough for any rule."""
         nan = math.nan
         return cls(
@@ -157,12 +162,10 @@ class Snapshot:
             r2=nan,
             enough_history=False,
             error=error,
+            error_type=error_type,
         )
 
     @classmethod
     def failed(cls, symbol: str, token: int, exc: BaseException) -> Snapshot:
-        return cls.empty(symbol, token, error=f"{type(exc).__name__}: {exc}")
-
-    @property
-    def error_type(self) -> str | None:
-        return None if self.error is None else self.error.split(":", 1)[0]
+        """The snapshot of a read or a build that threw: the error's type, and apart from it its description."""
+        return cls.empty(symbol, token, error=describe(exc), error_type=type(exc).__name__)

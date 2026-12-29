@@ -83,7 +83,18 @@ import pandas as pd
 
 from stocks_on_the_move import charges, nse_history
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
-from stocks_on_the_move.broker import Broker, Candle, Funds, Holding, Instrument, Order, OrderStatus, Quote
+from stocks_on_the_move.broker import (
+    Broker,
+    Candle,
+    Funds,
+    Holding,
+    Instrument,
+    Order,
+    OrderStatus,
+    Quote,
+    describe,
+    traced,
+)
 from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent
@@ -2553,8 +2564,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not universe:
                 logger.error("Empty universe; nothing to warm")
                 return 1
-        broker = authenticate(settings)
         try:
+            broker = authenticate(settings)
             counts = warm_cache(
                 broker,
                 settings,
@@ -2566,6 +2577,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except NoIndexFetched as exc:
             logger.error("%s", exc)
+            return 1
+        except KeyboardInterrupt:
+            raise KeyboardInterrupt from None  # without the error that was being handled when it landed (ADR-050)
+        except Exception as exc:
+            # The one other command that logs in. An error of Kite's ends it as it ends the weekly run: by its
+            # description and its frames, and never by its text, which Python would print (ADR-050)
+            logger.error("Warm failed: %s\n%s", describe(exc), traced(exc))
             return 1
         if args.index_only:
             logger.info(

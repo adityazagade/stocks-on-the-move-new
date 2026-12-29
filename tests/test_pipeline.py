@@ -541,7 +541,8 @@ def test_a_candle_fetch_that_throws_is_an_error_row_not_a_crash(make_context):
     assert rank_step(ctx, broker.instruments("NSE")) == []
     (row,) = read_table(ctx.artifacts.path / "universe.csv")
     assert (row["symbol"], row["status"], row["reason"]) == ("X", "excluded", "error:RuntimeError")
-    assert ctx.snapshots["X"].error == "RuntimeError: boom"
+    # the type for the table, and no word of an error that is not the package's own (ADR-050)
+    assert (ctx.snapshots["X"].error, ctx.snapshots["X"].error_type) == ("RuntimeError", "RuntimeError")
 
 
 def test_a_long_gathering_says_how_far_it_has_got_once_a_minute(make_context, caplog):
@@ -1099,7 +1100,7 @@ def test_a_resize_decrease_of_a_disqualified_holding_still_goes(make_context):
 def test_a_holding_the_run_tried_to_exit_is_not_topped_up_by_the_resize(make_context, filled, held_after):
     broker = bull_market(DRIFTS)
     if filled == 0:
-        broker.script_fills("EEE", ("REJECTED", 0, 0.0, "circuit limit"))  # sent, and nothing came back
+        broker.script_fills("EEE", ("REJECTED", 0, 0.0))  # sent, and nothing came back
     elif filled:
         broker.script_fills("EEE", ("OPEN", filled, broker.ltps["NSE:EEE"]))  # that many, then cancelled at the timeout
     ctx = make_context(broker, cut_off_pct=0.5, max_positions=2, artifacts=True, force_resize=True)

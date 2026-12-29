@@ -343,9 +343,26 @@ def test_pycharm_console_counts_as_a_terminal(tmp_path, monkeypatch):
 
 
 def test_no_terminal_and_no_listener_fails_fast(tmp_path):
-    with pytest.raises(RuntimeError, match="no terminal to log in from"):
+    with pytest.raises(RuntimeError, match="no terminal to log in from") as raised:
         _authenticate(FakeKite("key"), _settings(tmp_path), io.StringIO())
+    assert type(raised.value) is ka.LoginError  # a class of ours, so that its words stay in the log (ADR-050)
     assert not (tmp_path / "kite_session.json").exists()
+
+
+def test_a_request_token_kite_rejects_is_logged_by_the_errors_type_and_never_by_its_text(tmp_path, caplog):
+    class Rejecting(FakeKite):
+        def generate_session(self, request_token, api_secret):
+            raise TokenException("SECRET-MARKER said Kite", code=403)
+
+    with (
+        typed_terminal(f"{TOKEN}\n") as stdin,
+        caplog.at_level(logging.DEBUG, logger="stocks_on_the_move"),
+        pytest.raises(TokenException),
+    ):
+        _authenticate(Rejecting("key"), _settings(tmp_path), stdin)
+
+    assert "Kite rejected the request token (TokenException). Request tokens expire within minutes" in caplog.text
+    assert "SECRET-MARKER" not in caplog.text
 
 
 def _free_port() -> int:
@@ -377,5 +394,6 @@ def test_redirect_capture_end_to_end_without_a_terminal(tmp_path):
 
 def test_login_timeout_is_a_clear_error(tmp_path):
     settings = _settings(tmp_path, redirect_port=_free_port(), login_timeout=0.3)
-    with pytest.raises(RuntimeError, match="did not complete within 0 s.*redirect URL"):
+    with pytest.raises(RuntimeError, match="did not complete within 0 s.*redirect URL") as raised:
         _authenticate(FakeKite("key"), settings, io.StringIO())
+    assert type(raised.value) is ka.LoginError

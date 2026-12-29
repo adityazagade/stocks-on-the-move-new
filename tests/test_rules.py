@@ -95,7 +95,7 @@ def test_an_empty_frame_and_a_failed_build():
     empty = Snapshot.from_candles("NONE", 1, pd.DataFrame(), P)
     assert empty.rows == 0 and math.isnan(empty.last) and not empty.enough_history
     failed = Snapshot.failed("X", 1, RuntimeError("boom"))
-    assert (failed.error, failed.error_type) == ("RuntimeError: boom", "RuntimeError")
+    assert (failed.error, failed.error_type) == ("RuntimeError", "RuntimeError")  # never its text (ADR-050)
 
 
 # ── the composite score ──────────────────────────────────────────────────

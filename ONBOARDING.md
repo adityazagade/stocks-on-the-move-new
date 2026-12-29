@@ -705,6 +705,32 @@ an exception, a sizing error, a rate-limit backoff); INFO for decisions and
 totals; DEBUG for per-call detail; never a token, a secret or a Kite response
 body. `LOG_LEVEL=DEBUG` gives a verbose console for a live investigation.
 
+**An error's text is logged only where it is ours** (ADR-050). Kite's client
+puts Kite's sentence into the error it raises, and the whole body of an
+answer it could not read; Python quotes the value it could not read when an
+answer is parsed. So a line that may be logging such an error names it
+through `describe` in `broker.py`:
+
+- an error of a class this package defines by its type and its text;
+- an error of Kite's client by its type and its code, as in
+  `PermissionException (code 403)`. The code is the HTTP status where the
+  client read the answer as an error of Kite's, and 502 for a body that would
+  not parse, whatever the status was;
+- any other error by its type alone.
+
+The run's last line, `Run failed: ...`, keeps a traceback built from the
+frames (`traced`), with each error of the chain named the same way, and the
+replay's `warm` ends an error the same way. The reason Kite gave is
+therefore not in the log. Make a read again by hand to see it. **Never send
+an order or a cancel again to learn why one failed**: look at Kite's order
+book first. Two rules keep this true when you add code:
+
+- an error class of the package never takes another error's text into its
+  own, only words of ours and `describe(cause)`;
+- an error raised in our own words under a type of Python's loses them in
+  these lines, so give it a class of the package when its words matter, as
+  `LoginError` and `SizingError` have.
+
 **Fills are confirmed, not assumed** (ADR-019). Every order waits, inside
 `safe_buy` or `safe_sell`, until the broker reports it `COMPLETE`, `REJECTED`
 or `CANCELLED`, polling every `FILL_POLL_SECONDS` for up to
@@ -714,9 +740,12 @@ quantity and the broker's average price, with `slippage_pct` zero for a live
 fill because the average already contains it; paper rows keep the configured
 estimate. A partial fill moves the position by what filled and shows as
 `SELL:partial` or `BUY:partial` in the run's tables; a rejection books
-nothing and shows as `SKIP:no_fill` with the broker's message in
-`orders.csv`. A live run with a few limit orders on `BE` names can therefore
-take minutes longer than a paper run, which waits for nothing.
+nothing and shows as `SKIP:no_fill`, with its status and its order id in
+`orders.csv`. Kite's sentence on why is not read (ADR-050): it is in Kite's
+order book, under that id. The `status_message` column holds only what the
+run writes itself, the type of the error on a `REFUSED` row. A live run with
+a few limit orders on `BE` names can therefore take minutes longer than a
+paper run, which waits for nothing.
 
 **Backtesting** (ADR-023, ADR-038). `python -m stocks_on_the_move.backtest warm`
 logs in once and fetches five years of daily candles for the universe and the

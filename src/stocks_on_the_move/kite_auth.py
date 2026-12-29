@@ -50,6 +50,14 @@ _POLL_SEC = 0.5
 _BARE_TOKEN = re.compile(r"[A-Za-z0-9_-]{8,}")
 
 
+class LoginError(RuntimeError):
+    """The login could not be made: no terminal to make it from, or it was not finished in time.
+
+    A class of the package's own, so that the run's last line keeps its
+    words, which say what to do next (ADR-050).
+    """
+
+
 def ist_now() -> datetime:
     return datetime.now(IST)
 
@@ -328,7 +336,7 @@ def _obtain_request_token(login_url: str, settings: AuthSettings, stdin: IO[str]
             )
     interactive = _stdin_is_interactive(stdin)
     if listener is None and not interactive:
-        raise RuntimeError(
+        raise LoginError(
             "no Kite session and no terminal to log in from "
             "(run from a terminal, or set KITE_REDIRECT_PORT so the login redirect can be captured)"
         )
@@ -348,7 +356,7 @@ def _obtain_request_token(login_url: str, settings: AuthSettings, stdin: IO[str]
                 hints.append(f"the app's redirect URL in the Kite developer console must be {listener.redirect_url}")
             if interactive:
                 hints.append("or paste the request token at the prompt")
-            raise RuntimeError(
+            raise LoginError(
                 f"Kite login did not complete within {settings.login_timeout:.0f} s; " + ", ".join(hints)
             ) from None
     finally:
@@ -433,10 +441,11 @@ def authenticate(
     try:
         session = kite.generate_session(request_token, api_secret=api_secret)
     except TokenException as exc:
+        # the type alone: the error's text is Kite's, and no line of ours carries it (ADR-050)
         logger.error(
             "Kite rejected the request token (%s). Request tokens expire within minutes; run again "
             "and finish the login promptly.",
-            exc,
+            type(exc).__name__,
         )
         raise
     access_token = session["access_token"]

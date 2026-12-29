@@ -12,6 +12,7 @@ import logging
 import urllib.error
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from email.message import Message
 from ipaddress import ip_address
 
 import pytest
@@ -123,7 +124,31 @@ def test_a_probe_that_raises_is_unknown_never_an_exception(error):
 
     check = check_egress((REGISTERED,), fetch=broken)
     assert check.verdict == "unknown"
-    assert check.detail is not None and type(error).__name__ in check.detail
+    assert check.detail == type(error).__name__  # its type, and never its text (ADR-050)
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (urllib.error.HTTPError(egress.TRACE_URL, 403, "SECRET-MARKER", Message(), None), "HTTPError (HTTP 403)"),
+        (urllib.error.URLError(TimeoutError("SECRET-MARKER")), "URLError (TimeoutError)"),
+        (urllib.error.URLError(ConnectionRefusedError(61, "SECRET-MARKER")), "URLError (ConnectionRefusedError)"),
+        (urllib.error.URLError("SECRET-MARKER"), "URLError"),
+        (http.client.BadStatusLine("SECRET-MARKER"), "BadStatusLine"),  # it quotes the line the host sent
+    ],
+    ids=lambda v: v if isinstance(v, str) else type(v).__name__,
+)
+def test_a_probe_that_fails_says_why_in_no_word_the_host_may_have_written(error, said, caplog):
+    def broken() -> str:
+        raise error
+
+    check = check_egress((REGISTERED,), fetch=broken)
+    with caplog.at_level(logging.DEBUG, logger=LOG):
+        report(check, gate(check, sends_orders=True, kill=False), sends_orders=True, kill=False)
+
+    assert check.detail == said
+    assert f"Could not establish the address Kite requests leave from ({said})." in caplog.text
+    assert "SECRET-MARKER" not in caplog.text
 
 
 def test_the_run_json_record_holds_strings_only():

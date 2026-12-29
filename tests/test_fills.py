@@ -16,6 +16,8 @@ from stocks_on_the_move.ledger import init_cash_balance, read_portfolio, write_p
 from stocks_on_the_move.pipeline import prune_portfolio, raise_cash_if_needed, resize_positions, run
 from stocks_on_the_move.rules import RankItem
 from stocks_on_the_move.universe import StaticUniverse
+from test_broker import FakeKite
+from test_broker import broker as kite_broker
 
 LOG = "stocks_on_the_move"  # the package logger: fills and the pipeline log from different modules
 TODAY = EVEN_WEEK_WEDNESDAY.date()
@@ -172,10 +174,10 @@ def test_a_paper_run_waits_for_nothing(make_context):
 # ── booking ──────────────────────────────────────────────────────────────
 
 
-def test_a_rejection_books_nothing_and_names_the_reason(make_context, caplog):
+def test_a_rejection_books_nothing_and_names_its_status(make_context, caplog):
     ctx = make_context()
     funded(ctx, TCS=100.0)
-    ctx.broker.script_fills("TCS", ("REJECTED", 0, 0.0, "Insufficient funds"))
+    ctx.broker.script_fills("TCS", ("REJECTED", 0, 0.0))
 
     with caplog.at_level(logging.WARNING, logger=LOG):
         fill = sent(safe_buy(ctx, "TCS", 10))
@@ -184,8 +186,32 @@ def test_a_rejection_books_nothing_and_names_the_reason(make_context, caplog):
     assert filled_qty(fill) == 0 and filled_qty(None) == 0
     assert ledger_rows(ctx.settings.trades_ledger_file) == []
     assert ctx.portfolio.cash == 10_000.0
-    assert "BUY TCS x10: nothing filled (REJECTED: Insufficient funds); nothing booked" in caplog.text
-    assert ctx.portfolio.orders[0]["status_message"] == "Insufficient funds"
+    assert "BUY TCS x10: nothing filled (REJECTED); nothing booked. Kite's order book has the reason" in caplog.text
+    assert ctx.portfolio.orders[0]["status_message"] is None  # Kite's sentence is not read (ADR-050)
+
+
+def test_kites_sentence_on_a_rejected_order_is_in_no_line_and_in_no_file_of_the_run(make_context, caplog):
+    kite = FakeKite()
+    kite.history["240912000001"] = [  # what Kite's order history holds for the order the fake places
+        {"status": "REJECTED", "filled_quantity": 0, "pending_quantity": 0, "status_message": "SECRET-MARKER funds"}
+    ]
+    live, _ = kite_broker(kite, interval=0.0)  # a real KiteBroker: the one place Kite's answer is read
+    ctx = make_context(live, allow_kite_execution=True, artifacts=True)
+    ctx.artifacts.attach_log()
+    init_cash_balance(ctx)
+    ctx.portfolio.cash = 10_000.0
+
+    with caplog.at_level(logging.DEBUG, logger=LOG):
+        fill = sent(safe_buy(ctx, "TCS", 1))
+    ctx.artifacts.finish("completed")
+
+    assert fill == Fill("TCS", "BUY", "240912000001", "REJECTED", 1, 0, 0.0)
+    (row,) = read_table(ctx.artifacts.path / "orders.csv")
+    assert (row["status"], row["order_id"], row["status_message"]) == ("REJECTED", "240912000001", "")
+    assert "BUY TCS x1: nothing filled (REJECTED); nothing booked. Kite's order book has the reason" in caplog.text
+    files = "\n".join(p.read_text() for p in sorted(ctx.artifacts.path.rglob("*")) if p.is_file())
+    assert "nothing filled (REJECTED)" in files  # run.log had the line to read
+    assert "SECRET-MARKER" not in caplog.text and "SECRET-MARKER" not in files
 
 
 def test_a_fill_without_an_average_price_is_booked_at_the_price_seen(make_context, caplog):
@@ -289,7 +315,7 @@ def test_prune_books_a_partial_exit_and_keeps_the_remainder(make_context):
 
 
 def test_prune_keeps_a_holding_whose_exit_the_broker_rejected(make_context, caplog):
-    broker = FakeBroker(ltp={"NSE:GONE": 100.0}).script_fills("GONE", ("REJECTED", 0, 0.0, "Market closed"))
+    broker = FakeBroker(ltp={"NSE:GONE": 100.0}).script_fills("GONE", ("REJECTED", 0, 0.0))
     ctx = make_context(broker, artifacts=True)
     funded(ctx)
     build_token_cache(ctx)
@@ -304,8 +330,8 @@ def test_prune_keeps_a_holding_whose_exit_the_broker_rejected(make_context, capl
     (row,) = read_table(ctx.artifacts.path / "exits.csv")
     assert (row["decision"], row["price"]) == ("SKIP:no_fill", "")
     assert ledger_rows(ctx.settings.trades_ledger_file) == []
-    assert read_table(ctx.artifacts.path / "orders.csv")[0]["status_message"] == "Market closed"
-    assert "SELL GONE x10: nothing filled (REJECTED: Market closed)" in caplog.text
+    assert read_table(ctx.artifacts.path / "orders.csv")[0]["status_message"] == ""
+    assert "SELL GONE x10: nothing filled (REJECTED); nothing booked" in caplog.text
 
 
 def test_resize_moves_the_quantity_by_what_filled(make_context):
@@ -334,7 +360,7 @@ def test_resize_moves_the_quantity_by_what_filled(make_context):
 def test_resize_leaves_the_quantity_when_nothing_fills(make_context):
     broker = FakeBroker()
     broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
-    broker.script_fills("FAT", ("REJECTED", 0, 0.0, "Holding not available"))
+    broker.script_fills("FAT", ("REJECTED", 0, 0.0))
     ctx = make_context(broker, artifacts=True)
     funded(ctx, cash=100_000.0)
     build_token_cache(ctx)
@@ -384,7 +410,7 @@ def test_kill_switch_keeps_the_remainder_of_a_partial_exit(make_context, caplog)
 def test_buys_hold_what_filled_not_what_was_asked(make_context):
     broker = bull_market(DRIFTS)
     broker.script_fills("AAA", ("OPEN", 1, broker.ltps["NSE:AAA"]))  # one share of the top pick, then the cancel
-    broker.script_fills("BBB", ("REJECTED", 0, 0.0, "Circuit limit"))
+    broker.script_fills("BBB", ("REJECTED", 0, 0.0))
     ctx = make_context(broker, cut_off_pct=0.5, artifacts=True, fill_poll_seconds=1.0, fill_timeout_seconds=1)
     ctx.universe = StaticUniverse(DRIFTS)
 
@@ -408,7 +434,7 @@ def test_an_exit_that_does_not_fill_leaves_less_cash_for_the_buys(make_context, 
         broker = bull_market(DRIFTS)
         broker.ltps["NSE:ZZZ"] = 100.0  # held and unranked, so step 7 sells it before step 11 buys
         if not exit_fills:
-            broker.script_fills("ZZZ", ("REJECTED", 0, 0.0, "Market closed"))
+            broker.script_fills("ZZZ", ("REJECTED", 0, 0.0))
         paths = {name: str(tmp_path / f"{tag}_{name}.csv") for name in files}
         ctx = make_context(broker, cut_off_pct=0.5, starting_cash=1_000.0, **paths)  # the exit is most of the money
         ctx.universe = StaticUniverse(DRIFTS)

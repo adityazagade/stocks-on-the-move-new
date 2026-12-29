@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import traceback
 from dataclasses import fields as dataclass_fields
@@ -10,11 +11,14 @@ from typing import Any
 
 import pytest
 import requests.exceptions
+from kiteconnect import KiteConnect
 from kiteconnect.exceptions import (
     DataException,
     GeneralException,
     InputException,
+    KiteException,
     NetworkException,
+    OrderException,
     PermissionException,
     TokenException,
 )
@@ -32,8 +36,13 @@ from stocks_on_the_move.broker import (
     OrderStatus,
     PaperBroker,
     Quote,
+    describe,
     refused,
+    traced,
 )
+from stocks_on_the_move.candles import NoAnswerError
+from stocks_on_the_move.kite_auth import LoginError
+from stocks_on_the_move.rules import SizingError
 
 # Two rows with the keys of Zerodha's own sample of the holdings call (kiteconnect-mocks, holdings.json), and
 # made-up values. The second is a share listed on NSE that the broker reports under BSE, as that sample has one.
@@ -617,25 +626,33 @@ def test_order_status_reads_the_latest_history_entry_and_only_the_named_fields()
             "filled_quantity": 10,
             "pending_quantity": 0,
             "average_price": 99.75,
-            "status_message": None,
+            "status_message": "not read",
             "tag": "not read",
         },
     ]
     b, _ = broker(kite)
     status = b.order_status("240912000001")
-    assert status == OrderStatus("240912000001", "COMPLETE", 10, 0, 99.75, None)
+    assert status == OrderStatus("240912000001", "COMPLETE", 10, 0, 99.75)
     assert status.terminal
     assert kite.calls[-1] == ("order_history", "240912000001")
 
 
-def test_order_status_keeps_the_rejection_message_and_tolerates_missing_fields():
+def test_order_status_does_not_read_the_rejection_message_and_tolerates_missing_fields():
     kite = FakeKite()
-    kite.history["1"] = [{"status": "REJECTED", "status_message": "Insufficient funds", "average_price": None}]
+    kite.history["1"] = [{"status": "REJECTED", "status_message": "SECRET-MARKER funds", "average_price": None}]
     kite.history["2"] = [{"status": "open"}]
     b, _ = broker(kite)
+    rejected = b.order_status("1")
     # nought is booked for a quantity Kite did not give, and it is not taken for Kite's word (ADR-042)
-    assert b.order_status("1") == OrderStatus("1", "REJECTED", 0, 0, 0.0, "Insufficient funds", filled_known=False)
-    assert b.order_status("2") == OrderStatus("2", "OPEN", 0, 0, 0.0, None, filled_known=False)
+    assert rejected == OrderStatus("1", "REJECTED", 0, 0, 0.0, filled_known=False)
+    assert b.order_status("2") == OrderStatus("2", "OPEN", 0, 0, 0.0, filled_known=False)
+    # Kite's sentence on the rejection is nowhere on what the strategy is handed (ADR-050)
+    assert "SECRET-MARKER" not in repr(rejected) and not hasattr(rejected, "status_message")
+
+
+def test_the_last_field_of_an_order_status_is_given_by_name():
+    with pytest.raises(TypeError):
+        OrderStatus("1", "REJECTED", 0, 0, 0.0, None)  # ty: ignore[too-many-positional-arguments]
 
 
 @pytest.mark.parametrize(
@@ -670,7 +687,7 @@ def test_a_cancelled_order_with_no_filled_quantity_is_missing_the_field_and_not_
     kite = FakeKite()
     kite.history["1"] = [{"status": "CANCELLED"}]
     b, _ = broker(kite)
-    assert b.order_status("1") == OrderStatus("1", "CANCELLED", 0, 0, 0.0, None, filled_known=False)
+    assert b.order_status("1") == OrderStatus("1", "CANCELLED", 0, 0, 0.0, filled_known=False)
 
 
 def test_order_status_with_no_history_yet_is_unknown_not_terminal():
@@ -1014,3 +1031,217 @@ def test_paper_broker_fills_every_order_in_full_on_the_first_poll():
     assert ("ltp", ["NSE:TCS"]) in inner.calls  # the market fill is the wrapped broker's last price
     paper.cancel_order(market)  # nothing to cancel, nothing raised
     assert inner.calls[-1] == ("ltp", ["NSE:TCS"])  # and nothing reached the wrapped broker
+
+
+# ── an error by whose words its text is (ADR-050) ────────────────────────
+MARKER = "SECRET-MARKER"
+# Each class of Kite's client, and the code it carries when it is given none
+KITES_ERRORS = [
+    (TokenException, 403),
+    (PermissionException, 403),
+    (InputException, 400),
+    (OrderException, 500),
+    (NetworkException, 503),
+    (DataException, 502),
+    (GeneralException, 500),
+]
+
+
+@pytest.mark.parametrize(("error", "its_code"), KITES_ERRORS, ids=[e.__name__ for e, _ in KITES_ERRORS])
+def test_an_error_of_kites_client_is_its_type_and_its_code_and_never_its_text(error, its_code):
+    assert describe(error(f"{MARKER} said Kite")) == f"{error.__name__} (code {its_code})"  # the client's own figure
+    assert describe(error(f"{MARKER} said Kite", code=429)) == f"{error.__name__} (code 429)"
+
+
+@pytest.mark.parametrize("code", [None, "403", MARKER, 403.0, True], ids=repr)
+def test_a_code_that_is_no_whole_number_is_not_printed(code):
+    error = PermissionException(f"{MARKER} said Kite")
+    error.code = code
+    assert describe(error) == "PermissionException (no code)"
+
+
+def test_an_error_of_the_packages_own_keeps_its_words():
+    assert (
+        describe(BrokerError("Kite's holdings could not be read")) == "BrokerError: Kite's holdings could not be read"
+    )
+    assert describe(BrokerError()) == "BrokerError"
+    assert describe(NoAnswerError("no candles came")) == "NoAnswerError: no candles came"
+    # the four that were Python's types until their words were wanted in the log, each still what it was
+    assert describe(LoginError("no terminal to log in from")) == "LoginError: no terminal to log in from"
+    assert describe(SizingError("ATR zero")) == "SizingError: ATR zero"
+    assert issubclass(LoginError, RuntimeError) and issubclass(SizingError, ValueError)
+
+
+class TheTests(Exception):
+    """An error class that no module of the package defines."""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError(f"invalid literal for int() with base 10: '{MARKER}'"),
+        KeyError(MARKER),
+        OSError(28, MARKER),
+        RuntimeError(MARKER),
+        requests.exceptions.ConnectionError(MARKER),
+        TheTests(MARKER),
+        KeyboardInterrupt(MARKER),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_any_other_error_is_its_type_alone(error):
+    assert describe(error) == type(error).__name__
+
+
+def test_an_error_raised_while_an_answer_is_read_carries_the_field_and_its_description_does_not():
+    kite = FakeKite()
+    kite.history["1"] = [{"status": "COMPLETE", "filled_quantity": MARKER}]
+    b, _ = broker(kite)
+    with pytest.raises(ValueError) as raised:
+        b.order_status("1")
+    assert MARKER in str(raised.value)  # Python quotes what it could not read: this is what a log must not carry
+    assert describe(raised.value) == "ValueError"
+
+
+def test_retries_that_run_out_name_the_last_error_by_its_description():
+    class Kite(FakeKite):
+        def profile(self):
+            raise NetworkException(f"{MARKER} too many requests", code=429)
+
+    b, _ = broker(Kite(), retries=2, interval=0.0)
+    with pytest.raises(BrokerError) as raised:
+        b.profile()
+    assert str(raised.value) == (
+        "Kite kept answering 'too many requests' through 2 attempts: NetworkException (code 429)"
+    )
+    assert MARKER in str(raised.value.__cause__) and MARKER not in describe(raised.value)
+
+
+class Answer:
+    """What ``requests`` hands Kite's client: a status, a content type and a body."""
+
+    def __init__(self, status: int, body: bytes, content_type: str):
+        self.status_code = status
+        self.content = body
+        self.headers = {"content-type": content_type}
+
+    def json(self):
+        return json.loads(self.content)
+
+
+class AnsweringSession:
+    """In the place of the client's ``requests`` session: every request gets the one answer, and none leaves."""
+
+    def __init__(self, status: int, body: bytes, content_type: str = "application/json"):
+        self.answer = Answer(status, body, content_type)
+        self.requests = 0
+
+    def request(self, method, url, **kwargs):
+        self.requests += 1
+        return self.answer
+
+
+def installed_client(status: int, body: bytes, content_type: str = "application/json") -> KiteBroker:
+    """A ``KiteBroker`` over the installed ``KiteConnect``, whose session is ours: no request reaches the network."""
+    kite = KiteConnect(api_key="test-key")
+    kite.reqsession = AnsweringSession(status, body, content_type)  # ty: ignore[invalid-assignment]
+    return KiteBroker(kite, min_interval=0.0, historical_interval=0.0, quote_interval=0.0, max_retries=2)
+
+
+@pytest.mark.parametrize("status", [200, 429])
+def test_an_answer_that_will_not_parse_is_a_data_exception_with_the_clients_code_whatever_the_status(status):
+    b = installed_client(status, f'{{"data": {MARKER}'.encode())
+    with pytest.raises(DataException) as raised:
+        b.profile()
+    assert MARKER in str(raised.value)  # the client quotes the whole body it was sent
+    assert raised.value.code == 502  # the client's own figure, and not the status
+    assert describe(raised.value) == "DataException (code 502)"
+
+
+def test_an_answer_that_is_no_json_is_the_same():
+    b = installed_client(200, f"<html>{MARKER}</html>".encode(), "text/html")
+    with pytest.raises(DataException) as raised:
+        b.profile()
+    assert MARKER in str(raised.value) and describe(raised.value) == "DataException (code 502)"
+
+
+def test_an_answer_the_client_reads_as_an_error_of_kites_carries_the_status():
+    body = json.dumps({"status": "error", "error_type": "PermissionException", "message": f"{MARKER} said Kite"})
+    b = installed_client(403, body.encode())
+    with pytest.raises(PermissionException) as raised:
+        b.profile()
+    assert MARKER in str(raised.value) and describe(raised.value) == "PermissionException (code 403)"
+    assert isinstance(raised.value, KiteException)
+
+
+def raised_from(fn) -> BaseException:
+    try:
+        fn()
+    except BaseException as exc:  # the error itself, with its frames
+        return exc
+    raise AssertionError("nothing was raised")
+
+
+def test_a_traceback_is_the_frames_and_each_error_of_the_chain_by_its_description():
+    def kite_says():
+        raise PermissionException(f"{MARKER} said Kite", code=403)
+
+    def with_its_cause():
+        try:
+            kite_says()
+        except KiteException as exc:
+            raise BrokerError("the read failed") from exc
+
+    text = traced(raised_from(with_its_cause))
+
+    assert MARKER not in text
+    assert text.count("Traceback (most recent call last):") == 2
+    cause, link, last = text.split("\n\n")
+    assert cause.endswith("PermissionException (code 403)") and "in kite_says" in cause
+    assert link == "The above exception was the direct cause of the following exception:"
+    assert last.endswith("BrokerError: the read failed") and "in with_its_cause" in last
+    assert 'tests/test_broker.py", line' in last  # the frames say where, as Python's own would
+
+
+def test_a_traceback_names_the_error_that_was_being_handled_unless_it_was_suppressed():
+    def reading():
+        return int(MARKER)
+
+    def in_its_handling():
+        try:
+            reading()
+        except ValueError:
+            raise RuntimeError(f"{MARKER} again")  # noqa: B904  (the point: the context, not a cause)
+
+    def suppressed():
+        try:
+            reading()
+        except ValueError:
+            raise LoginError("no terminal to log in from") from None
+
+    text = traced(raised_from(in_its_handling))
+    assert MARKER not in text
+    first, link, last = text.split("\n\n")
+    assert first.endswith("\nValueError") and "in reading" in first
+    assert link == "During handling of the above exception, another exception occurred:"
+    assert last.endswith("\nRuntimeError")
+
+    text = traced(raised_from(suppressed))
+    assert MARKER not in text and "ValueError" not in text
+    assert text.count("Traceback (most recent call last):") == 1
+    assert text.endswith("LoginError: no terminal to log in from")
+
+
+def test_a_traceback_of_a_chain_that_comes_back_on_itself_ends():
+    first, second = RuntimeError(MARKER), RuntimeError(MARKER)
+    first.__cause__, second.__cause__ = second, first
+    assert traced(first).count("Traceback (most recent call last):") == 2
+
+
+def test_pythons_own_formatting_would_have_printed_the_text():
+    def kite_says():
+        raise PermissionException(f"{MARKER} said Kite", code=403)
+
+    error = raised_from(kite_says)
+    assert MARKER in "".join(traceback.format_exception(error))  # why the lines are built from the frames
+    assert MARKER not in traced(error)

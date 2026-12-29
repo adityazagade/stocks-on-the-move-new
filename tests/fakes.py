@@ -68,7 +68,7 @@ def trending_closes(n: int, *, start: float = 100.0, daily: float = 0.002, seed:
 
 # One scripted answer to ``order_status``: (status, filled quantity, average price[, status message]).
 # A filled quantity of None is an answer that gave none.
-FillStep = tuple[str, int | None, float] | tuple[str, int | None, float, str | None]
+FillStep = tuple[str, int | None, float]  # the status, what filled (None: not given), the average price
 
 
 class FakeBroker:
@@ -164,10 +164,9 @@ class FakeBroker:
         script = self.fills.get(order.symbol)
         if script:
             step = script[min(poll, len(script) - 1)]
-            message = step[3] if len(step) > 3 else None
             filled = step[1] or 0  # None in the script: the broker's answer gave no filled quantity
             status = OrderStatus(
-                order_id, step[0], filled, order.quantity - filled, step[2], message, filled_known=step[1] is not None
+                order_id, step[0], filled, order.quantity - filled, step[2], filled_known=step[1] is not None
             )
         else:
             key = f"{order.exchange}:{order.symbol}"

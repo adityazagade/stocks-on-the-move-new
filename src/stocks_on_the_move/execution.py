@@ -41,7 +41,7 @@ ORDER_COLUMNS = [  # every order this run sent and what the broker did with it (
     "status",
     "filled_qty",
     "average_price",
-    "status_message",
+    "status_message",  # ours alone: the type of the error on a REFUSED row. Kite's sentence is not read (ADR-050)
     "polls",
     "waited_s",
 ]
@@ -341,7 +341,6 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
         status=status.status,
         filled_qty=status.filled_quantity if status.filled_known else None,  # blank: never a nought nobody gave
         average_price=status.average_price,
-        status_message=status.status_message,
         polls=polls,
         waited_s=round(waited, 1),
     )
@@ -349,8 +348,14 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
 
     filled = status.filled_quantity
     if filled <= 0:
-        why = f"{status.status}: {status.status_message}" if status.status_message else status.status
-        logger.warning("%s %s x%d: nothing filled (%s); nothing booked", side, sym, qty, why)
+        # the status, and never Kite's sentence on it, which the run does not read (ADR-050)
+        logger.warning(
+            "%s %s x%d: nothing filled (%s); nothing booked. Kite's order book has the reason",
+            side,
+            sym,
+            qty,
+            status.status,
+        )
         return Fill(sym, side, order_id, status.status, qty, 0, 0.0)
     book_price = status.average_price
     if book_price <= 0:  # filled, but no average came back; the price seen is the best record there is

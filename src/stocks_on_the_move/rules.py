@@ -56,6 +56,10 @@ class Regime:
 RegimeCheck = Literal["answered", "enough", "complete", "recent"]
 
 
+class SizingError(ValueError):
+    """A name cannot be sized. A class of the package's own, so that its line in the log keeps its words (ADR-050)."""
+
+
 class RegimeReadError(ValueError):
     """The index read cannot be believed, so the run has no regime to decide on and ends there (ADR-041).
 
@@ -272,10 +276,10 @@ def size(snap: Snapshot, account_equity: float, params: StrategyParams) -> Sizin
     if snap.error is not None:
         raise SnapshotError(snap.error)
     if snap.rows <= params.atr_period:
-        raise ValueError("Not enough candles for ATR")
+        raise SizingError("Not enough candles for ATR")
     atr_value = snap.atr
     if not atr_value or atr_value <= 0:
-        raise ValueError("ATR zero")
+        raise SizingError("ATR zero")
     risk_qty = (account_equity * params.risk_factor) / atr_value
     price = snap.last
     cap_qty = (account_equity * params.max_weight) / price if price > 0 else 0.0

@@ -702,7 +702,7 @@ def test_a_run_that_completed_with_an_order_still_open_holds_back_a_later_runs_b
 
 
 def test_an_orders_table_that_cannot_be_read_holds_back_a_later_runs_buys(make_context):
-    first, error = first_run(make_context, bull_market(DRIFTS).script_fills("AAA", ("REJECTED", 0, 0.0, "no")))
+    first, error = first_run(make_context, bull_market(DRIFTS).script_fills("AAA", ("REJECTED", 0, 0.0)))
     assert error is None and its_row(first)["status"] == "REJECTED"
     (first.artifacts.path / "orders.csv").write_bytes(b"\xff\xfe\x00\x81")
     assert_held_back(make_context)
@@ -766,7 +766,7 @@ def test_a_send_the_broker_refused_holds_back_nothing(make_context):
 
 
 def test_an_order_the_broker_rejected_or_cancelled_unfilled_holds_back_nothing(make_context):
-    first, error = first_run(make_context, bull_market(DRIFTS).script_fills("AAA", ("REJECTED", 0, 0.0, "no")))
+    first, error = first_run(make_context, bull_market(DRIFTS).script_fills("AAA", ("REJECTED", 0, 0.0)))
     assert error is None and its_row(first)["status"] == "REJECTED"
     assert_not_held_back(make_context)
 

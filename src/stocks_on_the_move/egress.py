@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -74,6 +75,23 @@ class EgressCheck:
         }
 
 
+def why(exc: BaseException) -> str:
+    """Why the probe failed, in no word the host may have written (ADR-050).
+
+    The probe asks Kite's host, so the error's text is not logged: an HTTP
+    error's reason is the host's own line. What is left says as much as the
+    remedy needs: the error's type, the status of an HTTP error, and the
+    type of what a URL error wraps, which tells a timeout from a refused
+    connection and from a name that did not resolve.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"{name} (HTTP {exc.code})" if type(exc.code) is int else name
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException):
+        return f"{name} ({type(exc.reason).__name__})"
+    return name
+
+
 def check_egress(registered: Sequence[Address], fetch: Callable[[], str] | None = None) -> EgressCheck:
     """Compare the address Kite's host sees with the registered ones. Makes no request when none is registered."""
     registered = tuple(registered)
@@ -82,7 +100,7 @@ def check_egress(registered: Sequence[Address], fetch: Callable[[], str] | None 
     try:
         seen = seen_address((fetch or fetch_trace)())
     except Exception as exc:  # every failure of the probe is "unknown": a bug here must not hold back a liquidation
-        return EgressCheck("unknown", registered=registered, detail=f"{type(exc).__name__}: {exc}")
+        return EgressCheck("unknown", registered=registered, detail=why(exc))
     if seen is None:
         return EgressCheck("unknown", registered=registered, detail="the answer held no address")
     return EgressCheck("match" if seen in registered else "mismatch", seen, registered)

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from stocks_on_the_move.broker import Instrument
+from stocks_on_the_move.broker import Instrument, describe
 from stocks_on_the_move.candles import NoAnswerError, last_day
 from stocks_on_the_move.charges import described, rate
 from stocks_on_the_move.context import (
@@ -115,7 +115,7 @@ def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None
             frame = ctx.candles.get(token, params.history_days)
             ctx.snapshots[sym] = Snapshot.from_candles(sym, token, frame, params)
         except Exception as exc:
-            logger.warning("%s skipped – %s: %s", sym, type(exc).__name__, exc)
+            logger.warning("%s skipped – %s", sym, describe(exc))  # never an error's text that may be Kite's
             ctx.snapshots[sym] = Snapshot.failed(sym, tok or 0, exc)
 
 
@@ -207,7 +207,8 @@ def size_for(ctx: RunContext, sym: str, account_equity: float) -> Sizing:
 
 
 def _describe(exc: BaseException) -> str:
-    return str(exc) if isinstance(exc, SnapshotError) else f"{type(exc).__name__}: {exc}"
+    """A sizing error for its log line: what the failed snapshot kept of its cause, or the error's description."""
+    return str(exc) if isinstance(exc, SnapshotError) else describe(exc)
 
 
 def _reference(snap: Snapshot | None) -> float:

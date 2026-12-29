@@ -21,8 +21,9 @@ import logging
 import math
 import random
 import time
+import traceback
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypedDict
@@ -97,11 +98,13 @@ class OrderStatus:
     """What the broker says became of an order (ADR-019).
 
     ``status`` keeps Kite's spelling: ``COMPLETE``, ``REJECTED``, ``CANCELLED``,
-    ``OPEN`` and the interim states. These six fields are all the strategy ever
-    reads of the broker's answer, and all it ever logs. ``filled_known`` is
-    ours: false when the answer gave no filled quantity that is a whole
-    number of shares, so that the nought booked for it is not written down
-    as the broker's word that nothing filled (ADR-042).
+    ``OPEN`` and the interim states. These five fields are all the strategy ever
+    reads of the broker's answer, and all it ever logs: Kite's sentence on why
+    an order was rejected is not among them, and Kite's order book is where it
+    is read (ADR-050). ``filled_known`` is ours: false when the answer gave no
+    filled quantity that is a whole number of shares, so that the nought
+    booked for it is not written down as the broker's word that nothing
+    filled (ADR-042).
     """
 
     order_id: str
@@ -109,8 +112,7 @@ class OrderStatus:
     filled_quantity: int
     pending_quantity: int
     average_price: float  # 0 until something filled
-    status_message: str | None = None
-    filled_known: bool = True
+    filled_known: bool = field(default=True, kw_only=True)  # by name only: a sixth value by position is a mistake
 
     @property
     def terminal(self) -> bool:
@@ -214,6 +216,67 @@ def refused(exc: BaseException) -> bool:
     return isinstance(exc, KiteException) and type(code) is int and 400 <= code <= 499
 
 
+PACKAGE = __name__.partition(".")[0]
+
+
+def describe(exc: BaseException) -> str:
+    """An error as a log line may name it, by whose words its text is (ADR-050).
+
+    - An error of a class this package defines: its type and its text. The
+      package writes that text, from its own words and from this description
+      of a cause, and never from another error's text.
+    - An error of Kite's client: its type and the client's error code, and
+      never its text, which is Kite's sentence or the whole body of an answer
+      the client could not read. The code is the HTTP status where the client
+      read the answer as an error of Kite's, and the client's own figure for
+      the class where it did not: 502 for a body that would not parse,
+      whatever the status was.
+    - Any other error, Python's own, the operating system's or a library's:
+      its type alone. It may have been raised while an answer of Kite's was
+      being read, and Python quotes the value it could not read.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, KiteException):
+        code = getattr(exc, "code", None)
+        return f"{name} (code {code})" if type(code) is int else f"{name} (no code)"
+    if type(exc).__module__.partition(".")[0] == PACKAGE:
+        text = str(exc)
+        return f"{name}: {text}" if text else name
+    return name
+
+
+def traced(exc: BaseException) -> str:
+    """The traceback of an error for the log: its frames, and each error of its chain by ``describe`` (ADR-050).
+
+    Python's own formatting ends every block with the error's text, so the
+    blocks are built here from the frames. The chain is the one Python
+    shows: a cause, or else the error that was being handled, unless that
+    was suppressed.
+    """
+    chain: list[tuple[BaseException, str]] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    link = ""
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append((current, link))
+        if current.__cause__ is not None:
+            current = current.__cause__
+            link = "The above exception was the direct cause of the following exception:"
+        elif current.__context__ is not None and not current.__suppress_context__:
+            current = current.__context__
+            link = "During handling of the above exception, another exception occurred:"
+        else:
+            current = None
+    blocks: list[str] = []
+    for error, link_to_next in reversed(chain):
+        frames = "".join(traceback.format_tb(error.__traceback__))
+        blocks.append(f"Traceback (most recent call last):\n{frames}{describe(error)}")
+        if link_to_next:
+            blocks.append(link_to_next)
+    return "\n\n".join(blocks)
+
+
 def _is_rate_limit(exc: KiteException, *, read: bool) -> bool:
     """HTTP 429 on the exception, whatever its type; and for a read, what Kite has been assumed to send (ADR-036).
 
@@ -242,8 +305,10 @@ class CallCounts:
 
 
 def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
-    """Our ``OrderStatus`` from one entry of Kite's order history; nothing else is read."""
-    message = row.get("status_message")
+    """Our ``OrderStatus`` from one entry of Kite's order history; nothing else is read.
+
+    Not its ``status_message``: Kite's sentence stays at Kite (ADR-050).
+    """
     filled = row.get("filled_quantity")
     return OrderStatus(
         order_id=order_id,
@@ -251,7 +316,6 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
         filled_quantity=int(filled or 0),  # what is booked, as it always was (ADR-019)
         pending_quantity=int(row.get("pending_quantity") or 0),
         average_price=float(row.get("average_price") or 0.0),
-        status_message=str(message) if message else None,
         filled_known=_is_share_count(filled),
     )
 
@@ -441,7 +505,8 @@ class KiteBroker:
             self._pause(kind, delay + self._uniform(0, delay * 0.3))
             delay = min(delay * 2, 8.0)
         raise BrokerError(
-            f"Kite kept answering 'too many requests' through {self._max_retries} attempts: {last}"
+            f"Kite kept answering 'too many requests' through {self._max_retries} attempts"
+            + (f": {describe(last)}" if last is not None else "")  # never the error's text, which is Kite's (ADR-050)
         ) from last
 
     # -- Broker protocol ----------------------------------------------------

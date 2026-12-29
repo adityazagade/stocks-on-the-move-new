@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from kiteconnect.exceptions import PermissionException
 
 from fakes import FakeBroker, business_days, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
@@ -30,6 +31,7 @@ from stocks_on_the_move.pipeline import run as run_pipeline
 from stocks_on_the_move.ui import research
 from stocks_on_the_move.ui.app import create_app
 from stocks_on_the_move.universe import StaticUniverse
+from test_broker import KITES_ERRORS
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 PINNED = Path(__file__).parent / "fixtures" / "backtest"  # what a replay wrote before ADR-038 changed its fills
@@ -1375,6 +1377,44 @@ def test_the_warm_command_for_the_index_alone_ends_badly_when_nothing_came(warm_
 
     assert said in caplog.text and "Warm of the index alone" not in caplog.text and read == []
     assert not (Path(settings.cache_dir) / "256265.csv").exists()
+
+
+@pytest.mark.parametrize("where", ["at the login", "in the download"])
+@pytest.mark.parametrize(("kites", "code"), KITES_ERRORS, ids=[e.__name__ for e, _ in KITES_ERRORS])
+def test_the_warm_command_ends_an_error_of_kites_by_its_type_and_code_and_still_fails(
+    warm_command, monkeypatch, caplog, capsys, where, kites, code
+):
+    settings, broker, read = warm_command
+    error = kites("SECRET-MARKER said Kite", code=code)
+
+    def refuse(*args, **kwargs):
+        raise error
+
+    if where == "at the login":
+        monkeypatch.setattr(bt, "authenticate", refuse)
+    else:
+        monkeypatch.setattr(broker, "historical_data", refuse)
+
+    with caplog.at_level(logging.DEBUG, logger="stocks_on_the_move"):
+        assert bt.main(["warm", "--index-only", "--history-days", "1095"]) == 1  # the command still fails
+
+    assert f"Warm failed: {kites.__name__} (code {code})\nTraceback (most recent call last):" in caplog.text
+    assert "in refuse\n" in caplog.text  # the frames say where
+    printed = capsys.readouterr()
+    assert "SECRET-MARKER" not in caplog.text + printed.out + printed.err  # Python would have printed the text
+
+
+def test_the_warm_command_interrupted_while_an_error_of_kites_is_handled_leaves_without_it(warm_command, monkeypatch):
+    def interrupted(settings):
+        try:
+            raise PermissionException("SECRET-MARKER said Kite", code=403)
+        except PermissionException:
+            raise KeyboardInterrupt  # noqa: B904  (the point: Ctrl-C while the error is being handled)
+
+    monkeypatch.setattr(bt, "authenticate", interrupted)
+    with pytest.raises(KeyboardInterrupt) as raised:
+        bt.main(["warm", "--index-only", "--history-days", "1095"])
+    assert raised.value.__suppress_context__ and raised.value.__cause__ is None  # Python prints no chain for it
 
 
 # ── the command ──────────────────────────────────────────────────────────

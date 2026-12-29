@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 from stocks_on_the_move import egress, kite_auth
 from stocks_on_the_move.artifacts import Artifacts, NoArtifacts, RunArtifacts
-from stocks_on_the_move.broker import Broker, KiteBroker, PaperBroker
+from stocks_on_the_move.broker import Broker, KiteBroker, PaperBroker, describe, traced
 from stocks_on_the_move.candles import CandleStore
 from stocks_on_the_move.context import RunContext, ist_now
 from stocks_on_the_move.logging_setup import configure_logging
@@ -164,9 +164,13 @@ def main() -> None:
         run(ctx)
     except KeyboardInterrupt:
         artifacts.finish("failed:KeyboardInterrupt")
-        raise
+        # Not the interrupt as it came. Python prints an uncaught error with the one that was being handled
+        # when it landed, text and all, and that one may be Kite's (ADR-050)
+        raise KeyboardInterrupt from None
     except Exception as exc:
-        logger.exception("Run failed: %s", exc)
+        # By its description and its frames, and never by its text: that may be Kite's, or quote an
+        # answer of Kite's that could not be read (ADR-050)
+        logger.error("Run failed: %s\n%s", describe(exc), traced(exc))
         artifacts.finish(f"failed:{type(exc).__name__}")
         raise SystemExit(1) from None
     finally:

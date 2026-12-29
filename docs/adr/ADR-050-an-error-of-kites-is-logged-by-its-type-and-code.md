@@ -1,6 +1,6 @@
 # ADR-050: An error of Kite's is logged by its type and code
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-29
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -310,7 +310,66 @@ owner's to undo.
 
 ADR-019 is marked Superseded by this ADR from the same commit.
 
-Nothing is built yet.
+Built on 2026-12-29, in one commit.
+
+- **The description and the traceback**: `describe` and `traced` in
+  `broker.py`. `BrokerError` for exhausted retries names the last error
+  by its description.
+- **The snapshot** keeps `error_type`, the class's name, apart from
+  `error`, the description. `SnapshotError` carries the description,
+  and the skipped name and the two size lines log it.
+- **The four classes**: `LoginError` in `kite_auth.py`, `SizingError`
+  in `rules.py`, each a subclass of the type it was.
+- **The run's last line** is `Run failed: <description>` and the
+  traceback built from the frames. `warm` ends an error at the login
+  or in the download the same way, and returns 1.
+- **The status message**: `OrderStatus` has no such field, and
+  `KiteBroker` does not read Kite's. The order's row leaves the column
+  blank, and the line for an order that filled nothing names its
+  status and Kite's order book.
+- **Tests**, with a marker in the console, in `run.log` and in every
+  file of the run directory: the seven errors of Kite's client through
+  `main`; an answer that would not parse, fed to the installed client
+  under a 200 and under a 429; a field that cannot be read, through
+  `main` and through the skipped name; a cause, a context and a
+  suppressed context; exhausted retries; the login's line; `warm`; a
+  rejected order's status message read through `KiteBroker`; and
+  `error:<type>` in `universe.csv` for a name Kite refused. Each wrong
+  version of the rule that was tried fails a test.
+- **`ONBOARDING.md`**, section 6: the logging and the fills.
+
+What the build settled that the text leaves open:
+
+1. **A code is printed only where it is a whole number.** An error of
+   Kite's client whose `code` is anything else is `<type> (no code)`.
+2. **The login's own line names the error by its type alone**, as
+   Decision 2 allows. `kite_auth.py` imports nothing else of the
+   package and the console imports it, so it does not import
+   `broker.py` for the description. The run's last line then gives
+   the description.
+3. **Two more places fell under Decision 2.**
+   - **The address check's probe** asks Kite's host (ADR-035), and
+     its failure was logged with the error's text, which for an HTTP
+     error holds the host's own reason line. It now says the error's
+     type, the status of an HTTP error, and the type of what a URL
+     error wraps: `HTTPError (HTTP 403)`, `URLError (TimeoutError)`.
+     ADR-035 decided the verdicts and not that text.
+   - **An interrupt that lands while an error is being handled.**
+     Python prints an uncaught error with the one before it, text and
+     all. `main` and `warm` raise the interrupt anew, without it.
+4. **The last field of `OrderStatus` is given by name only.** With one
+   field fewer, a sixth value by position would have been taken for
+   `filled_known`.
+
+Left as it is, and worth knowing:
+
+- An order's status word is Kite's and is logged and written, as the
+  Consequences say. So are its id, quantities and price.
+- The login's redirect listener hands a request it could not parse
+  to its DEBUG log through Python's own handler, which quotes the
+  request line. ADR-005 keeps the line of a good request out of the
+  log. A malformed one is a question of its own and was not looked
+  into here.
 
 ## Notes
 
