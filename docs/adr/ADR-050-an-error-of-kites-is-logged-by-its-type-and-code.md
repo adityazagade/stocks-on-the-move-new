@@ -1,6 +1,6 @@
 # ADR-050: An error of Kite's is logged by its type and code
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-29
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -298,6 +298,19 @@ log a reason of ours for each.
   (`gather_snapshots`, `_describe`), `indicators.py`
   (`Snapshot.failed`, `SnapshotError`), `rules.py` (`size`),
   `kite_auth.py`, `broker.py`, `execution.py`, `backtest.py` (`warm`).
+
+## Implementation Status
+
+Accepted on 2026-12-29, after two revisions. The reviewer found three
+things in the first draft and three in the second, and then recommended
+accepting this text as it stands. The owner did not accept it in so
+many words: on the same day they had left the acceptance of an ADR to
+the reviewer, as ADR-042 records. The status rests on that and is the
+owner's to undo.
+
+ADR-019 is marked Superseded by this ADR from the same commit.
+
+Nothing is built yet.
 
 ## Notes
 

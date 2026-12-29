@@ -1,8 +1,8 @@
 # ADR-019: Confirm fills against the broker before booking a trade
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-050](ADR-050-an-error-of-kites-is-logged-by-its-type-and-code.md)
 - **Date**: 2026-09-12
-- **Last Updated**: 2026-09-12
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context
