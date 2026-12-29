@@ -1,4 +1,4 @@
-# ADR-050: An error of Kite's is logged by its type and status
+# ADR-050: An error of Kite's is logged by its type and code
 
 - **Status**: Proposed
 - **Date**: 2026-12-29
@@ -62,18 +62,25 @@ None of this is new: line 1 is as ADR-015 left it. The tests of
 ADR-015 hold that the two test credentials are in neither the console
 nor the file; none raises an error of Kite's through `main`.
 
-What the type and the status say without the text: the client's class
+What the type and the code say without the text: the client's class
 names the kind of failure (`TokenException`, `PermissionException`,
 `InputException`, `OrderException`, `NetworkException`, `DataException`,
-`GeneralException`), and `code` is the HTTP status of the answer.
+`GeneralException`), and the error carries a `code`. **The code is not
+always the HTTP status.** It is the status where the client could read
+the answer as an error of Kite's. Where it could not, it is the
+client's own figure for the class: the reviewer fed the installed
+client a body that would not parse under a 200 and under a 429, and
+both gave a `DataException` with code 502 (2026-12-29).
 
 ## Decision
 
 1. **An error is described by whose words its text is.**
    - **An error of a class this package defines**: its type and its
      text. The package writes that text (point 4).
-   - **An error of Kite's client**: its type and its HTTP status, and
-     never its text: `PermissionException (HTTP 403)`.
+   - **An error of Kite's client**: its type and the client's error
+     code, and never its text: `PermissionException (code 403)`,
+     `DataException (code 502)`. The line calls it the code, since it
+     is not always the status.
    - **Any other error**, Python's own, the operating system's or a
      library's: **its type alone**. It may have been raised while an
      answer of Kite's was being read.
@@ -82,23 +89,28 @@ names the kind of failure (`TokenException`, `PermissionException`,
    `broker.py`.
 2. **Wherever the run logs an error that may have come from a call to
    Kite or from reading its answer, or keeps that error to log later,
-   it uses the description.** The places known today are the run's last
-   line, the skipped name and what its snapshot keeps, the two size
-   lines, the login's line, and the replay's `warm`, which ends an
-   error it does not catch as the run does. A place found later falls
-   under the same rule. A line that logs an error of the file system or
-   of NSE's site stays as it is: no answer of Kite's passes through it.
+   it uses the description, or the error's type alone.** The places
+   known today are the run's last line, the skipped name and what its
+   snapshot keeps, the two size lines, the login's line, and the
+   replay's `warm`: an error it does not catch, at the login or in the
+   download, ends it as the run ends, and the command still exits
+   with a failure. A line that logs less than the description stays as
+   it is: the comparison of ADR-042 names a failed read by its type
+   alone. A place found later falls under the same rule. A line that
+   logs an error of the file system or of NSE's site stays as it is:
+   no answer of Kite's passes through it.
 3. **The run's last line keeps its traceback**: the frames, and each
    error in the chain by the same description. Python's own formatting
    prints the text, so the lines are built from the frames. An error
    Python would not show in the chain is not shown.
-4. **An error of the package's own never takes into its text another
-   error's text, nor a word of an answer of Kite's.** Where it names its
-   cause, it names it by the description. Three break this today and
-   are changed: `BrokerError` for exhausted retries, `SnapshotError`,
-   and what a failed snapshot keeps. The others were read on
-   2026-12-29 and hold none: `RegimeReadError` takes the text of
-   `NoAnswerError`, which is ours.
+4. **The text of an error of the package's own is made of two things
+   only: words the package wrote, and the description of its cause.**
+   It never copies the text of an error that is not the package's own,
+   nor a word of an answer of Kite's. Three break this today and are
+   changed: `BrokerError` for exhausted retries, `SnapshotError`, and
+   what a failed snapshot keeps. The others were read on 2026-12-29
+   and keep it: `RegimeReadError` carries the text of `NoAnswerError`,
+   an error of the package's own whose words the package wrote.
 5. **A failed snapshot keeps the error's type apart from its
    description.** The tables go on recording `error:<type>` with the
    class's name alone, as today, whatever the description says.
@@ -120,6 +132,9 @@ names the kind of failure (`TokenException`, `PermissionException`,
    in every file of the run directory:
    - each of Kite's errors raised through `main`, and through each of
      the other places;
+   - an answer that would not parse, fed to the installed client under
+     a 200 and under a 429: `DataException (code 502)`, and no word of
+     the body;
    - an error raised while an answer is read, the marker in a field of
      the answer, through `main` and through the skipped name;
    - an error chained to another, as its cause and as its context;
@@ -155,9 +170,11 @@ the one this ADR makes the code keep.
 ### Negative
 
 - **The reason Kite gives is no longer in the log.** `InputException
-  (HTTP 400)` says the request was at fault and not how. The owner
-  finds the reason at Kite, or by making the failing call by hand. For
-  the refusal most likely here, an order from an address that is not
+  (code 400)` says the request was at fault and not how. For a read,
+  the owner can make the call again by hand and see the answer. **An
+  order or a cancel is never made again to learn why it failed**: the
+  owner looks at Kite's order book first, as under ADR-049. For the
+  refusal most likely here, an order from an address that is not
   registered, ADR-035's check says so before the login.
 - **Nor is the reason an order was rejected**, in the log or in
   `orders.csv`. The row has the order's id and its status, and Kite's
