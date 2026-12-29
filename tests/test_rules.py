@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY, make_candles, trending_closes
-from stocks_on_the_move.indicators import Snapshot, SnapshotError, annualise, composite_momentum
+from stocks_on_the_move.indicators import Snapshot, SnapshotError, annualise, composite_momentum, median_turnover
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.rules import (
     ExitCheck,
@@ -133,6 +133,14 @@ def test_a_volume_that_is_not_a_number_costs_the_name_its_turnover_and_nothing_e
     assert math.isnan(snap.median_turnover) and sound.median_turnover > 0
     was, now = evaluate(sound, P), evaluate(snap, P)
     assert now == dataclasses.replace(was, turnover=None) and now.status == "ranked"
+
+
+def test_a_turnover_no_float_can_hold_is_no_figure_and_whole_numbers_do_not_wrap_round():
+    # finite products whose two middle ones add up to more than a float holds
+    assert math.isnan(turnover_of([1.0] * 126, [1e308] * 126))
+    # as whole numbers the product would pass the end of a 64-bit integer and come back negative
+    frame = pd.DataFrame(make_candles([1.0] * 126, end=TODAY)).assign(close=10**10, volume=10**10)
+    assert median_turnover(frame, 126) == pytest.approx(1e20)
 
 
 @pytest.mark.parametrize("lookback", [0, -1])

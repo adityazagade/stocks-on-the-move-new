@@ -87,17 +87,18 @@ def median_turnover(frame: pd.DataFrame, lookback: int) -> float:
 
     They are the name's own candles: a session it has none for is not one of them, and is not counted as a
     zero. ``nan``, which is no figure, with fewer candles than that, with one among them whose close or volume is
-    not a finite number, or with a median that is not above zero. A bad volume costs the name its figure and
+    not a finite number, or with a median that is not finite and above zero. A bad volume costs the name its figure and
     nothing else: it never fails the snapshot, for a failed one sells the holding.
     """
     if len(frame) < lookback:
         return math.nan
     tail = frame.iloc[-lookback:]
-    traded = pd.to_numeric(tail["close"], errors="coerce") * pd.to_numeric(tail["volume"], errors="coerce")
-    if not np.isfinite(traded.to_numpy(dtype=float)).all():
+    close, volume = (pd.to_numeric(tail[name], errors="coerce").astype(float) for name in ("close", "volume"))
+    traded = close * volume
+    if not np.isfinite(traded.to_numpy()).all():
         return math.nan
     figure = float(traded.median())
-    return figure if figure > 0 else math.nan
+    return figure if math.isfinite(figure) and figure > 0 else math.nan
 
 
 class SnapshotError(RuntimeError):
