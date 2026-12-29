@@ -2,23 +2,34 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import math
+import os
 import urllib.error
 from datetime import date
 from email.message import Message
 
+import pandas as pd
+import pytest
+
+from stocks_on_the_move import universe
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import (
     BAND_STALE_DAYS,
     NO_BANDS,
     STALE_DAYS,
+    Listing,
     NseArchives,
     NsePriceBands,
     PriceBands,
     StaticUniverse,
     fetch_price_bands,
+    listings_from,
+    nse_universe_listings,
+    nse_universe_symbols,
     parse_bands,
+    write_atomically,
 )
 
 TODAY = date(2026, 9, 16)
@@ -88,6 +99,210 @@ def test_an_unwritable_cache_directory_is_a_warning_not_a_failure(make_settings,
     with caplog.at_level(logging.WARNING, logger=LOG):
         assert nse.symbols() == {"TCS"}
     assert "Could not save the universe copy" in caplog.text
+
+
+# ── the ISIN and the series the list gives each symbol (ADR-042) ─────────
+# The headers of NSE's two lists as read on 2026-12-29, with made-up rows. EQUITY_L.csv has a space before
+# every column name but the first.
+EQUITY_L = """SYMBOL,NAME OF COMPANY, SERIES, DATE OF LISTING, PAID UP VALUE, MARKET LOT, ISIN NUMBER, FACE VALUE
+alphaco,Alpha Company Limited, EQ,06-OCT-2008,1,1, INE000000011,1
+BRAVO-X,Bravo Limited,BE,13-OCT-2008,10,1,ine000000029,10
+CHARLIE,Charlie Limited,BZ,03-JUL-2018,10,1,INE000000037,10
+"""
+NIFTY_500 = """Company Name,Industry,Symbol,Series,ISIN Code
+Alpha Company Ltd.,Chemicals,ALPHACO,EQ,INE000000011
+Delta Ltd.,Capital Goods,DELTA,EQ,INE000000045
+"""
+LISTED = {"TCS": Listing("INE000000011", "EQ"), "INFY": Listing("INE000000029", "BE")}
+
+
+def listed_source(settings: Settings, fetched, *, today: date = TODAY) -> NseArchives:
+    return NseArchives(settings, fetch=lambda _: fetched, today=lambda: today)
+
+
+def test_both_lists_give_each_symbol_its_isin_and_series_and_the_symbols_they_always_gave():
+    full = pd.read_csv(io.StringIO(EQUITY_L))
+    assert listings_from(full, symbol="SYMBOL", isin="ISIN NUMBER", series="SERIES") == {
+        "ALPHACO": Listing("INE000000011", "EQ"),  # found under " ISIN NUMBER", stripped and upper-cased
+        "BRAVO-X": Listing("INE000000029", "BE"),
+        "CHARLIE": Listing("INE000000037", "BZ"),
+    }
+    index = pd.read_csv(io.StringIO(NIFTY_500))
+    listed = listings_from(index, symbol="Symbol", isin="ISIN Code", series="Series")
+    assert listed == {"ALPHACO": Listing("INE000000011", "EQ"), "DELTA": Listing("INE000000045", "EQ")}
+    # the symbols are the expression the fetch has always used, whatever else the list carries
+    assert set(listed) == set(index["Symbol"].str.upper().tolist())
+    assert set(listings_from(full, symbol="SYMBOL", isin="ISIN NUMBER", series="SERIES")) == set(
+        full["SYMBOL"].str.upper().tolist()
+    )
+
+
+def test_a_list_without_an_isin_column_still_gives_its_symbols(caplog):
+    frame = pd.read_csv(io.StringIO("Symbol,Series\nTCS,EQ\nINFY,BE\n"))
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        listed = listings_from(frame, symbol="Symbol", isin="ISIN Code", series="Series")
+    assert listed == {"TCS": Listing("", "EQ"), "INFY": Listing("", "BE")}
+    assert "no 'ISIN Code' column" in caplog.text
+    with pytest.raises(KeyError):  # a list without its symbol column is a failed fetch, as it always was
+        listings_from(frame, symbol="SYMBOL", isin="ISIN Code", series="Series")
+
+
+@pytest.mark.parametrize(
+    "full, text, expected",
+    [
+        (True, EQUITY_L, {"ALPHACO", "BRAVO-X", "CHARLIE"}),
+        (False, NIFTY_500, {"ALPHACO", "DELTA"}),
+    ],
+    ids=["every NSE equity", "the NIFTY 500"],
+)
+def test_the_fetch_reads_the_list_the_settings_name(make_settings, monkeypatch, full, text, expected):
+    urls: list[str] = []
+    parse = pd.read_csv  # the real reader, before the fetch's is replaced
+
+    def read_csv(url):
+        urls.append(url)
+        return parse(io.StringIO(text))
+
+    monkeypatch.setattr(universe.pd, "read_csv", read_csv)
+    monkeypatch.setattr(universe.time, "sleep", lambda _: None)
+    s = make_settings(use_full_nifty_universe=full)
+    listed = nse_universe_listings(s)
+    assert set(listed) == expected == nse_universe_symbols(s)
+    assert all(listing.isin.startswith("INE") and listing.series for listing in listed.values())
+    assert urls[0].endswith("EQUITY_L.csv" if full else "ind_nifty500list.csv")
+
+
+def test_a_fetch_that_keeps_failing_is_an_empty_list(make_settings, monkeypatch):
+    def read_csv(url):
+        raise OSError("unreachable")
+
+    monkeypatch.setattr(universe.pd, "read_csv", read_csv)
+    monkeypatch.setattr(universe.time, "sleep", lambda _: None)
+    assert nse_universe_listings(make_settings(use_full_nifty_universe=True)) == {}
+    assert nse_universe_listings(make_settings()) == {}
+
+
+def test_a_static_universe_has_isins_only_if_it_is_given_them():
+    assert StaticUniverse(["TCS"]).listings() == {}
+    given = StaticUniverse(["tcs"], {"tcs": Listing("INE000000011", "EQ")})
+    assert given.listings() == {"TCS": Listing("INE000000011", "EQ")}
+
+
+def test_a_fetch_with_isins_saves_them_beside_the_copy_and_leaves_the_copy_in_its_form(settings):
+    nse = listed_source(settings, LISTED)
+    assert nse.symbols() == {"TCS", "INFY"}
+    assert nse.listings() == LISTED
+    assert nse.copy_path.read_text() == "# saved 2026-09-16\nINFY\nTCS\n"  # one symbol a line, as ever
+    assert nse.listings_path == settings.cache_dir / "universe-nifty500-isin.csv"
+    assert nse.listings_path.read_text() == (
+        "# saved 2026-09-16\nsymbol,isin,series\nINFY,INE000000029,BE\nTCS,INE000000011,EQ\n"
+    )
+    assert nse.saved_symbols() == {"TCS", "INFY"}  # what the backtest's cache reads is what it was
+    assert sorted(p.name for p in settings.cache_dir.iterdir()) == [  # and no half-written file is left behind
+        "universe-nifty500-isin.csv",
+        "universe-nifty500.txt",
+    ]
+
+
+def test_a_fetch_of_symbols_alone_has_no_isins_and_writes_no_file_beside_the_copy(settings):
+    nse = source(settings, {"TCS", "INFY"})
+    assert nse.symbols() == {"TCS", "INFY"}
+    assert nse.listings() == {}
+    assert not nse.listings_path.exists()
+
+
+def test_an_empty_fetch_takes_the_isins_from_beside_the_copy(settings, caplog):
+    listed_source(settings, LISTED, today=date(2026, 9, 13)).symbols()
+
+    nse = listed_source(settings, {})
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert nse.symbols() == {"TCS", "INFY"}
+    assert nse.listings() == LISTED
+    assert "no ISINs" not in caplog.text
+
+
+def test_a_copy_without_the_file_reads_as_symbols_without_isins(settings, caplog):
+    source(settings, {"TCS", "INFY"}).symbols()  # a copy saved before the list kept its ISINs
+
+    nse = listed_source(settings, {})
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert nse.symbols() == {"TCS", "INFY"}
+    assert nse.listings() == {}
+    assert "no ISINs to go with it (universe-nifty500-isin.csv: no such file)" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "beside, why",
+    [
+        ("# saved 2026-09-12\nsymbol,isin,series\nINFY,INE000000029,BE\nTCS,INE000000011,EQ\n", "not saved with"),
+        ("symbol,isin,series\nINFY,INE000000029,BE\nTCS,INE000000011,EQ\n", "not saved with"),
+        ("# saved 2026-09-13\nsymbol,isin,series\nTCS,INE000000011,EQ\n", "other symbols"),
+        ("# saved 2026-09-13\nsymbol,isin,series\nINFY,X,BE\nTCS,Y,EQ\nWIPRO,Z,EQ\n", "other symbols"),
+        ("# saved 2026-09-13\nsymbol,isin\nINFY,INE000000029\nTCS,INE000000011\n", "not in the form"),
+        ("# saved 2026-09-13\nsymbol,isin,series\nINFY,INE000000029\nTCS,INE000000011,EQ\n", "not in the form"),
+        ("# saved 2026-09-13\nsymbol,isin,series\nINFY,INE000000029,BE,extra\nTCS,Y,EQ\n", "not in the form"),
+        ("# saved 2026-09-13\n", "not in the form"),
+    ],
+    ids=[
+        "another date",
+        "no date line",
+        "a symbol short",
+        "a symbol over",
+        "a column short",
+        "a cell short",
+        "a cell over",
+        "nothing but the date",
+    ],
+)
+def test_a_file_that_is_not_the_copys_is_not_used(settings, caplog, beside, why):
+    saved = listed_source(settings, LISTED, today=date(2026, 9, 13))
+    saved.symbols()
+    saved.listings_path.write_text(beside)
+
+    nse = listed_source(settings, {})
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert nse.symbols() == {"TCS", "INFY"}  # the copy is used as it always was
+    assert nse.listings() == {}
+    assert why in caplog.text
+
+
+def test_a_refresh_cut_short_between_the_two_files_leaves_no_isins_that_belong_to_another_list(
+    settings, monkeypatch, caplog
+):
+    listed_source(settings, LISTED).symbols()  # both files, of one list
+    newer = {**LISTED, "WIPRO": Listing("INE000000053", "EQ")}
+    real = os.replace
+
+    def replace(src, dst):  # the copy is renamed into place; the file beside it never is
+        if str(dst).endswith("-isin.csv"):
+            raise OSError("cut short")
+        real(src, dst)
+
+    monkeypatch.setattr(universe.os, "replace", replace)
+    refreshed = listed_source(settings, newer)  # the same day: both files carry the same date
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert refreshed.symbols() == {"TCS", "INFY", "WIPRO"}
+    assert refreshed.listings() == newer  # this run still has what it fetched
+    assert "Could not save the universe's ISINs" in caplog.text
+    assert not list(settings.cache_dir.glob("*.tmp"))
+
+    later = listed_source(settings, {})
+    assert later.symbols() == {"TCS", "INFY", "WIPRO"}  # the new copy
+    assert later.listings() == {}  # and not the two ISINs left from the list before it
+
+
+def test_a_write_cut_short_leaves_the_file_as_it_was(tmp_path, monkeypatch):
+    path = tmp_path / "list.txt"
+    write_atomically(path, "first\n")
+
+    def fsync(fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(universe.os, "fsync", fsync)
+    with pytest.raises(OSError, match="disk full"):
+        write_atomically(path, "second, and longer\n")
+    assert path.read_text() == "first\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["list.txt"]
 
 
 # ── the price bands (ADR-034) ────────────────────────────────────────────

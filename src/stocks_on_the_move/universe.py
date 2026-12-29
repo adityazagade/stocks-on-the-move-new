@@ -5,6 +5,8 @@ of base symbols into Kite instruments, the ``UniverseSource`` protocol with
 its two implementations — a fixed set, and the NSE archives fetch with a
 last-good copy under the cache directory — and, on the same pattern, NSE's
 daily price-band list, which says which names may be opened (ADR-034).
+The list also says each symbol's ISIN and series, which the source keeps
+for the comparison with the broker's holdings (ADR-042).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import csv
 import io
 import logging
 import math
+import os
 import time
 import urllib.error
 import urllib.request
@@ -91,45 +94,86 @@ def get_universe(ctx: RunContext, symbols: set[str]) -> list[Instrument]:
     ]
 
 
-def fetch_index_constituents(index: str, retries: int = 3) -> list[str]:
-    """Fetch current constituents for a given NSE index from NSE archives.
+@dataclass(frozen=True)
+class Listing:
+    """What NSE's list says of a symbol beside its name (ADR-042): empty where the list did not say."""
 
-    Returns upper-cased list of symbols; empty list if all retries fail.
+    isin: str
+    series: str
+
+
+def _cell(value: object) -> str:
+    return value.strip().upper() if isinstance(value, str) else ""
+
+
+def listings_from(df: pd.DataFrame, *, symbol: str, isin: str, series: str) -> dict[str, Listing]:
+    """``symbol -> Listing`` from one of NSE's two lists (ADR-042).
+
+    The symbols are the ones the list has always given: its symbol column,
+    upper-cased. The ISIN and the series are read from columns named with or
+    without spaces around the name, as ``EQUITY_L.csv`` has them, and are
+    empty where the list has no such column: the symbols never depend on them.
+    """
+    symbols = df[symbol].str.upper().tolist()
+    named = {str(column).strip(): column for column in df.columns}
+
+    def column(name: str) -> list[object]:
+        return df[named[name]].tolist() if name in named else [None] * len(symbols)
+
+    if isin not in named:
+        logger.warning("NSE's list has no '%s' column; a holding can only be matched by its trading symbol", isin)
+    out: dict[str, Listing] = {}
+    for sym, code, ser in zip(symbols, column(isin), column(series), strict=True):
+        if isinstance(sym, str):
+            out[sym] = Listing(_cell(code), _cell(ser))
+    return out
+
+
+def fetch_index_listings(index: str, retries: int = 3) -> dict[str, Listing]:
+    """Fetch current constituents for a given NSE index from NSE archives, each with its ISIN and series.
+
+    Keyed by upper-cased symbol; empty if all retries fail.
     """
     url = f"https://archives.nseindia.com/content/indices/ind_{index.lower().replace(' ', '')}list.csv"
     for attempt in range(1, retries + 1):
         try:
-            df = pd.read_csv(url)
-            return df["Symbol"].str.upper().tolist()
+            return listings_from(pd.read_csv(url), symbol="Symbol", isin="ISIN Code", series="Series")
         except Exception as exc:
             logger.warning("%s fetch failed (%s) – attempt %d/%d", index, exc, attempt, retries)
             time.sleep(1)
     logger.error("Giving up – empty universe filter")
-    return []
+    return {}
 
 
-def fetch_nifty_constituents(retries: int = 3) -> list[str]:
-    """Fetch full NIFTY constituents list from NSE archives."""
+def fetch_nifty_listings(retries: int = 3) -> dict[str, Listing]:
+    """Fetch the full list of NSE equities from NSE archives, each with its ISIN and series."""
     # https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv
     url = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
     for _attempt in range(1, retries + 1):
         try:
-            df = pd.read_csv(url)
-            return df["SYMBOL"].str.upper().tolist()
+            return listings_from(pd.read_csv(url), symbol="SYMBOL", isin="ISIN NUMBER", series="SERIES")
         except Exception as exc:
             logger.error("NIFTY full constituents fetch failed (%s) – empty universe", exc)
             time.sleep(1)
     logger.error("Giving up – empty universe")
-    return []
+    return {}
+
+
+def nse_universe_listings(settings: Settings) -> dict[str, Listing]:
+    """The base symbols the strategy may hold, each with what NSE's list says of it (ADR-042).
+
+    The NIFTY 500 constituents, or every NSE equity.
+    """
+    if settings.use_full_nifty_universe:
+        listed = fetch_nifty_listings()
+        logger.info("Using full NIFTY universe: %d symbols", len(listed))
+        return listed
+    return fetch_index_listings("NIFTY 500")
 
 
 def nse_universe_symbols(settings: Settings) -> set[str]:
     """Base symbols the strategy may hold: the NIFTY 500 constituents, or every NSE equity."""
-    if settings.use_full_nifty_universe:
-        symbols = set(fetch_nifty_constituents())
-        logger.info("Using full NIFTY universe: %d symbols", len(symbols))
-        return symbols
-    return set(fetch_index_constituents("NIFTY 500"))
+    return set(nse_universe_listings(settings))
 
 
 # ── where the list comes from ────────────────────────────────────────────
@@ -138,19 +182,52 @@ class UniverseSource(Protocol):
         """The base symbols the strategy may hold; empty when none could be found."""
         ...
 
+    def listings(self) -> Mapping[str, Listing]:
+        """What the list said of each symbol at the last ``symbols()``; empty where it gave none (ADR-042)."""
+        ...
+
 
 class StaticUniverse:
-    """A fixed set of base symbols: the tests' universe, or a hand-picked list."""
+    """A fixed set of base symbols: the tests' universe, or a hand-picked list.
 
-    def __init__(self, members: Iterable[str]) -> None:
+    It has ISINs only if it is given them (ADR-042): ``listings`` says what
+    NSE's list would of any of the members.
+    """
+
+    def __init__(self, members: Iterable[str], listings: Mapping[str, Listing] | None = None) -> None:
         self._members = frozenset(m.upper() for m in members)
+        self._listings = {symbol.upper(): listing for symbol, listing in (listings or {}).items()}
 
     def symbols(self) -> set[str]:
         return set(self._members)
 
+    def listings(self) -> dict[str, Listing]:
+        return dict(self._listings)
+
 
 STALE_DAYS = 30
 _COPY_HEADER = "# saved "
+
+
+_LISTING_COLUMNS = ["symbol", "isin", "series"]
+
+
+def write_atomically(path: Path, text: str) -> None:
+    """Write ``text`` to a new file beside ``path`` and rename it over ``path`` (ADR-042).
+
+    A write that is cut short leaves ``path`` as it was, never a shorter file
+    that still reads.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class NseArchives:
@@ -161,29 +238,43 @@ class NseArchives:
     that copy with a WARNING naming its age, and a second WARNING past
     ``STALE_DAYS``. With no copy either, the result is empty and the run aborts
     as it always has.
+
+    The ISIN and the series the list gives each symbol are saved in a file of
+    their own beside the copy, ``universe-<name>-isin.csv``, and the copy keeps
+    its form, one symbol a line, for everything else that reads it (ADR-042).
+    That file is used only when it has the copy's date and the copy's symbols;
+    otherwise the copy reads as symbols without ISINs.
     """
 
     def __init__(
         self,
         settings: Settings,
         *,
-        fetch: Callable[[Settings], set[str]] = nse_universe_symbols,
+        fetch: Callable[[Settings], Mapping[str, Listing] | Iterable[str]] = nse_universe_listings,
         today: Callable[[], date] = lambda: ist_now().date(),
     ) -> None:
         self._settings = settings
         self._fetch = fetch
         self._today = today
+        self._listings: dict[str, Listing] = {}
 
     @property
     def copy_path(self) -> Path:
         name = "all-nse" if self._settings.use_full_nifty_universe else "nifty500"
         return Path(self._settings.cache_dir) / f"universe-{name}.txt"
 
+    @property
+    def listings_path(self) -> Path:
+        return self.copy_path.with_name(f"{self.copy_path.stem}-isin.csv")
+
     def symbols(self) -> set[str]:
-        fresh = self._fetch(self._settings)
+        fetched = self._fetch(self._settings)
+        fresh = set(fetched)
         if fresh:
-            self._save(fresh)
+            self._listings = dict(fetched) if isinstance(fetched, Mapping) else {}
+            self._save(fresh, self._listings)
             return fresh
+        self._listings = {}
         saved = self._load()
         if saved is None:
             logger.error("NSE archives unreachable and no saved copy at %s", self.copy_path)
@@ -195,20 +286,37 @@ class NseArchives:
         )
         if age > STALE_DAYS:
             logger.warning("That copy is more than %d days old; the index may have changed since", STALE_DAYS)
+        self._listings = self._load_listings(saved_on, members)
         return members
+
+    def listings(self) -> dict[str, Listing]:
+        """What the list said of each symbol at the last ``symbols()``: from the fetch, or from beside the copy."""
+        return dict(self._listings)
 
     def saved_symbols(self) -> set[str] | None:
         """The last-good copy's members without a fetch, for tools that must not go online (ADR-023)."""
         saved = self._load()
         return None if saved is None else saved[1]
 
-    def _save(self, members: set[str]) -> None:
+    def _save(self, members: set[str], listings: Mapping[str, Listing]) -> None:
         try:
             self.copy_path.parent.mkdir(parents=True, exist_ok=True)
             lines = [f"{_COPY_HEADER}{self._today().isoformat()}", *sorted(members)]
-            self.copy_path.write_text("\n".join(lines) + "\n")
+            write_atomically(self.copy_path, "\n".join(lines) + "\n")
         except OSError as exc:
             logger.warning("Could not save the universe copy to %s (%s)", self.copy_path, exc)
+            return
+        if not listings:  # a list without ISINs: a file left from an earlier one is told apart by its symbols
+            return
+        try:
+            out = io.StringIO()
+            out.write(f"{_COPY_HEADER}{self._today().isoformat()}\n")
+            writer = csv.writer(out, lineterminator="\n")
+            writer.writerow(_LISTING_COLUMNS)
+            writer.writerows((symbol, listings[symbol].isin, listings[symbol].series) for symbol in sorted(listings))
+            write_atomically(self.listings_path, out.getvalue())
+        except OSError as exc:
+            logger.warning("Could not save the universe's ISINs to %s (%s)", self.listings_path, exc)
 
     def _load(self) -> tuple[date, set[str]] | None:
         try:
@@ -225,6 +333,41 @@ class NseArchives:
             logger.warning("Ignoring the universe copy at %s: unreadable date line", self.copy_path)
             return None
         return saved_on, {line.strip().upper() for line in body.splitlines() if line.strip()}
+
+    def _load_listings(self, saved_on: date, members: set[str]) -> dict[str, Listing]:
+        """The ISINs saved beside the copy, when they are the copy's: its date and its symbols (ADR-042)."""
+        read = self._read_listings(saved_on, members)
+        if isinstance(read, str):
+            logger.warning(
+                "The saved universe has no ISINs to go with it (%s: %s); a holding can only be matched by its "
+                "trading symbol",
+                self.listings_path.name,
+                read,
+            )
+            return {}
+        return read
+
+    def _read_listings(self, saved_on: date, members: set[str]) -> dict[str, Listing] | str:
+        """The file's listings, or the reason it is not the copy's."""
+        try:
+            text = self.listings_path.read_text()
+        except OSError:
+            return "no such file"
+        head, _, body = text.partition("\n")
+        if not head.startswith(_COPY_HEADER) or head[len(_COPY_HEADER) :].strip() != saved_on.isoformat():
+            return "not saved with the copy"
+        rows = csv.DictReader(io.StringIO(body))
+        if rows.fieldnames != _LISTING_COLUMNS:
+            return "not in the form expected"
+        out: dict[str, Listing] = {}
+        for row in rows:
+            symbol, isin, series = (row.get(name) for name in _LISTING_COLUMNS)
+            if not symbol or isin is None or series is None or None in row:
+                return "not in the form expected"
+            out[symbol.strip().upper()] = Listing(isin.strip().upper(), series.strip().upper())
+        if set(out) != members:
+            return "it lists other symbols than the copy"
+        return out
 
 
 # ── the price bands: what the exchange lets us open (ADR-034) ────────────

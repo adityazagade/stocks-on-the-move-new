@@ -650,6 +650,27 @@ What was built, step by step:
 
    The reviewer's reading of the first commit brought the second,
    third and fourth of these, and the SDK's error in the first.
+2. **The list keeps the ISIN and the series** (2026-12-29).
+   `universe.py` has `Listing`: an ISIN and a series. `UniverseSource`
+   has `listings()` beside `symbols()`: what the list said of each
+   symbol at the last `symbols()`. `NseArchives` saves them in
+   `universe-<name>-isin.csv` beside the copy, each of the two
+   through a rename, and reads that file only with the copy's date
+   and the copy's symbols. A `StaticUniverse` takes listings as its
+   second argument. What the build settled:
+   - **The symbols do not depend on the two new columns.** A list
+     without an ISIN column gives its symbols as before, with a
+     WARNING.
+   - **A list fetched as symbols alone writes no file**, and a file
+     left from an earlier list is told apart by its symbols.
+   - **The two fetch functions return listings** where they returned
+     symbols, and `nse_universe_symbols` gives the set it gave.
+
+   Checked on NSE's two lists as fetched that day into a scratch
+   directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct
+   ISINs, in the series EQ, BE and BZ; the NIFTY 500's list gave 500
+   with 500. The symbols are those of the copies saved two and six
+   days before, and three listed since.
 
 ## Notes
 
