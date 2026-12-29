@@ -293,10 +293,11 @@ would have and no rank. The run's log has one line with the size of the set,
 the turnover of its last name and the holdings kept outside it.
 
 **Turn it on with a `PLAN_ONLY=1` run first**, and read that run's
-`exits.csv`. The first run with the mode on sells, in one go, every holding
-beyond the hold rank, and judges the rest against a cut-off of at most a
-fifth of the count. For a portfolio built on the whole exchange that can be
-most of it.
+`exits.csv`. Unless its ranking is empty, the first run with the mode on tries
+to sell, in one go, every holding beyond the hold rank, and judges the rest
+against a cut-off of `CUT_OFF_PCT` of the count, 100 names of 500 at the
+default 20%. For a portfolio built on the whole exchange that can be most
+of it.
 
 Every instrument's verdict — `ranked`, `disqualified` or `excluded`, with the
 rule that stopped it (`history`, `non_compliant`, `price_band`, `below_ma100`,
