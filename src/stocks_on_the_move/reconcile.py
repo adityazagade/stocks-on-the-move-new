@@ -32,6 +32,13 @@ have, and the equity segment's funds figures. A holding the ledger does not
 have is counted, and never named, counted in shares or valued. An error is
 logged by its type alone: its message may quote Kite's answer.
 
+A holding the instrument list no longer names is followed to the one
+symbol the list has for its base symbol, on the evidence of the broker's
+row: ``follow`` says which, and the run carries the holding under that
+symbol from the comparison on. It is built and switched off
+(``FOLLOWS_MOVED_HOLDINGS``) until the owner's run of the ADR's plan step 5
+has borne out the quantities it rests on.
+
 ``compare`` is the pure part: positions, the broker's rows, the list's
 ISINs and the sides booked today in, rows and counts out. The day's trades
 are read for it afresh and kept nowhere: the run's own record of them
@@ -54,7 +61,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from stocks_on_the_move.broker import Funds, Holding
+from stocks_on_the_move.broker import Funds, Holding, Instrument
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import read_booked_today
@@ -76,7 +83,41 @@ CASH_FIGURE = "live_balance"
 # the broker's two, and REFUSED, which a send answered with a 4xx leaves.
 NOTHING_FILLED = frozenset({"REFUSED", "REJECTED", "CANCELLED"})
 
+# Whether a run that compares follows a holding the instrument list no longer names (the ADR's point 6).
+# Built ahead of the owner's run of plan step 5 and off until that run has borne the quantities out: the
+# commit that makes ``block_buys`` the default turns it on. Never set anywhere else.
+FOLLOWS_MOVED_HOLDINGS = False
+
 Verdict = Literal["match", "fewer", "more", "absent", "traded_today"]
+
+# Why a holding the instrument list no longer names was not followed
+Unresolved = Literal[
+    "holding_series",  # the holding is a bond, a rights entitlement, an SME share: never followed into a share
+    "no_candidate",  # no NSE instrument shares its base symbol
+    "several_candidates",  # more than one does
+    "candidate_series",  # the one that does is no share in EQ, BE or BZ
+    "no_isin",  # NSE's list gives the base symbol no ISIN to look for
+    "no_row",  # the broker has no holding with that ISIN
+    "not_adding_up",  # the portfolio's positions of that base symbol are not the broker's quantity together
+]
+
+
+@dataclass(frozen=True)
+class Move:
+    """Positions of one base symbol, carried from here on as the one symbol the instrument list has for it.
+
+    ``was`` is every position the move takes the place of: the holdings the
+    list no longer names, and the one already under ``to`` where the
+    portfolio had it. ``quantity`` is their sum.
+    """
+
+    to: str
+    was: tuple[str, ...]
+    quantity: int
+
+    @property
+    def gone(self) -> list[str]:
+        return [symbol for symbol in self.was if symbol != self.to]
 
 
 @dataclass(frozen=True)
@@ -162,6 +203,83 @@ def isin_of(symbol: str, listings: Mapping[str, Listing]) -> str:
         return ""
     listing = listings.get(base_symbol(symbol))
     return listing.isin if listing is not None else ""
+
+
+def follow(
+    positions: Mapping[str, int],
+    instruments: Sequence[Instrument],
+    listings: Mapping[str, Listing],
+    holdings: Sequence[Holding],
+) -> tuple[list[Move], dict[str, Unresolved]]:
+    """Which holdings the instrument list no longer names are followed, and why each of the others is not.
+
+    A holding is followed when its own symbol is in EQ, BE or BZ, exactly
+    one NSE instrument shares its base symbol, that instrument is a share
+    in one of those series too, and the broker has a holding with the ISIN
+    NSE's list gives the base symbol, under whatever exchange and symbol
+    Kite reports it. Where the portfolio has more than one position of that
+    base symbol in those series, the one already under the new symbol among
+    them, they are followed only when together they are the broker's
+    quantity: when they are not, the same shares may be in the file twice,
+    and each is left as it is.
+
+    Returns the moves and, for each holding left as it is, the reason. It
+    changes nothing, and its result does not depend on the order of the
+    positions, the instruments or the rows.
+    """
+    named: set[str] = set()
+    sharing: dict[str, list[Instrument]] = {}
+    for instrument in instruments:
+        symbol = instrument.tradingsymbol.upper()
+        named.add(symbol)
+        sharing.setdefault(base_symbol(symbol), []).append(instrument)
+    owned: dict[str, int] = {}
+    for row in holdings:
+        if row.isin:
+            owned[row.isin] = owned.get(row.isin, 0) + row.owned
+    held = {symbol.upper(): qty for symbol, qty in positions.items()}
+    lost = sorted(symbol for symbol in held if symbol not in named)
+
+    moves: list[Move] = []
+    unresolved: dict[str, Unresolved] = {}
+    for base in sorted({base_symbol(symbol) for symbol in lost}):
+        ours = [symbol for symbol in lost if base_symbol(symbol) == base]
+        shares = [symbol for symbol in ours if series_of(symbol) in LISTED_SERIES]
+        unresolved.update({symbol: "holding_series" for symbol in ours if symbol not in shares})
+        if not shares:
+            continue
+        candidates = sharing.get(base, [])
+        listing = listings.get(base)
+        isin = listing.isin if listing is not None else ""
+        together = sorted(s for s in held if base_symbol(s) == base and series_of(s) in LISTED_SERIES)
+        quantity = sum(held[symbol] for symbol in together)
+        reason: Unresolved
+        if not candidates:
+            reason = "no_candidate"
+        elif len(candidates) > 1:
+            reason = "several_candidates"
+        elif not _is_listed_share(candidates[0]):
+            reason = "candidate_series"
+        elif not isin:
+            reason = "no_isin"
+        elif owned.get(isin, 0) <= 0:  # a row without a share is no holding
+            reason = "no_row"
+        elif len(together) > 1 and quantity != owned[isin]:
+            reason = "not_adding_up"
+        else:
+            moves.append(Move(candidates[0].tradingsymbol.upper(), tuple(together), quantity))
+            continue
+        unresolved.update(dict.fromkeys(shares, reason))
+    return moves, unresolved
+
+
+def _is_listed_share(instrument: Instrument) -> bool:
+    """An NSE equity instrument in EQ, BE or BZ: what the run's universe is made of."""
+    return (
+        instrument.instrument_type == "EQ"
+        and instrument.segment == "NSE"
+        and series_of(instrument.tradingsymbol) in LISTED_SERIES
+    )
 
 
 def compare(
@@ -382,7 +500,9 @@ def report(ctx: RunContext, account: Account | None, source: UniverseSource | No
         return ()
     s = ctx.settings
     try:
-        causes = _report(ctx, account, source.listings() if source is not None else {})
+        # a kill-switch run has no list to go by, so it follows nothing
+        follows = FOLLOWS_MOVED_HOLDINGS and source is not None
+        causes = _report(ctx, account, source.listings() if source is not None else {}, follows=follows)
     except Exception as exc:
         logger.error("RECONCILE: the comparison could not be made (%s); the run goes on", type(exc).__name__)
         causes = ["read_failed"]
@@ -410,7 +530,40 @@ def _difference(figure: float | None, ledger_cash: float) -> float | None:
     return None if figure is None else round(figure - ledger_cash, 2)
 
 
-def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) -> list[str]:
+def _follow(ctx: RunContext, holdings: Sequence[Holding], listings: Mapping[str, Listing]) -> dict[str, Any]:
+    """Carry each moved holding under its new symbol from here on; what ``run.json`` says of it (point 6).
+
+    The portfolio's positions are changed here, before the quantities are
+    compared and before anything is ranked, sized or sold: the candles, the
+    exits, the orders and the portfolio file the run writes all go by them.
+    """
+    positions = ctx.portfolio.positions
+    moves, unresolved = follow(positions, ctx.broker.instruments("NSE"), listings, holdings)
+    for move in moves:
+        for symbol in move.was:
+            del positions[symbol]
+        positions[move.to] = move.quantity
+        logger.warning(
+            "RECONCILE %s: the instrument list no longer names it, and the broker has a holding with its ISIN: "
+            "the run carries it as %s from here on (%d share(s)%s)",
+            ", ".join(move.gone),
+            move.to,
+            move.quantity,
+            f", with the {move.to} the portfolio already had" if move.to in move.was else "",
+        )
+    for symbol, reason in unresolved.items():
+        logger.warning(
+            "RECONCILE %s: the instrument list no longer names it, and it is not followed (%s): it is left as it is",
+            symbol,
+            reason,
+        )
+    return {
+        "moved": [{"from": move.gone, "to": move.to, "quantity": move.quantity} for move in moves],
+        "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
+    }
+
+
+def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], *, follows: bool = False) -> list[str]:
     """The comparison and its report; the causes it found that hold back buys under ``block_buys``, in a fixed order."""
     pf = ctx.portfolio
     s = ctx.settings
@@ -463,7 +616,11 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
     day = (ctx.started or ctx.now()).date()
     booked = read_booked_today(ctx, day)
     not_compared: list[str] = []
+    followed: dict[str, Any] = {}
     if account.holdings is not None:
+        if follows:  # after the reads and before the quantities are compared
+            followed = _follow(ctx, account.holdings, listings)
+            warned = warned or bool(followed["moved"] or followed["unresolved"])
         result = compare(pf.positions, account.holdings, listings, booked)
         ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
         counts.update(
@@ -492,6 +649,8 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
             warned = True
             causes.append("broker_only")
             logger.warning("RECONCILE: the broker has %d holding(s) the ledger does not have", result.broker_only)
+        if followed.get("unresolved"):
+            causes.append("unresolved")
 
     # the day: what an earlier run booked or sent today is not in the holdings until the next trading day
     if booked:
@@ -515,6 +674,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
 
     entry.update(
         counts,
+        **followed,
         traded_today=len(booked),
         orders_unsettled=unsettled,
         buys_held_back=bool(causes) and blocks(s),

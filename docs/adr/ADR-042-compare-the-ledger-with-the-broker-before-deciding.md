@@ -862,6 +862,40 @@ decides what becomes of what was built.
    carries the text of Kite's error, as it has since ADR-015. That
    is not this ADR's to change, and ADR-050 proposes it.
 
+7. **The moved holding** (2026-12-29), built and switched off. The
+   lookup is `reconcile.follow`, made in the comparison after the
+   reads and before the quantities are compared, and what it finds is
+   applied to the run's positions there. It runs only when the
+   constant `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is true. The
+   constant is false, so no run follows anything yet: the commit
+   that makes `block_buys` the default after step 5 sets it. What
+   the build settled:
+   - **"The instrument list no longer names" a holding** when no NSE
+     instrument has its trading symbol. Every NSE instrument that
+     shares the base symbol counts towards "exactly one", and the
+     one must be an equity instrument of the NSE segment in `EQ`,
+     `BE` or `BZ`.
+   - **A row without a share is no row.** The broker "holds that
+     security" when its rows with the ISIN own at least one share,
+     settled and T+1 together.
+   - **A single holding is followed whatever the broker's
+     quantity**, and the comparison then reports the difference.
+     Only where the portfolio has more than one position of the base
+     symbol must they be the broker's quantity together.
+   - **The holdings read decides.** A run whose holdings could not
+     be read follows nothing. One whose funds alone could not be
+     read still follows: the rows are there to go by.
+   - **`run.json` has `moved` and `unresolved` where the lookup was
+     made**, empty where it found nothing, and neither where it was
+     not made. `moved` gives the symbols left, the symbol taken and
+     the quantity carried; `unresolved` the holding and one of seven
+     reasons: `holding_series`, `no_candidate`, `several_candidates`,
+     `candidate_series`, `no_isin`, `no_row`, `not_adding_up`. The
+     cause that holds back the buys is `unresolved`.
+   - **The opening figure of step 3 is taken before the lookup**, as
+     it is before the candles. A followed holding is in the run's
+     closing figure and not in its opening one.
+
 ## Notes
 
 What we do not know, and the owner's own account settles (steps 5 and
