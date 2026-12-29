@@ -680,9 +680,9 @@ def test_order_status_with_no_history_yet_is_unknown_not_terminal():
     assert not status.terminal
 
 
-# ── KiteBroker: a send that was tried again (ADR-042) ────────────────────
+# ── KiteBroker: when a send is tried again (ADR-049) ─────────────────────
 class AnsweringKite(FakeKite):
-    """A client whose ``place_order`` and ``profile`` raise ``answers`` in turn, and then go through."""
+    """A client whose ``place_order``, ``cancel_order`` and ``profile`` raise ``answers`` in turn, then go through."""
 
     def __init__(self, *answers: Exception):
         super().__init__()
@@ -698,31 +698,62 @@ class AnsweringKite(FakeKite):
         self._answer()
         return super().place_order(**kwargs)
 
+    def cancel_order(self, variety, order_id, parent_order_id=None):
+        self._answer()
+        return super().cancel_order(variety, order_id, parent_order_id)
+
     def profile(self):
         self._answer()
         return super().profile()
 
 
 BUY_ONE = Order("TCS", "BUY", 1, "MARKET")
-TOLD_BY_ITS_WORDS = NetworkException("SECRET-MARKER gateway said 429", code=503)  # a rate limit by ADR-036's reading
+# What ADR-036 took for a rate limit before Kite had ever sent one: the words, under a status that proves nothing
+TOLD_BY_ITS_WORDS = [
+    NetworkException("Too many requests", code=503),
+    NetworkException("gateway said 429", code=503),
+    NetworkException("too many requests"),  # the client's own default for the class is a 503
+]
+BY_ITS_STATUS = [NetworkException("Too many requests", code=429), GeneralException("slow down", code=429)]
+SENDS = {
+    "place_order": lambda b: b.place_order(BUY_ONE),
+    "cancel_order": lambda b: b.cancel_order("240912000001"),
+}
 
 
-def test_a_send_tried_again_after_an_answer_that_proves_nothing_is_never_a_refusal():
-    kite = AnsweringKite(TOLD_BY_ITS_WORDS, PermissionException("SECRET-MARKER not allowed", code=403))
-    b, _ = broker(kite, interval=0.0)
+@pytest.mark.parametrize("send", SENDS)
+@pytest.mark.parametrize("answer", TOLD_BY_ITS_WORDS, ids=["words", "429 in the text", "no status given"])
+def test_a_send_answered_with_the_words_and_no_429_is_made_once_and_its_error_leaves_as_it_came(send, answer):
+    kite = AnsweringKite(answer)
+    b, sleeps = broker(kite, retries=5, interval=0.0)
 
-    with pytest.raises(BrokerError) as raised:
-        b.place_order(BUY_ONE)
+    with pytest.raises(NetworkException) as raised:
+        SENDS[send](b)
 
-    # the 403 is the second attempt's; the first may have been taken, and a refusal would let a later run buy again
-    assert kite.attempts == 2 and not refused(raised.value)
-    assert isinstance(raised.value.__cause__, PermissionException) and refused(raised.value.__cause__)
-    assert "PermissionException" in str(raised.value) and "SECRET-MARKER" not in str(raised.value)
+    # the answer does not say the request was not taken, and a second place_order would be a second order
+    assert raised.value is answer and kite.attempts == 1 and sleeps == []
+    assert not refused(raised.value)  # so the order's row stays SENDING (ADR-042)
+    assert b.call_counts()["other"]["rate_limited"] == 0
+
+
+@pytest.mark.parametrize("send", SENDS)
+@pytest.mark.parametrize("answer", BY_ITS_STATUS, ids=["NetworkException", "GeneralException"])
+def test_a_send_answered_with_a_429_by_its_status_is_tried_again(send, answer, caplog):
+    kite = AnsweringKite(answer)
+    b, sleeps = broker(kite, retries=5, interval=0.0)
+
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
+        answered = SENDS[send](b)
+
+    assert answered == ("240912000001" if send == "place_order" else None)
+    assert kite.attempts == 2 and sleeps == [0.25]  # a 429 says the request was turned away: nothing was taken
+    assert b.call_counts()["other"]["rate_limited"] == 1
+    assert [r for r in caplog.records if r.levelno == logging.ERROR] == []
 
 
 def test_a_send_tried_again_after_a_429_by_its_status_is_refused_when_the_next_answer_is_a_4xx():
     last = InputException("the order was at fault", code=400)
-    kite = AnsweringKite(NetworkException("Too many requests", code=429), GeneralException("slow down", code=429), last)
+    kite = AnsweringKite(*BY_ITS_STATUS, last)
     b, _ = broker(kite, retries=5, interval=0.0)
 
     with pytest.raises(InputException) as raised:
@@ -731,31 +762,40 @@ def test_a_send_tried_again_after_a_429_by_its_status_is_refused_when_the_next_a
     assert raised.value is last and refused(raised.value) and kite.attempts == 3  # every attempt was a 4xx
 
 
-def test_a_send_that_goes_through_after_an_answer_that_proves_nothing_is_said_at_error(caplog):
-    kite = AnsweringKite(TOLD_BY_ITS_WORDS)
-    b, _ = broker(kite, interval=0.0)
+def test_a_send_tried_again_after_a_429_by_its_status_then_told_by_the_words_is_not_made_a_third_time():
+    last = NetworkException("Too many requests", code=503)
+    kite = AnsweringKite(BY_ITS_STATUS[0], last)
+    b, _ = broker(kite, retries=5, interval=0.0)
 
-    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
-        assert b.place_order(BUY_ONE) == "240912000001"
+    with pytest.raises(NetworkException) as raised:
+        b.place_order(BUY_ONE)
 
-    said = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(said) == 1 and "does not prove the earlier attempt was not taken" in said[0]
-    assert kite.attempts == 2 and "SECRET-MARKER" not in caplog.text
-
-
-def test_a_send_that_goes_through_after_a_429_by_its_status_says_nothing_at_error(caplog):
-    b, _ = broker(AnsweringKite(GeneralException("slow down", code=429)), interval=0.0)
-    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
-        assert b.place_order(BUY_ONE) == "240912000001"
-    assert [r for r in caplog.records if r.levelno == logging.ERROR] == []
+    assert raised.value is last and kite.attempts == 2 and not refused(raised.value)
 
 
-def test_a_read_tried_again_raises_what_kite_answered_as_it_came():
+@pytest.mark.parametrize("send", SENDS)
+def test_a_send_answered_with_a_429_through_every_attempt_is_a_broker_error_and_no_refusal(send):
+    kite = AnsweringKite(*[GeneralException("slow down", code=429) for _ in range(9)])
+    b, _ = broker(kite, retries=3, interval=0.0)
+
+    with pytest.raises(BrokerError, match="3 attempts") as raised:
+        SENDS[send](b)
+
+    assert kite.attempts == 3 and not refused(raised.value)  # the row of such a send stays SENDING (ADR-049)
+
+
+@pytest.mark.parametrize("answer", TOLD_BY_ITS_WORDS, ids=["words", "429 in the text", "no status given"])
+def test_a_read_answered_with_the_words_is_tried_again_as_before(answer):
     last = PermissionException("not allowed", code=403)
-    b, _ = broker(AnsweringKite(TOLD_BY_ITS_WORDS, last), interval=0.0)
+    kite = AnsweringKite(answer, last)
+    b, sleeps = broker(kite, retries=5, interval=0.0)
+
     with pytest.raises(PermissionException) as raised:
         b.profile()
-    assert raised.value is last  # a read changes nothing at Kite: there is no earlier attempt to be in doubt about
+
+    # a read changes nothing at Kite, so ADR-036's reading of the words stays for it
+    assert raised.value is last and kite.attempts == 2 and sleeps == [0.25]
+    assert b.call_counts()["other"]["rate_limited"] == 1
 
 
 # ── KiteBroker: the account's holdings and funds (ADR-042) ───────────────

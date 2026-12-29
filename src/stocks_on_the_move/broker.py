@@ -206,19 +206,25 @@ def refused(exc: BaseException) -> bool:
     puts the answer's HTTP status on the error it raises for an answer it
     could read. For an answer it could not read it raises its own error,
     which carries a 5xx; for no answer at all the error is not Kite's.
-    Neither proves anything, and nor does ``BrokerError`` after the retries
-    of a rate limit: a rate limit is also told by its message, whatever the
-    status was.
+    Neither proves anything. ``BrokerError`` after the retries of a rate
+    limit is no refusal here either: the row of such a send stays
+    ``SENDING`` (ADR-049).
     """
     code = getattr(exc, "code", None)
     return isinstance(exc, KiteException) and type(code) is int and 400 <= code <= 499
 
 
-def _is_rate_limit(exc: KiteException) -> bool:
-    """HTTP 429 on the exception, whatever its type; or what Kite has been assumed to send (ADR-036)."""
+def _is_rate_limit(exc: KiteException, *, read: bool) -> bool:
+    """HTTP 429 on the exception, whatever its type; and for a read, what Kite has been assumed to send (ADR-036).
+
+    A call that is no read is tried again on the status alone (ADR-049).
+    A 429 says the request was turned away. The words without the status
+    come with a 5xx, which does not say the request was not taken, and a
+    second ``place_order`` would be a second order.
+    """
     if getattr(exc, "code", None) == 429:
         return True
-    if not isinstance(exc, NetworkException):
+    if not read or not isinstance(exc, NetworkException):
         return False
     msg = str(exc).lower()
     return "too many requests" in msg or "429" in msg
@@ -396,42 +402,22 @@ class KiteBroker:
 
         Raises ``BrokerError`` when the 429 retries run out. ``read`` says the
         call changes nothing at the broker, so sending it twice is harmless.
-
-        A call that is no read may be tried again after an answer that does
-        not prove the first attempt was not taken: a rate limit told by its
-        message and not by a 4xx status (ADR-036). What a later attempt
-        raises then says nothing of the earlier one, so it leaves as a
-        ``BrokerError``, which ``refused`` never takes for a refusal
-        (ADR-042); and a later attempt that goes through is logged at ERROR.
+        A call that is no read is tried again only after a 429 by its status,
+        the one answer that says the attempt before was not taken (ADR-049).
         """
         counts = self._counts[kind]
         delay = 0.25
         rate_limited = 0
         lost = 0
         last: Exception | None = None
-        doubt = False  # an earlier attempt of a call that is no read may have been taken
         while rate_limited < self._max_retries:
             started = self._wait_turn(kind)
             counts.requests += 1
             try:
-                answer = fn(*args, **kwargs)
-                if doubt:
-                    logger.error(
-                        "A request that changes something at Kite went through on a later attempt, after an "
-                        "answer that does not prove the earlier attempt was not taken: Kite's order book says "
-                        "whether there are two"
-                    )
-                return answer
+                return fn(*args, **kwargs)
             except KiteException as exc:
-                if not _is_rate_limit(exc):
-                    if doubt:
-                        raise BrokerError(
-                            f"Kite answered a later attempt with an error ({type(exc).__name__}), after an answer "
-                            "that does not prove the earlier attempt was not taken: what became of it is not known"
-                        ) from exc
+                if not _is_rate_limit(exc, read=read):
                     raise
-                if not read and not refused(exc):
-                    doubt = True
                 last = exc
                 rate_limited += 1
                 counts.rate_limited += 1

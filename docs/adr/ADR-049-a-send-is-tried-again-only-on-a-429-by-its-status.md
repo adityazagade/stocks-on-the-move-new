@@ -1,6 +1,6 @@
 # ADR-049: A send is tried again only on a 429 by its status
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-29
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -172,6 +172,27 @@ both. The owner did not accept it in so many words: on the same day
 they had left the acceptance of an ADR to the reviewer, as ADR-042
 records. The status rests on that and is the owner's to undo.
 
-ADR-036 is marked Superseded by this ADR from the same commit.
+ADR-036 is marked Superseded by this ADR from the same commit. The
+reviewer read both wordings and the two status changes afterwards and
+approved them as they stand.
 
-Nothing is built yet.
+Built on 2026-12-29, in one commit.
+
+- `_is_rate_limit` is asked with the call's `read`. For a call that is
+  no read only a `code` of 429 is a rate limit; for a read both tests
+  of ADR-036 stand.
+- The doubt that ADR-042's correction kept in `KiteBroker.call`, the
+  `BrokerError` it raised and its ERROR line are gone. `refused` reads
+  every error as it did.
+- Tests against a fake client, for `place_order` and `cancel_order`
+  each: an answer with the words under a 503, with "429" in its text,
+  and with no status given, is made once and leaves as it came; a 429
+  by its status is tried again; a 429 and then the words is not made a
+  third time; a 429 through every attempt is a `BrokerError` and no
+  refusal. A read answered with the words is tried again as before.
+  Eight wrong versions of the rule each fail a test.
+- `ONBOARDING.md`, section 4, says when a send is tried again.
+
+What Kite sends for a rate limit on a send has still not been seen in
+a run. If it is the words without the status, the run ends as the
+Consequences say, and that run's log is the evidence to decide on.

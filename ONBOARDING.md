@@ -317,7 +317,11 @@ download at `KITE_RPS` after the one before it, which is the gap between an
 order and the poll that follows. It retries HTTP 429 with exponential
 backoff and raises `BrokerError` when the retries run out. A read that
 loses its connection is tried three times; **an order or a cancel never
-is**, because the first attempt may have reached the exchange. Do not add
+is**, because the first attempt may have reached the exchange. For the
+same reason **an order or a cancel is tried again only on a 429 by its
+status**, which says the request was turned away: a read is also tried
+again on Kite's words for a rate limit under any status, and a send never
+is (ADR-049). Do not add
 a pause of your own around a broker call. Never touch `KiteConnect` outside
 that adapter; no module but `broker.py` and `kite_auth.py` imports
 `kiteconnect`.
