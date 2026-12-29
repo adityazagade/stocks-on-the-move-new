@@ -1,6 +1,6 @@
 # ADR-051: block_buys and the moved holding go live before the quantity check
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-29
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -198,5 +198,14 @@ As ADR-005's status records plan steps the owner waived.
 
 ## Implementation Status
 
-Proposed on 2026-12-29, on the owner's instruction quoted in the
-Context. Nothing of it is on `main` yet.
+Accepted on 2026-12-29. Point 1 is the owner's own instruction,
+quoted in the Context. The rest restates ADR-042: the outcomes of the
+check, and what is carried forward. The reviewer asked for this ADR,
+had three things corrected while it was Proposed (the outcomes did not
+cover every run; what keeps it from Implemented; what `off` gives
+back), and then recommended accepting it as it stands. The owner did
+not accept this text in so many words: they had left the acceptance
+of an ADR to the reviewer that day, as ADR-042 records. The status
+rests on that and is the owner's to undo.
+
+ADR-042 is marked Superseded by this ADR from the same commit.

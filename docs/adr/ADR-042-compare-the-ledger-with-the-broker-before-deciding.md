@@ -1,6 +1,6 @@
 # ADR-042: Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-051](ADR-051-block-buys-and-the-moved-holding-go-live-before-the-quantity-check.md)
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
