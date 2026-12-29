@@ -11,7 +11,10 @@ Rule 9 of `CLAUDE.md` says a run never logs or prints a credential, nor
 "the contents of a Kite response". ADR-015 records the same of its
 logging: "Nothing logs a token, a secret or a Kite response body".
 
-An error that Kite's client raises carries a response in its text:
+Kite's words reach a run's log and its files three ways.
+
+**In an error that Kite's client raises.** The error carries a response
+in its text:
 
 - **For an answer the client could read**, the text is the `message` of
   Kite's error answer: a sentence Kite wrote, about the request it was
@@ -21,15 +24,27 @@ An error that Kite's client raises carries a response in its text:
   answer to the login's exchange of the request token were cut short,
   that body would hold the access token.
 
-The run logs that text in five places:
+**In an error raised while an answer of Kite's is being read.** Python
+puts the value it could not read into the error's text: `int()` of a
+field that is no number raises a `ValueError` that quotes the field.
+Such an error is Python's own, and nothing in it says where the value
+came from. The reviewer of this ADR's first draft put a marker into an
+order's `filled_quantity` and found it in that text (2026-12-29).
+
+**In an order's status message.** ADR-019 reads Kite's `status_message`
+for an order, logs it where nothing filled and writes it to
+`orders.csv`. It is Kite's sentence on why an order was rejected, and
+what it may name of the request or the account is not ours to know.
+
+The run logs an error's text in these places:
 
 1. **The run's last line.** `main` logs `Run failed: <text>` with the
    traceback, whose last line repeats the text, and so does the line of
    every error chained to it. It goes to the console and to `run.log`.
 2. **A name whose candle read failed**: `<symbol> skipped – <type>:
-   <text>`, at WARNING. The snapshot keeps `<type>: <text>`, and the
-   two `size calc error` lines log it again when the name comes to be
-   sized.
+   <text>`, at WARNING. The snapshot keeps `<type>: <text>`,
+   `SnapshotError` carries it on, and the two `size calc error` lines
+   log it again when the name comes to be sized.
 3. **The login**: `Kite rejected the request token (<text>)`.
 4. **`BrokerError`**, raised when the retries of a rate limit run out,
    holds the last error's text in its own, and reaches line 1.
@@ -39,6 +54,9 @@ The run logs that text in five places:
    with a marker in the text of a `DataException`, of a
    `PermissionException` and of an exhausted retry each turning up on
    the console and in `run.log`.
+
+One other command logs in: the replay's `warm`. An error it does not
+catch is left to Python, which prints the text on the console.
 
 None of this is new: line 1 is as ADR-015 left it. The tests of
 ADR-015 hold that the two test credentials are in neither the console
@@ -51,38 +69,88 @@ names the kind of failure (`TokenException`, `PermissionException`,
 
 ## Decision
 
-1. **An error of Kite's client is logged as its type and its HTTP
-   status, and never as its text**: `PermissionException (HTTP 403)`.
-   One pure function in `broker.py` gives that description for a
-   `KiteException` and the type and text, as today, for any other
-   error: ours, the operating system's and the HTTP library's carry no
-   answer of Kite's.
-2. **Wherever the run logs an error that may be Kite's, or keeps its
-   text to log later, it uses that description.** The places known
-   today are the five above: the run's last line, the skipped name and
-   what its snapshot keeps, the two size lines and the login's line. A
-   place found later falls under the same rule.
+1. **An error is described by whose words its text is.**
+   - **An error of a class this package defines**: its type and its
+     text. The package writes that text (point 4).
+   - **An error of Kite's client**: its type and its HTTP status, and
+     never its text: `PermissionException (HTTP 403)`.
+   - **Any other error**, Python's own, the operating system's or a
+     library's: **its type alone**. It may have been raised while an
+     answer of Kite's was being read.
+
+   One pure function gives that description, beside `refused` in
+   `broker.py`.
+2. **Wherever the run logs an error that may have come from a call to
+   Kite or from reading its answer, or keeps that error to log later,
+   it uses the description.** The places known today are the run's last
+   line, the skipped name and what its snapshot keeps, the two size
+   lines, the login's line, and the replay's `warm`, which ends an
+   error it does not catch as the run does. A place found later falls
+   under the same rule. A line that logs an error of the file system or
+   of NSE's site stays as it is: no answer of Kite's passes through it.
 3. **The run's last line keeps its traceback**: the frames, and each
    error in the chain by the same description. Python's own formatting
-   prints the text, so the lines are built from the frames.
-4. **An error of ours holds no text of Kite's.** `BrokerError` for
-   exhausted retries names the last error's type and status. The
-   others were read on 2026-12-29 and hold none: `RegimeReadError`
-   takes the text of `NoAnswerError`, which is ours.
-5. **A test raises each of Kite's errors through `main`** with a marker
-   in its text, and through each of the other four places, and holds
-   that the marker is in neither the console nor `run.log`.
+   prints the text, so the lines are built from the frames. An error
+   Python would not show in the chain is not shown.
+4. **An error of the package's own never takes into its text another
+   error's text, nor a word of an answer of Kite's.** Where it names its
+   cause, it names it by the description. Three break this today and
+   are changed: `BrokerError` for exhausted retries, `SnapshotError`,
+   and what a failed snapshot keeps. The others were read on
+   2026-12-29 and hold none: `RegimeReadError` takes the text of
+   `NoAnswerError`, which is ours.
+5. **A failed snapshot keeps the error's type apart from its
+   description.** The tables go on recording `error:<type>` with the
+   class's name alone, as today, whatever the description says.
+6. **Four errors that the package raises in its own words under a type
+   of Python's get a class of the package**, a subclass of the type
+   they have today, so that their words stay in the log: the two of
+   the login (no terminal to log in from; a login not finished in
+   time) and the two of sizing (too few candles for the ATR; an ATR of
+   nought). The token lookup's `KeyError` stays what it is: its type is
+   what the tables record, and the line that logs it names the symbol.
+7. **Kite's status message for an order is not read.** `OrderStatus`
+   loses the field, and nothing logs it. The `status_message` column of
+   `orders.csv` stays, for the files of earlier runs and for the
+   console, and holds only what the run writes there itself: the type
+   of the error on a `REFUSED` row (ADR-042). The line for an order
+   that filled nothing names its status and says that Kite's order book
+   has the reason.
+8. **Tests hold it with a marker**, in the console, in `run.log` and
+   in every file of the run directory:
+   - each of Kite's errors raised through `main`, and through each of
+     the other places;
+   - an error raised while an answer is read, the marker in a field of
+     the answer, through `main` and through the skipped name;
+   - an error chained to another, as its cause and as its context;
+   - a rejected order whose status message holds the marker;
+   - and a failed snapshot of an error of Kite's still gives
+     `error:<type>` in the tables, as it did.
+
+**Point 7 replaces two things in ADR-019**: the `status_message` field
+of `OrderStatus`, and the status message in the WARNING for a
+rejection and in `orders.csv`. **Everything else ADR-019 decided is
+carried forward as it is written there.** On acceptance ADR-019 is
+marked Superseded by this ADR, in its status line and in the index, as
+ADR-001 asks where an accepted decision changes; its text is left as
+written.
+
+ADR-015 is not changed. Its decision asks for the exception's type in
+the WARNING of a skipped name, and its sentence on what nothing logs is
+the one this ADR makes the code keep.
 
 ## Consequences
 
 ### Positive
 
-- The code does what rule 9 says. A log can be pasted or shared
-  without first reading it for what Kite wrote into an error.
+- The code does what rule 9 says of an error and of an order's status
+  message: Kite's words are in no line of the log and in no file of
+  the run directory.
 - The path from a cut-short login answer to a token in `run.log` is
   closed.
-- One description for an error of Kite's, where five lines had each
-  its own.
+- The rule is closed at the one place a description is made. It does
+  not rest on a list of the places that read an answer, which the next
+  such place would not be on.
 
 ### Negative
 
@@ -91,15 +159,32 @@ names the kind of failure (`TokenException`, `PermissionException`,
   finds the reason at Kite, or by making the failing call by hand. For
   the refusal most likely here, an order from an address that is not
   registered, ADR-035's check says so before the login.
+- **Nor is the reason an order was rejected**, in the log or in
+  `orders.csv`. The row has the order's id and its status, and Kite's
+  order book has the sentence.
+- **An error of Python's, of the operating system or of a library
+  loses its words in these lines**: `OSError`, and not which file or
+  why; `KeyError` for an index that the instrument list does not name.
+  The frames of the traceback say where it was raised. An error whose
+  words matter keeps them by being given a class of the package, as
+  four are here.
 - The traceback is ours to build, a few lines that Python's logging
   did for nothing.
+- `run.json` names a failed login by the new class, where it said
+  `failed:RuntimeError`.
 
 ### Neutral
 
+- This is about Kite's words in an error and in a status message. A
+  log still holds the account's trades, quantities and prices, and is
+  no more fit to publish than it was.
+- An order's id, its status word, its quantities and its price are
+  read, logged and written as ADR-019 decided: the run works with
+  them.
 - `run.json` already records a failure by its type alone, and the
   tables record `error:<type>`.
-- No setting, no table and no golden row changes. A paper run and a
-  plan log the same way.
+- No setting and no golden row changes. `orders.csv` keeps its
+  columns. A paper run and a plan log the same way.
 
 ## Alternatives Considered
 
@@ -141,24 +226,64 @@ Log the text of an error whose answer the client could read; log a
 - The same text goes on being logged for a skipped name, at sizing and
   at the login.
 
+### Option 4: Keep the text of every error but Kite's, and make the reads safe
+
+Every place in `broker.py` that reads a field of an answer raises an
+error of ours in its stead, and any other error keeps its text.
+
+**Pros:**
+
+- An error of the operating system keeps its words in the last line.
+
+**Cons:**
+
+- It rests on the list of places that read an answer being complete,
+  now and after every change. The first draft of this ADR rested on
+  less, and a marker went through it.
+
+### Option 5: Keep the status message, or a word of ours for it
+
+Log Kite's sentence as ADR-019 does, or match the sentences known and
+log a reason of ours for each.
+
+**Pros:**
+
+- A rejection says why, in the run's own files.
+
+**Cons:**
+
+- The sentence is an answer of Kite's like any other, and rule 9 has
+  no exception for it. The sentences Kite uses are not documented, so
+  a match on them would be a guess. A reason of ours can be added
+  later by an ADR of its own, on sentences that runs have met.
+
 ## Implementation Plan
 
 1. The description in `broker.py` and its tests. `BrokerError`'s text.
-2. The five places, and the traceback of the run's last line. The
-   tests of point 5, beside those of ADR-015 in `tests/test_logging.py`.
-3. `ONBOARDING.md` where it describes what a run logs.
+   The four classes of point 6.
+2. The snapshot: its type and its description apart, `SnapshotError`,
+   the skipped name and the two size lines, with the regression test of
+   `error:<type>`.
+3. The run's last line and its traceback, the login's line, and
+   `warm`. The marker tests of point 8, beside those of ADR-015 in
+   `tests/test_logging.py`.
+4. The status message: `OrderStatus`, `KiteBroker`, the fakes, the
+   order's row and its line, with the marker test.
+5. `ONBOARDING.md` where it describes what a run logs and what
+   `orders.csv` holds. ADR-019 marked Superseded with the acceptance.
 
 ## References
 
 - `CLAUDE.md` rule 9; ADR-015, the logging and its level policy.
+- ADR-019, the order's status; ADR-001, the lifecycle.
 - ADR-042, whose review found it; ADR-035, the address check.
 - `src/stocks_on_the_move/momentum.py` (`main`), `pipeline.py`
   (`gather_snapshots`, `_describe`), `indicators.py`
-  (`Snapshot.failed`), `kite_auth.py`, `broker.py`.
+  (`Snapshot.failed`, `SnapshotError`), `rules.py` (`size`),
+  `kite_auth.py`, `broker.py`, `execution.py`, `backtest.py` (`warm`).
 
 ## Notes
 
-One thing of the same kind is left where it is, for the owner to say:
-an order's status message (ADR-019). It is Kite's sentence on why an
-order was rejected, it is logged and written to `orders.csv`, and it is
-the only record of that reason. Rule 9 as worded does not allow for it.
+The first draft left the order's status message for the owner to say.
+The reviewer asked for it to be settled here, and it is not a fact
+about the account that only the owner has: it is settled in point 7.
