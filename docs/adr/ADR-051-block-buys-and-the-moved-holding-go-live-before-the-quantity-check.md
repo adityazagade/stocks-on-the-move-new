@@ -46,33 +46,40 @@ waived, but those were steps of its plan and no words of its Decision.
    of ADR-042's plan step 5 having been made.
 2. **The check of the quantities is still owed, and the first run that
    can make it makes it.** That is a live run, or a plan of one, in
-   which both reads succeeded and the ledger has at least one holding
-   that has no trade booked that day. The owner reads its
-   `reconcile.csv` against Kite's holdings page. ADR-042's three
-   outcomes stand:
-   - **Borne out**: every holding of the ledger reads `match`, once
+   which both reads succeeded and the ledger has at least one
+   holding. The owner reads its `reconcile.csv` against Kite's
+   holdings page. ADR-042's three outcomes stand, and every run falls
+   under exactly one:
+   - **Not borne out**: a holding that was compared, and that Kite's
+     page shows in the ledger's quantity, reads `fewer` or `more`. A
+     holding that reads `absent` does not show it: its row was not
+     found, which says nothing of how the quantities add up. The
+     default then goes back to `warn` and the switch to false, in one
+     commit that names this ADR, and a new ADR decides the quantities
+     and what is held back on them, as ADR-042 said. Until that
+     commit is made the owner runs under `RECONCILE=off`.
+   - **Borne out**: the reading is not shown wrong as above, and
+     every holding of the ledger was compared and reads `match`, once
      the owner has set right what truly differed. Every holding: one
      that agrees does not speak for the rest. If no holding had shares
      in the T+1 quantity, the run has tested the settled quantity
      alone, the record says so, and the T+1 part stays owed until a
      run has such a holding.
-   - **Inconclusive**: a read failed, the comparison was not made, the
-     ledger has no holding, or every holding reads `traded_today`.
-     Nothing is concluded. The default and the switch stay as point 1
-     sets them, and the check stays owed.
-   - **Not borne out**: a holding that Kite's page shows in the
-     ledger's quantity reads otherwise. The default then goes back to
-     `warn` and the switch to false, in one commit that names this
-     ADR, and a new ADR decides the quantities and what is held back
-     on them, as ADR-042 said. Until that commit is made the owner
-     runs under `RECONCILE=off`.
+   - **Inconclusive**: everything else. A read failed, the comparison
+     was not made, the ledger has no holding, or a holding reads
+     `traded_today` and so was not compared, though every other reads
+     `match`. Nothing is concluded. The default and the switch stay as
+     point 1 sets them, and the check stays owed.
 
    What the run shows is recorded in this ADR's Implementation Status,
    and nothing else in it is rewritten for it.
-3. **`RECONCILE=off` is the setting under which a run trades as it did
-   before the comparison.** It makes neither read and follows nothing.
-   `warn` holds back no trade and still follows a moved holding, so it
-   is no longer a run that changes no trade.
+3. **`RECONCILE=off` is the setting under which nothing is compared
+   and nothing is followed.** It makes neither read. It does not give
+   back the run of before ADR-042 in everything: an order still
+   leaves its row before it is sent, and a holding without a price is
+   still valued at its last close. `warn` holds back no trade and
+   still follows a moved holding, so it is no longer a run that
+   changes no trade.
 
 **This replaces two things in ADR-042**: the sentence of its Decision
 3 that has the run of plan step 5 come "before anything is held back
@@ -86,8 +93,9 @@ is marked Superseded by this ADR and is otherwise left as written
 (ADR-001).
 
 This ADR stays Accepted, and is not marked Implemented, until the
-check of point 2 is borne out and the run of ADR-042's plan step 9 is
-made.
+check of point 2 is borne out, for the T+1 quantity as for the
+settled one, and ADR-042's plan step 9 is borne out too. A run of
+either that is inconclusive leaves it Accepted.
 
 ## Consequences
 
@@ -117,8 +125,9 @@ made.
   under the new symbol, and `block_buys` held back the buys. What Kite
   does with a sale of more shares than the account holds has not been
   seen in a run.
-- `warn` no longer gives back the run of before ADR-042. Only `off`
-  does, and it gives up the comparison with it.
+- `warn` no longer leaves every trade as it was. Only `off` follows
+  nothing, and it gives up the comparison with it. Neither gives back
+  the run of before ADR-042 in everything (point 3).
 - ADR-042 reads Superseded in the index though nearly all of it
   stands.
 
@@ -175,7 +184,8 @@ As ADR-005's status records plan steps the owner waived.
 2. **The check of point 2**, by the first run that can make it. Its
    outcome is recorded under Implementation Status. Not borne out, it
    is followed by the commit that point 2 names.
-3. **The run of ADR-042's plan step 9**, as it is written there.
+3. **ADR-042's plan step 9**, as it is written there, until it is
+   borne out.
 
 ## References
 
