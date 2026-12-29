@@ -21,7 +21,10 @@ have is counted, and never named, counted in shares or valued. An error is
 logged by its type alone: its message may quote Kite's answer.
 
 ``compare`` is the pure part: positions, the broker's rows, the list's
-ISINs and the names traded today in, rows and counts out.
+ISINs and the sides booked today in, rows and counts out. The day's trades
+are read for it afresh and kept nowhere: the run's own record of them
+(ADR-048) is taken when a step first asks, as it was before there was a
+comparison, so that looking changes no decision.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from typing import Any, Literal
 
 from stocks_on_the_move.broker import Funds, Holding
 from stocks_on_the_move.context import RunContext
-from stocks_on_the_move.ledger import booked_today
+from stocks_on_the_move.ledger import read_booked_today
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import Listing, UniverseSource, base_symbol, series_of
 
@@ -139,7 +142,7 @@ def compare(
     positions: Mapping[str, int],
     holdings: Sequence[Holding],
     listings: Mapping[str, Listing],
-    traded: Collection[str] = (),
+    booked: Mapping[str, Collection[str]] | None = None,
 ) -> Comparison:
     """Set the ledger's holdings against the broker's rows.
 
@@ -151,10 +154,13 @@ def compare(
     what is left. The quantity is the settled plus the T+1 quantity, added
     over a holding's rows.
 
-    ``traded`` names what has a trade booked today. Such a holding cannot
-    be checked until the next trading day: it reads ``traded_today``. The
-    broker's rows for a name sold out today are set aside the same way, so
-    that they are not counted among the rows the ledger does not have.
+    ``booked`` gives the sides booked today for each name that has a trade
+    booked today. A holding with one cannot be checked until the next
+    trading day: it reads ``traded_today``. The broker's rows for a name
+    sold out today, one the ledger no longer holds and has a sale booked
+    for, are set aside, so that they are not counted among the rows the
+    ledger does not have. A purchase alone sets nothing aside: shares at
+    the broker that the portfolio file does not have are counted.
 
     The result does not depend on the order of the rows or of the positions.
     """
@@ -174,12 +180,16 @@ def compare(
     groups: dict[tuple[Literal["isin", "symbol"], str], list[str]] = {}
     for symbol in sorted(held):
         groups.setdefault(key_of(symbol), []).append(symbol)
-    traded_keys = {key_of(symbol.upper()) for symbol in traded}
+    sides: dict[str, set[str]] = {}
+    for symbol, its in (booked or {}).items():
+        sides.setdefault(symbol.upper(), set()).update(side.upper() for side in its)
+    traded_keys = {key_of(symbol) for symbol in sides}
+    sold_out = {key_of(symbol) for symbol, its in sides.items() if "SELL" in its} - set(groups)
 
     taken: set[int] = set()
     found: dict[tuple[str, str], list[int]] = {}
     # the ISINs before the symbols, each in a fixed order; then what was sold out today, which gets no row
-    for key in sorted(groups, key=lambda k: (k[0] != "isin", k[1])) + sorted(traded_keys - set(groups)):
+    for key in sorted(groups, key=lambda k: (k[0] != "isin", k[1])) + sorted(sold_out):
         found[key] = [i for i in by_key.get(key, []) if i not in taken]
         taken.update(found[key])
 
@@ -304,7 +314,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
         ("holdings_compared", "holdings_with_t1", "holdings_differ", "holdings_traded_today", "broker_only")
     )
     if account.holdings is not None:
-        result = compare(pf.positions, account.holdings, listings, booked_today(ctx))
+        result = compare(pf.positions, account.holdings, listings, read_booked_today(ctx))
         ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
         counts.update(
             holdings_compared=len(result.compared),

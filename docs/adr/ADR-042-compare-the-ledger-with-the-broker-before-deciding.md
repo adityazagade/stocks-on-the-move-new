@@ -698,6 +698,14 @@ What was built, step by step:
      is not counted among those the ledger does not have.
    - **A group is `traded_today` when any name with its ISIN, or its
      symbol, has a trade booked today**, held or sold out.
+   - **A name is sold out today when the ledger no longer holds it
+     and a sale of it is booked today.** A purchase alone sets no row
+     aside: shares at the broker that the portfolio file does not
+     have are counted.
+   - **The comparison reads the day's trades itself and keeps them
+     nowhere.** The run's own record of them (ADR-048) is taken when
+     a step first asks, as before, so that comparing changes no
+     decision.
    - **Holdings compared** are those not `traded_today`.
    - **The broker's cash is `live_balance`**, and the difference is
      the broker's figure less the ledger's. A figure Kite did not
@@ -715,6 +723,9 @@ What was built, step by step:
      Kite's answer.
    - **With an empty list the comparison is still made**, before the
      run ends for want of a universe, by trading symbol.
+
+   The reviewer's reading of the first commit brought the two on
+   the day's trades.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

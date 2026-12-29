@@ -163,7 +163,7 @@ def test_two_holdings_with_one_isin_are_counted_together():
 
 def test_a_name_traded_today_cannot_be_checked_and_is_counted_on_its_own():
     rows = [held("AAA", 4, isin=A), held("BBB", 10, isin=B)]
-    result = compare({"AAA": 10, "BBB": 10}, rows, LISTED, traded={"AAA"})
+    result = compare({"AAA": 10, "BBB": 10}, rows, LISTED, booked={"AAA": {"BUY"}})
     assert result.rows == (
         Row("AAA", 10, 4, "NSE", "isin", "traded_today"),  # its figures are written all the same
         Row("BBB", 10, 10, "NSE", "isin", "match"),
@@ -171,22 +171,35 @@ def test_a_name_traded_today_cannot_be_checked_and_is_counted_on_its_own():
     assert [row.symbol for row in result.traded_today] == ["AAA"]
     assert [row.symbol for row in result.compared] == ["BBB"] and result.differing == []
 
-    no_row_yet = compare({"AAA": 10}, [], LISTED, traded={"aaa"})  # bought today: not in the holdings yet
+    no_row_yet = compare({"AAA": 10}, [], LISTED, booked={"aaa": ["buy"]})  # bought today: not in the holdings yet
     assert no_row_yet.rows == (Row("AAA", 10, None, "", "", "traded_today"),)
-    assert compare({"AAA": 10}, [held("AAA", 6, isin=A, t1=4)], LISTED, traded={"AAA"}).with_t1 == 0
+    assert compare({"AAA": 10}, [held("AAA", 6, isin=A, t1=4)], LISTED, booked={"AAA": {"SELL"}}).with_t1 == 0
 
 
 def test_the_brokers_row_for_a_name_sold_out_today_is_not_counted_among_those_the_ledger_lacks():
     rows = [held("AAA", 10, isin=A), held("GONE", 25, isin="INE000000060"), held("BBB", 8, isin=B)]
-    result = compare({"AAA": 10}, rows, LISTED, traded={"GONE", "BBB"})  # one not in the list, one in it
+    result = compare(
+        {"AAA": 10}, rows, LISTED, booked={"GONE": {"SELL"}, "BBB": {"BUY", "SELL"}}
+    )  # one not in the list
     assert result.rows == (Row("AAA", 10, 10, "NSE", "isin", "match"),)
     assert result.broker_only == 0
 
     assert compare({"AAA": 10}, rows, LISTED).broker_only == 2  # on another day both are the broker's alone
 
 
+def test_a_purchase_booked_today_sets_no_row_aside_only_a_sale_does():
+    """Shares at the broker for a name bought today and missing from the portfolio file are the broker's alone."""
+    rows = [held("AAA", 10, isin=A), held("BBB", 8, isin=B), held("NOLIST", 5)]
+    bought = compare({"AAA": 10}, rows, LISTED, booked={"BBB": {"BUY"}, "NOLIST": ["buy"]})
+    assert bought.rows == (Row("AAA", 10, 10, "NSE", "isin", "match"),)
+    assert bought.broker_only == 2
+
+    sold = compare({"AAA": 10}, rows, LISTED, booked={"BBB": {"BUY", "SELL"}, "NOLIST": ["sell"]})
+    assert sold.broker_only == 0  # a sale is booked for each: sold out today
+
+
 def test_a_holding_whose_other_series_traded_today_cannot_be_checked_either():
-    result = compare({"XYZ-BE": 4}, [held("XYZ-BE", 10, isin=X)], LISTED, traded={"XYZ"})  # XYZ sold out, same ISIN
+    result = compare({"XYZ-BE": 4}, [held("XYZ-BE", 10, isin=X)], LISTED, booked={"XYZ": {"SELL"}})  # same ISIN
     assert result.rows == (Row("XYZ-BE", 4, 10, "NSE", "isin", "traded_today"),)
 
 
@@ -229,7 +242,7 @@ SCRAMBLED_ROWS = [
 
 @pytest.mark.parametrize("seed", range(12))
 def test_the_result_does_not_depend_on_the_order_of_the_rows_or_of_the_positions(seed):
-    expected = compare(SCRAMBLED_POSITIONS, SCRAMBLED_ROWS, LISTED, traded=["GONE", "CCC"])
+    expected = compare(SCRAMBLED_POSITIONS, SCRAMBLED_ROWS, LISTED, booked={"GONE": ["SELL"], "CCC": ["BUY"]})
     assert verdicts(expected) == {
         "AAA": "match",
         "BBB": "fewer",
@@ -244,7 +257,7 @@ def test_the_result_does_not_depend_on_the_order_of_the_rows_or_of_the_positions
     rows = list(itertools.islice(itertools.permutations(SCRAMBLED_ROWS), seed * 30_011, seed * 30_011 + 1))[0]
     positions = dict(sorted(SCRAMBLED_POSITIONS.items(), key=lambda item: hash((seed, item[0]))))
     listed = dict(reversed(list(LISTED.items()))) if seed % 2 else LISTED
-    assert compare(positions, rows, listed, traded=["CCC", "GONE"]) == expected
+    assert compare(positions, rows, listed, booked={"CCC": ["BUY"], "GONE": ["SELL"]}) == expected
 
 
 # ── the run ──────────────────────────────────────────────────────────────
@@ -577,6 +590,78 @@ def test_a_holding_traded_today_is_one_warning_for_all_of_them(make_context, cap
     assert (got["holdings_compared"], got["holdings_differ"], got["holdings_traded_today"]) == (1, 0, 2)
     assert got["broker_only"] == 0  # the name sold out today is set aside, not counted
     assert "the ledger and the broker agree" not in caplog.text
+
+
+def todays_ledger(ctx, *rows: tuple[str, str, int]) -> str:
+    """Write the trades ledger with ``rows`` of (side, symbol, qty) booked today at no cost; return its text."""
+    stamp = EVEN_WEEK_WEDNESDAY.replace(hour=9, minute=20).isoformat()
+    with open(ctx.settings.trades_ledger_file, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(TRADE_COLUMNS)
+        writer.writerows([stamp, side, symbol, qty, 100.0, 0.0, 0.0, 0.0] for side, symbol, qty in rows)
+    return Path(ctx.settings.trades_ledger_file).read_text()
+
+
+def test_a_purchase_that_never_reached_the_portfolio_file_is_still_counted_and_never_named(
+    make_context, caplog, tmp_path
+):
+    broker = bull_market(DRIFTS).set_account(
+        [held("AAA", 10, isin=A), held("UNPROMOTED", 7_654_321, isin="INE999999999")],
+        Funds(None, None, None, 100_000.0),
+    )
+    ctx = plan_of_a_live_run(make_context, broker, {"AAA": 10})
+    ctx.artifacts.attach_log()
+    ours = todays_ledger(ctx, ("BUY", "UNPROMOTED", 3))  # booked by an earlier run; the file was never promoted
+
+    with caplog.at_level(logging.DEBUG, logger=LOG):
+        run(ctx)
+
+    got = entry(ctx)
+    assert (got["holdings_compared"], got["holdings_differ"], got["broker_only"]) == (1, 0, 1)
+    assert "RECONCILE: the broker has 1 holding(s) the ledger does not have" in caplog.text
+    assert "the ledger and the broker agree" not in caplog.text
+    written = everything_written(ctx, tmp_path).replace(ours, "")
+    for secret in ("UNPROMOTED", "INE999999999", "7654321"):
+        assert secret not in caplog.text and secret not in written, secret
+
+
+def test_looking_at_the_days_trades_does_not_fix_when_the_run_takes_its_own_record_of_them(make_context, monkeypatch):
+    """Another run books a sale while this one ranks. The run must pass the name over, compared or not."""
+    real_rank = pipeline.rank_step
+
+    def plan(mode: str):
+        broker = bull_market(DRIFTS).set_account([], Funds(None, None, None, 100_000.0))
+        ctx = plan_of_a_live_run(make_context, broker, {}, reconcile=mode)
+        Path(ctx.settings.trades_ledger_file).unlink(missing_ok=True)
+
+        def rank_while_another_run_sells(ctx_, universe):
+            todays_ledger(ctx_, ("SELL", "AAA", 5))
+            return real_rank(ctx_, universe)
+
+        monkeypatch.setattr(pipeline, "rank_step", rank_while_another_run_sells)
+        run(ctx)
+        return ctx
+
+    compared, not_compared = plan("warn"), plan("off")
+    assert entry(compared)["status"] == "compared" and entry(not_compared)["status"] == "not_compared"
+    for ctx in (compared, not_compared):
+        decisions = {row["symbol"]: row["decision"] for row in read_table(ctx.artifacts.path / "candidates.csv")}
+        assert decisions["AAA"] == "SKIP:sold_today", ctx.settings.reconcile
+        assert "AAA" not in ctx.portfolio.positions and "BBB" in ctx.portfolio.positions
+    for table in ("orders.csv", "trades.csv", "exits.csv", "sizing.csv", "candidates.csv", "portfolio_after.csv"):
+        assert (compared.artifacts.path / table).read_text() == (not_compared.artifacts.path / table).read_text()
+
+
+def test_the_report_leaves_the_runs_record_of_the_days_trades_untaken(make_context):
+    broker = FakeBroker(ltp={"NSE:AAA": 100.0}).set_account([held("AAA", 10, isin=A)])
+    ctx = make_context(broker, allow_kite_execution=True, plan_only=True, artifacts=True)
+    ctx.portfolio.positions = {"AAA": 10}
+    todays_ledger(ctx, ("BUY", "AAA", 10))
+
+    reconcile.report(ctx, reconcile.read_account(ctx), None)
+
+    assert entry(ctx)["holdings_traded_today"] == 1  # it read the day's trades
+    assert ctx.portfolio.booked_today is None  # and left the run's own record for the step that first asks
 
 
 def test_no_name_quantity_or_isin_outside_the_ledger_reaches_a_log_or_a_file(make_context, caplog, tmp_path):

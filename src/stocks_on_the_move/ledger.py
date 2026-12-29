@@ -132,27 +132,37 @@ def init_cash_balance(ctx: RunContext) -> float:
     return ctx.portfolio.cash
 
 
+def read_booked_today(ctx: RunContext) -> dict[str, set[str]]:
+    """The sides booked for each stock on the run's date, read now and kept nowhere.
+
+    The ledger's rows of that date, then this run's; a plan writes no row
+    and is counted all the same. The date is the run's, in IST, against the
+    date each row's timestamp starts with. The comparison with the broker
+    reads the day's trades through this (ADR-042), so that looking does not
+    fix the moment at which the run's own record is taken.
+    """
+    day = ctx.now().date().isoformat()
+    rows: list[dict[str, Any]] = []
+    path = ctx.settings.trades_ledger_file
+    if os.path.isfile(path):
+        with open(path, newline="") as f:
+            rows.extend(csv.DictReader(f))
+    booked: dict[str, set[str]] = {}
+    for row in (*rows, *ctx.portfolio.trades):
+        if str(row.get("timestamp") or "")[:10] == day:
+            booked.setdefault(str(row.get("symbol") or "").upper(), set()).add(str(row.get("side") or "").upper())
+    return booked
+
+
 def booked_today(ctx: RunContext) -> dict[str, set[str]]:
     """The sides booked for each stock on the run's date: the ledger's rows of that date, then this run's.
 
-    Read from the ledger once a run and kept on the portfolio, where
-    ``record_trade`` adds each row it books; a plan writes no row and is
-    counted all the same. The date is the run's, in IST, against the date
-    each row's timestamp starts with.
+    Read from the ledger once a run, the first time a step asks, and kept
+    on the portfolio, where ``record_trade`` adds each row it books.
     """
     pf = ctx.portfolio
     if pf.booked_today is None:
-        day = ctx.now().date().isoformat()
-        rows: list[dict[str, Any]] = []
-        path = ctx.settings.trades_ledger_file
-        if os.path.isfile(path):
-            with open(path, newline="") as f:
-                rows.extend(csv.DictReader(f))
-        booked: dict[str, set[str]] = {}
-        for row in (*rows, *pf.trades):
-            if str(row.get("timestamp") or "")[:10] == day:
-                booked.setdefault(str(row.get("symbol") or "").upper(), set()).add(str(row.get("side") or "").upper())
-        pf.booked_today = booked
+        pf.booked_today = read_booked_today(ctx)
     return pf.booked_today
 
 
