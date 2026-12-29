@@ -6,6 +6,7 @@ import io
 import logging
 import math
 import os
+import threading
 import urllib.error
 from datetime import date
 from email.message import Message
@@ -182,6 +183,35 @@ def test_a_fetch_that_keeps_failing_is_an_empty_list(make_settings, monkeypatch)
     assert nse_universe_listings(make_settings()) == {}
 
 
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 0, 2)], ids=["as listed", "reversed", "shuffled"])
+def test_a_symbol_the_list_names_twice_keeps_only_what_its_rows_agree_on(caplog, order):
+    rows = [
+        "TWICE,EQ,INE000000011",
+        "TWICE,EQ,INE000000029",  # another ISIN: which row is the security cannot be told
+        "TWICE,EQ,INE000000011",
+    ]
+    text = (
+        "Symbol,Series,ISIN Code\n"
+        + "\n".join(rows[i] for i in order)
+        + "\nSAME,EQ,INE000000037\nSAME,BE,INE000000037\n"
+    )
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        listed = listings_from(pd.read_csv(io.StringIO(text)), symbol="Symbol", isin="ISIN Code", series="Series")
+    assert listed == {
+        "TWICE": Listing("", "EQ"),  # the symbol stays; its ISIN is withheld whatever the order of the rows
+        "SAME": Listing("INE000000037", ""),  # one ISIN in both rows, two series
+    }
+    assert "names 2 symbol(s) more than once" in caplog.text and "SAME, TWICE" in caplog.text
+
+
+def test_a_symbol_listed_twice_the_same_way_is_one_listing(caplog):
+    text = "Symbol,Series,ISIN Code\nTCS,EQ,INE000000011\nTCS,EQ,INE000000011\n"
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        listed = listings_from(pd.read_csv(io.StringIO(text)), symbol="Symbol", isin="ISIN Code", series="Series")
+    assert listed == {"TCS": Listing("INE000000011", "EQ")}
+    assert caplog.text == ""
+
+
 def test_a_static_universe_has_isins_only_if_it_is_given_them():
     assert StaticUniverse(["TCS"]).listings() == {}
     given = StaticUniverse(["tcs"], {"tcs": Listing("INE000000011", "EQ")})
@@ -266,19 +296,65 @@ def test_a_file_that_is_not_the_copys_is_not_used(settings, caplog, beside, why)
     assert why in caplog.text
 
 
+def unreadable(settings: Settings, write) -> tuple[NseArchives, str]:
+    """A copy with its file, the file then spoilt by ``write``; the source that falls back to them."""
+    saved = listed_source(settings, LISTED, today=date(2026, 9, 13))
+    saved.symbols()
+    write(saved.listings_path)
+    return listed_source(settings, {}), saved.copy_path.read_text()
+
+
+@pytest.mark.parametrize(
+    "spoil, why",
+    [
+        (lambda p: p.write_bytes(b"# saved 2026-09-13\nsymbol,isin,series\n\xff\xfe,X,EQ\n"), "cannot be read"),
+        (
+            lambda p: p.write_text(
+                "# saved 2026-09-13\nsymbol,isin,series\nINFY," + "9" * 200_000 + ",BE\nTCS,INE000000011,EQ\n"
+            ),
+            "not in the form",
+        ),
+        (
+            lambda p: p.write_text('# saved 2026-09-13\nsymbol,isin,series\nINFY,"INE000000029,BE\nTCS,Y,EQ\n'),
+            "not in the form",
+        ),
+        (
+            lambda p: p.write_text(
+                "# saved 2026-09-13\nsymbol,isin,series\nINFY,INE000000029,BE\nTCS,INE000000011,EQ\n"
+                "tcs,INE000000099,EQ\n"
+            ),
+            "names a symbol twice",
+        ),
+    ],
+    ids=["bytes that are not text", "a field too long", "a quote never closed", "a symbol twice"],
+)
+def test_a_file_that_cannot_be_parsed_does_not_stop_the_fallback(settings, caplog, spoil, why):
+    nse, copy = unreadable(settings, spoil)
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert nse.symbols() == {"TCS", "INFY"}
+    assert nse.listings() == {}
+    assert why in caplog.text
+    assert nse.copy_path.read_text() == copy
+
+
+def failing_replace(monkeypatch, suffix: str) -> None:
+    """``os.replace`` fails for a destination that ends in ``suffix`` and works for every other."""
+    real = os.replace
+
+    def replace(src, dst):
+        if str(dst).endswith(suffix):
+            raise OSError("cut short")
+        real(src, dst)
+
+    monkeypatch.setattr(universe.os, "replace", replace)
+
+
 def test_a_refresh_cut_short_between_the_two_files_leaves_no_isins_that_belong_to_another_list(
     settings, monkeypatch, caplog
 ):
     listed_source(settings, LISTED).symbols()  # both files, of one list
     newer = {**LISTED, "WIPRO": Listing("INE000000053", "EQ")}
-    real = os.replace
-
-    def replace(src, dst):  # the copy is renamed into place; the file beside it never is
-        if str(dst).endswith("-isin.csv"):
-            raise OSError("cut short")
-        real(src, dst)
-
-    monkeypatch.setattr(universe.os, "replace", replace)
+    failing_replace(monkeypatch, "-isin.csv")  # the copy is renamed into place; the file beside it never is
     refreshed = listed_source(settings, newer)  # the same day: both files carry the same date
     with caplog.at_level(logging.WARNING, logger=LOG):
         assert refreshed.symbols() == {"TCS", "INFY", "WIPRO"}
@@ -289,6 +365,48 @@ def test_a_refresh_cut_short_between_the_two_files_leaves_no_isins_that_belong_t
     later = listed_source(settings, {})
     assert later.symbols() == {"TCS", "INFY", "WIPRO"}  # the new copy
     assert later.listings() == {}  # and not the two ISINs left from the list before it
+
+
+def test_a_refresh_of_the_same_day_and_the_same_symbols_never_reads_the_isins_of_the_list_before(settings, monkeypatch):
+    listed_source(settings, LISTED).symbols()
+    corrected = {"TCS": Listing("INE000000099", "EQ"), "INFY": LISTED["INFY"]}  # same symbols, same day, another ISIN
+    failing_replace(monkeypatch, "-isin.csv")
+    listed_source(settings, corrected).symbols()
+
+    later = listed_source(settings, {})
+    assert later.symbols() == {"TCS", "INFY"}
+    assert later.listings() == {}  # the old file went before the new copy came; date and symbols would have matched
+    assert not later.listings_path.exists()
+
+
+def test_a_refresh_of_symbols_alone_takes_the_isins_of_the_list_before_away(settings):
+    listed_source(settings, LISTED).symbols()
+    plain = source(settings, {"TCS", "INFY"})
+    assert plain.symbols() == {"TCS", "INFY"}
+    assert not plain.listings_path.exists()
+    assert listed_source(settings, {}).listings() == {}
+
+
+def test_isins_that_cannot_be_taken_away_keep_the_copy_they_belong_to(settings, monkeypatch, caplog):
+    first = listed_source(settings, LISTED, today=date(2026, 9, 13))
+    first.symbols()
+    copy, beside = first.copy_path.read_text(), first.listings_path.read_text()
+    real = universe.Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name.endswith("-isin.csv"):
+            raise PermissionError("read-only")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(universe.Path, "unlink", unlink)
+    newer = {**LISTED, "WIPRO": Listing("INE000000053", "EQ")}
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert listed_source(settings, newer).symbols() == {"TCS", "INFY", "WIPRO"}  # the run has its fetch
+    assert "Could not save the universe copy" in caplog.text
+    assert first.copy_path.read_text() == copy and first.listings_path.read_text() == beside  # the pair as it was
+
+    later = listed_source(settings, {})
+    assert later.symbols() == {"TCS", "INFY"} and later.listings() == LISTED
 
 
 def test_a_write_cut_short_leaves_the_file_as_it_was(tmp_path, monkeypatch):
@@ -302,6 +420,49 @@ def test_a_write_cut_short_leaves_the_file_as_it_was(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         write_atomically(path, "second, and longer\n")
     assert path.read_text() == "first\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["list.txt"]
+
+
+def test_two_writers_at_once_each_rename_a_whole_file_and_the_later_one_stands(tmp_path, monkeypatch):
+    path = tmp_path / "list.txt"
+    real = os.fsync
+    entered: list[int] = []
+
+    def fsync(fd):
+        real(fd)
+        if not entered:  # a second writer gets in after the first has written and before it has renamed
+            entered.append(fd)
+            write_atomically(path, "second\n")
+            assert path.read_text() == "second\n"
+
+    monkeypatch.setattr(universe.os, "fsync", fsync)
+    write_atomically(path, "first\n")  # with one shared temporary name this found its file gone
+    assert path.read_text() == "first\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["list.txt"]
+    plain = tmp_path / "plain.txt"
+    plain.write_text("")
+    assert path.stat().st_mode == plain.stat().st_mode  # the permissions a plain write would have left
+
+
+def test_writers_in_threads_never_leave_a_torn_file(tmp_path):
+    path = tmp_path / "list.txt"
+    texts = [f"writer {n}\n" * 200 for n in range(8)]
+    errors: list[BaseException] = []
+
+    def write(text: str) -> None:
+        try:
+            for _ in range(25):
+                write_atomically(path, text)
+        except BaseException as exc:  # pragma: no cover - the assertion below reports it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=write, args=(text,)) for text in texts]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert path.read_text() in texts
     assert [p.name for p in tmp_path.iterdir()] == ["list.txt"]
 
 

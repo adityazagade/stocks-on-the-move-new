@@ -665,6 +665,17 @@ What was built, step by step:
      left from an earlier list is told apart by its symbols.
    - **The two fetch functions return listings** where they returned
      symbols, and `nse_universe_symbols` gives the set it gave.
+   - **A refresh removes the file before it puts the new copy in
+     place**, so the ISINs of the list before are never read with
+     it. If they cannot be removed, both files stay as they were.
+   - **A symbol the list names twice keeps only what its rows agree
+     on**, and a saved file that names a symbol twice is not used.
+   - **A saved file that cannot be parsed is not used**: bytes that
+     are not text, a quote never closed, a field too long.
+   - **Each write goes to a file with a name of its own**, so two
+     runs writing at once each rename a whole file.
+
+   The reviewer's reading of the first commit brought the last four.
 
    Checked on NSE's two lists as fetched that day into a scratch
    directory: `EQUITY_L.csv` gave 2,666 symbols with 2,666 distinct

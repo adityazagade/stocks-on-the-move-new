@@ -16,6 +16,7 @@ import io
 import logging
 import math
 import os
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -113,6 +114,8 @@ def listings_from(df: pd.DataFrame, *, symbol: str, isin: str, series: str) -> d
     upper-cased. The ISIN and the series are read from columns named with or
     without spaces around the name, as ``EQUITY_L.csv`` has them, and are
     empty where the list has no such column: the symbols never depend on them.
+    A symbol the list names twice keeps only what its rows agree on, so that
+    the order of the rows never decides which security a symbol is.
     """
     symbols = df[symbol].str.upper().tolist()
     named = {str(column).strip(): column for column in df.columns}
@@ -123,9 +126,25 @@ def listings_from(df: pd.DataFrame, *, symbol: str, isin: str, series: str) -> d
     if isin not in named:
         logger.warning("NSE's list has no '%s' column; a holding can only be matched by its trading symbol", isin)
     out: dict[str, Listing] = {}
+    unsure: set[str] = set()
     for sym, code, ser in zip(symbols, column(isin), column(series), strict=True):
-        if isinstance(sym, str):
-            out[sym] = Listing(_cell(code), _cell(ser))
+        if not isinstance(sym, str):
+            continue
+        listing = Listing(_cell(code), _cell(ser))
+        seen = out.get(sym)
+        if seen is not None and seen != listing:
+            unsure.add(sym)
+            listing = Listing(
+                seen.isin if seen.isin == listing.isin else "", seen.series if seen.series == listing.series else ""
+            )
+        out[sym] = listing
+    if unsure:
+        logger.warning(
+            "NSE's list names %d symbol(s) more than once and says different things of them; what differs is left "
+            "out: %s",
+            len(unsure),
+            ", ".join(sorted(unsure)),
+        )
     return out
 
 
@@ -216,11 +235,13 @@ def write_atomically(path: Path, text: str) -> None:
     """Write ``text`` to a new file beside ``path`` and rename it over ``path`` (ADR-042).
 
     A write that is cut short leaves ``path`` as it was, never a shorter file
-    that still reads.
+    that still reads. The new file has a name of its own, so two writers at
+    once each rename a whole file and the later one stands.
     """
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)  # the mode a plain write asks for
     try:
-        with open(tmp, "w") as f:
+        with os.fdopen(fd, "w") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -301,12 +322,16 @@ class NseArchives:
     def _save(self, members: set[str], listings: Mapping[str, Listing]) -> None:
         try:
             self.copy_path.parent.mkdir(parents=True, exist_ok=True)
+            # The ISINs beside the copy belong to the list it holds now. They go before the new copy is in
+            # place, so that they are never read with it: on the same day, with the same symbols, nothing
+            # else would tell them apart. If they cannot be removed, the copy and they stay as they were.
+            self.listings_path.unlink(missing_ok=True)
             lines = [f"{_COPY_HEADER}{self._today().isoformat()}", *sorted(members)]
             write_atomically(self.copy_path, "\n".join(lines) + "\n")
         except OSError as exc:
             logger.warning("Could not save the universe copy to %s (%s)", self.copy_path, exc)
             return
-        if not listings:  # a list without ISINs: a file left from an earlier one is told apart by its symbols
+        if not listings:  # a list fetched as symbols alone has no ISINs to save
             return
         try:
             out = io.StringIO()
@@ -351,20 +376,28 @@ class NseArchives:
         """The file's listings, or the reason it is not the copy's."""
         try:
             text = self.listings_path.read_text()
-        except OSError:
+        except FileNotFoundError:
             return "no such file"
+        except (OSError, UnicodeDecodeError):
+            return "it cannot be read"
         head, _, body = text.partition("\n")
         if not head.startswith(_COPY_HEADER) or head[len(_COPY_HEADER) :].strip() != saved_on.isoformat():
             return "not saved with the copy"
-        rows = csv.DictReader(io.StringIO(body))
-        if rows.fieldnames != _LISTING_COLUMNS:
-            return "not in the form expected"
         out: dict[str, Listing] = {}
-        for row in rows:
-            symbol, isin, series = (row.get(name) for name in _LISTING_COLUMNS)
-            if not symbol or isin is None or series is None or None in row:
+        try:
+            rows = csv.DictReader(io.StringIO(body), strict=True)
+            if rows.fieldnames != _LISTING_COLUMNS:
                 return "not in the form expected"
-            out[symbol.strip().upper()] = Listing(isin.strip().upper(), series.strip().upper())
+            for row in rows:
+                symbol, isin, series = (row.get(name) for name in _LISTING_COLUMNS)
+                if not symbol or isin is None or series is None or None in row:
+                    return "not in the form expected"
+                key = symbol.strip().upper()
+                if key in out:
+                    return "it names a symbol twice"
+                out[key] = Listing(isin.strip().upper(), series.strip().upper())
+        except csv.Error:
+            return "not in the form expected"
         if set(out) != members:
             return "it lists other symbols than the copy"
         return out
