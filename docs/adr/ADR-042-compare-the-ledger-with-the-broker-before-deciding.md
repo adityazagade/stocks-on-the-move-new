@@ -920,6 +920,14 @@ decides what becomes of what was built.
      the entry and before the moves, once every part of the
      comparison is made: a second review found it written early,
      naming a move that a later failure then left unmade.
+
+     Two limits are left, and the reviewer accepted them as those
+     of diagnostics that are written as well as they can be
+     (ADR-006). A write of the entry or of the table that fails
+     inside the run directory is a WARNING there and stops nothing,
+     so the move is made without it. And a run interrupted between
+     the entry and the move leaves a `run.json` that names a move
+     the run did not make.
    - **A sale booked today under the old symbol did not hold back a
      buy under the new one.** The day's record is kept by symbol
      (ADR-048), and the comparison alone knew the two were one

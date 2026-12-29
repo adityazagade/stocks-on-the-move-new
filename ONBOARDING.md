@@ -662,15 +662,16 @@ sends nothing. Then correct the ledger where the ledger is wrong:
   Never a row in `runs/trades_ledger.csv` (rule 7).
 - **A trade or an order of today.** A fill of today is not in Kite's
   holdings until the next trading day, so a second run that day cannot check
-  it. You can. For each order of the day in Kite's order book, set the
-  quantity and the value it shows as executed beside what the rows of
-  `runs/trades_ledger.csv` for that stock, side and date add up to. A row
-  there does not prove the whole fill is booked: an order still open when
-  the run stopped waiting is booked for what had filled by then, and may
-  have filled more since. Where the two agree there is nothing to correct.
-  Where the ledger has less, the difference is a fill that was never
-  booked: correct that difference alone, as above. A row left `SENDING` or
-  `PLACED` in an earlier run's `orders.csv` is the place to start.
+  it. You can. Group the day's executed orders in Kite's order book by
+  stock and side, adding their executed quantities and values, and set
+  those totals beside the totals of the rows of `runs/trades_ledger.csv`
+  for the same stock, side and date. A row there does not prove the whole
+  fill is booked: an order still open when the run stopped waiting is
+  booked for what had filled by then, and may have filled more since. Where
+  the totals agree there is nothing to correct. Where they differ, look
+  into it, and correct only the amount you have confirmed was never booked,
+  as above. A row left `SENDING` or `PLACED` in an earlier run's
+  `orders.csv` is the place to start.
 
 Run under `RECONCILE=warn` when the difference is one you have looked into
 and the comparison cannot settle: a second run on a day when you have read
