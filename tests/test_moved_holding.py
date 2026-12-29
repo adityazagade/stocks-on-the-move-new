@@ -2,9 +2,9 @@
 
 The run follows it to the one symbol the list has for its base symbol, on
 the evidence of the broker's row, and carries it under that symbol from the
-comparison on. The lookup is built and switched off until the ADR's gate
-has passed, so every test of it here turns the switch on, and the last few
-hold what the switch does off. ``XYZ`` and its series are made up.
+comparison on. The lookup has a switch, on since ``block_buys`` became the
+default; the tests of it set the switch themselves, and the last few hold
+what it does off. ``XYZ`` and its series are made up.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def share(symbol: str) -> Instrument:
 
 @pytest.fixture
 def following(monkeypatch):
-    """The switch on, as the commit that follows the ADR's gate will leave it."""
+    """The switch on, whatever the module has it at."""
     monkeypatch.setattr(reconcile, "FOLLOWS_MOVED_HOLDINGS", True)
 
 
@@ -384,11 +384,12 @@ def test_a_sale_booked_today_under_the_symbol_left_holds_back_a_buy_of_the_follo
 
 
 # ── the switch ───────────────────────────────────────────────────────────
-def test_the_lookup_is_off_until_the_gate_has_passed():
-    assert reconcile.FOLLOWS_MOVED_HOLDINGS is False
+def test_the_lookup_is_on():
+    assert reconcile.FOLLOWS_MOVED_HOLDINGS is True
 
 
-def test_with_the_switch_off_a_moved_holding_is_left_as_every_run_left_it(make_context, caplog):
+def test_with_the_switch_off_a_moved_holding_is_left_as_every_run_left_it(make_context, caplog, monkeypatch):
+    monkeypatch.setattr(reconcile, "FOLLOWS_MOVED_HOLDINGS", False)
     broker = market("XYZ-BE")
     ctx = live(make_context, broker, {"XYZ": 10}, [held("XYZ-BE", 10, isin=X)])
 

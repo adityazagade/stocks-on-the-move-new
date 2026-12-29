@@ -85,7 +85,7 @@ SELLS = [("EEE", "SELL"), ("BBB", "SELL")]  # its exit and its decrease
 # ── the setting ──────────────────────────────────────────────────────────
 def test_the_setting_takes_block_buys_and_a_tolerance_that_is_not_below_nought(make_settings):
     s = make_settings()
-    assert (s.reconcile, s.reconcile_cash_tolerance) == ("warn", 100.0)  # the default until the gate has passed
+    assert (s.reconcile, s.reconcile_cash_tolerance) == ("block_buys", 100.0)  # the default (ADR-051)
     assert make_settings(reconcile="block_buys", reconcile_cash_tolerance=0).reconcile_cash_tolerance == 0.0
     with pytest.raises(ValidationError, match="reconcile_cash_tolerance"):
         make_settings(reconcile_cash_tolerance=-0.01)

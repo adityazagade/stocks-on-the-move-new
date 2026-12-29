@@ -203,7 +203,7 @@ behind each step.
 | 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR, and the comparison's entry in `run.json` then has the status `failed` and names the read. It never stops the run, which goes on and can still end well (ADR-042) |
 | 3.5 | Kill switch | `liquidate_all` | Sells everything, writes `OUT_FILE`, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and holds nothing back (ADR-042) |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
-| 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=warn` that is all; under `block_buys` a run that finds a difference, or cannot look, sends no buy and no top-up, and exits and decreases go (ADR-042; section 4) |
+| 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up, and exits and decreases go (ADR-042; section 4) |
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034) |
@@ -504,20 +504,30 @@ matched by the ISIN NSE's list gives its base symbol, under whatever symbol
 and exchange Kite reports the row, and by trading symbol where the list has
 none. `RECONCILE` says what a difference does:
 
-- `warn`, the default: report it and go on as before.
-- `block_buys`: the same, and a run with a cause sends no buy and no top-up.
+- `warn`: report it and hold nothing back. A holding the exchange moved is
+  still followed (below), so the run can trade under a new symbol.
+- `block_buys`, the default: the same, and a run with a cause sends no buy
+  and no top-up.
   Exits and decreases go, as they do in a bear regime. The causes, each named
   in `run.json`: a read that failed, a cash figure Kite did not give, a cash
   shortfall beyond `RECONCILE_CASH_TOLERANCE`, a quantity that differs, a
-  holding at the broker that the ledger does not have, a trade booked today
-  by an earlier run, and an order of an earlier live run today whose row
-  does not say finally that nothing filled.
+  holding at the broker that the ledger does not have, a holding the
+  instrument list no longer names that could not be followed, a trade
+  booked today by an earlier run, and an order of an earlier live run today
+  whose row does not say finally that nothing filled.
 - `off`: neither read is made.
 
-`warn` is the default until one run has passed: the owner's plan on a quiet
-day, which shows whether Kite's settled and T+1 quantities add up to what
-the ledger holds (the ADR's plan, step 5). The ADR makes `block_buys` the
-default after it. A paper run never compares, since its ledger records
+`block_buys` is the default since ADR-051. ADR-042 had it wait for one run:
+the owner's plan on a quiet day, which sets the quantities Kite reports
+against what the ledger holds. ADR-051 set the default before that run, and
+the check is made by the first run that can make it. So the reading it
+tests, that Kite's settled and T+1 quantities together are the shares
+owned, is untested until a run has compared every holding of the ledger and
+found each to agree. One holding that agrees is not the portfolio, and a
+run in which no holding had T+1 shares has tested the settled quantity
+alone. Until then a quantity that differs may be the reading's fault and
+not the ledger's. It holds back the buys either way: look at Kite's
+holdings page, and `RECONCILE=warn` lets a run through. A paper run never compares, since its ledger records
 trades that were never sent, and a replay sets `RECONCILE=off`. A kill
 switch compares and holds nothing back. What may be logged of the account
 is what rule 9 lists and nothing else: a holding the ledger does not have is
@@ -538,8 +548,8 @@ old one. This is what lets a later run of the day know that an earlier one
 may have bought: a row that is not final with nothing filled holds back its
 buys under `block_buys`.
 
-**A holding the exchange moved to another series is followed, once the
-switch is on** (ADR-042). All of this must hold: Kite's instrument list no
+**A holding the exchange moved to another series is followed** (ADR-042).
+All of this must hold: Kite's instrument list no
 longer has `XYZ`; exactly one NSE instrument shares that base symbol,
 `XYZ-BE` say; that one is a share in `EQ`, `BE` or `BZ`, as the holding's own
 symbol is; and the broker has a holding with the ISIN NSE's list gives
@@ -552,11 +562,13 @@ The run carries the holding as `XYZ-BE` once the comparison is made, and a
 comparison that fails leaves every position as it was. A run whose read of
 the holdings or of the funds failed follows nothing. A trade booked today
 under `XYZ` counts as a trade of `XYZ-BE`: the day's sale still holds back a
-buy and has paid the DP charge.
+buy and has paid the DP charge. A run under `warn` follows as one under
+`block_buys` does, so `warn` is no longer a run that trades exactly as it
+did before there was a comparison.
 
-It is built and off: `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is false
-until the same quiet-day run has passed, and the commit that changes the
-default sets it. Do not set it in passing.
+`FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` switches the lookup; it was set
+with the default (ADR-051) and is not a setting. `RECONCILE=off` is the one
+setting under which nothing is followed.
 
 **Configuration is one validated object.** `settings.Settings` (ADR-007) holds
 every environment knob with its type, default and, where a wrong value is
@@ -676,9 +688,10 @@ sends nothing. Then correct the ledger where the ledger is wrong:
 Run under `RECONCILE=warn` when the difference is one you have looked into
 and the comparison cannot settle: a second run on a day when you have read
 the order book yourself, a holding NSE's list does not have, or an account
-that holds something the strategy did not buy. Under `warn` the run goes on
-exactly as it did before there was a comparison, so what it then buys rests
-on the ledger alone.
+that holds something the strategy did not buy. Under `warn` the run holds
+back no buy, so what it then buys rests on the ledger alone. It still
+follows a holding the exchange moved. `RECONCILE=warn` in `.env` or in the
+shell stands over the default: take it out to run under `block_buys`.
 
 ## 6. How we work
 

@@ -58,9 +58,9 @@ def test_a_live_run_and_a_plan_of_one_compare_and_no_other(make_settings, overri
     assert compares(make_settings(**overrides)) is expected
 
 
-def test_the_setting_is_warn_unless_told_and_a_replay_has_it_off(make_settings, tmp_path):
+def test_the_setting_is_block_buys_unless_told_and_a_replay_has_it_off(make_settings, tmp_path):
     live = make_settings(allow_kite_execution=True)
-    assert live.reconcile == "warn"
+    assert live.reconcile == "block_buys"
     replay = bt._sim_settings(live, tmp_path / "state", 100_000.0)
     assert replay.reconcile == "off" and not compares(replay)
 
@@ -286,8 +286,13 @@ def reads(broker: FakeBroker) -> list[str]:
 
 
 def plan_of_a_live_run(make_context, broker: FakeBroker, positions: dict[str, int], **overrides):
-    """A plan of a live run: it compares as the live run would, sends nothing and writes no state."""
-    ctx = make_context(broker, allow_kite_execution=True, plan_only=True, cut_off_pct=0.5, artifacts=True, **overrides)
+    """A plan of a live run: it compares as the live run would, sends nothing and writes no state.
+
+    Under ``warn`` unless a test says otherwise: these tests are about what
+    the comparison reports, and ``test_block_buys.py`` has what it holds back.
+    """
+    settings = {"reconcile": "warn"} | overrides
+    ctx = make_context(broker, allow_kite_execution=True, plan_only=True, cut_off_pct=0.5, artifacts=True, **settings)
     ctx.universe = StaticUniverse(DRIFTS, LISTED)
     write_portfolio(ctx.settings.portfolio_file, positions)
     return ctx
@@ -330,6 +335,8 @@ def test_a_plan_of_a_live_run_reads_the_account_once_and_reports_that_it_agrees(
         "holdings_differ": 0,
         "holdings_traded_today": 0,
         "broker_only": 0,
+        "moved": [],  # the lookup was made, and every holding is in the instrument list
+        "unresolved": [],
         "traded_today": 0,
         "orders_unsettled": 0,
         "buys_held_back": False,
@@ -389,6 +396,11 @@ def test_holdings_counted_together_say_so_in_their_warning(make_context, caplog)
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "RECONCILE" in r.message]
     assert warnings == [
+        # the instrument list of this test has neither symbol, so each is looked for first, and left as it is
+        "RECONCILE XYZ: the instrument list no longer names it, and it is not followed (no_candidate): "
+        "it is left as it is",
+        "RECONCILE XYZ-BE: the instrument list no longer names it, and it is not followed (no_candidate): "
+        "it is left as it is",
         "RECONCILE XYZ: the ledger has 10 (20 with the others of its ISIN), the broker 10 under NSE (matched by isin)",
         "RECONCILE XYZ-BE: the ledger has 10 (20 with the others of its ISIN), the broker 10 under NSE "
         "(matched by isin)",
@@ -503,7 +515,7 @@ def everything_written(ctx, tmp_path: Path) -> str:
 
 def test_the_kill_switch_is_never_held_back_whatever_the_account_says_or_fails_to_say(make_context, caplog, tmp_path):
     def kill(broker: FakeBroker):
-        ctx = make_context(broker, allow_kite_execution=True, kill_switch=True, artifacts=True)
+        ctx = make_context(broker, allow_kite_execution=True, kill_switch=True, artifacts=True, reconcile="warn")
         ctx.artifacts.attach_log()
         write_portfolio(ctx.settings.portfolio_file, {"AAA": 10, "BBB": 4})
         with caplog.at_level(logging.INFO, logger=LOG):
@@ -541,7 +553,7 @@ def test_a_comparison_that_breaks_is_an_error_and_the_kill_switch_still_sells(ma
 
     monkeypatch.setattr(reconcile, "compare", broken)
     broker = FakeBroker(ltp={"NSE:AAA": 100.0}).set_account([held("AAA", 10, isin=A)])
-    ctx = make_context(broker, allow_kite_execution=True, kill_switch=True, artifacts=True)
+    ctx = make_context(broker, allow_kite_execution=True, kill_switch=True, artifacts=True, reconcile="warn")
     write_portfolio(ctx.settings.portfolio_file, {"AAA": 10})
 
     with caplog.at_level(logging.INFO, logger=LOG):

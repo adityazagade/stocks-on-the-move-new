@@ -209,3 +209,23 @@ of an ADR to the reviewer that day, as ADR-042 records. The status
 rests on that and is the owner's to undo.
 
 ADR-042 is marked Superseded by this ADR from the same commit.
+
+Plan step 1 was built on 2026-12-29, in one commit.
+
+- `RECONCILE` defaults to `block_buys`, and `.env.example` is
+  regenerated. `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is true.
+- The setting's description, the module's own summary and
+  `ONBOARDING.md` (sections 3 to 5) say that `warn` holds back no
+  trade and still follows, name a holding that could not be followed
+  among the causes, and say that the quantities are unchecked until a
+  run has compared every holding and found each to agree.
+- A test of a live run names the mode it runs under: the tests of
+  what the comparison reports name `warn`, and the two live-run tests
+  that are not about it name theirs. The entry of a run that agrees
+  has the two keys of the lookup.
+- The reviewer approved the change as code before this ADR was
+  written, and its texts after.
+
+The check of point 2 has not been made. No run has compared a holding
+with the account yet, so neither the settled nor the T+1 quantity is
+borne out, and ADR-042's plan step 9 is open too.

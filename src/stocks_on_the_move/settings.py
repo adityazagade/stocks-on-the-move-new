@@ -97,13 +97,15 @@ class Settings(BaseSettings):
         ),
     )
     reconcile: Literal["block_buys", "warn", "off"] = Field(
-        "warn",
+        "block_buys",
         description=(
             "'warn' = a live run, and a plan of one, reads the account's holdings and funds from Kite, compares them "
-            "with the ledger and reports what differs; it changes no trade (ADR-042). 'block_buys' = the same, and "
-            "a run that finds a difference, or cannot look, sends no buy and no top-up; exits and decreases go. "
-            "'off' = neither read is made. A paper run never compares. In a live run an order whose row cannot be "
-            "written to orders.csv is not sent, whatever this is."
+            "with the ledger and reports what differs; it holds back no trade (ADR-042). 'block_buys' = the same, "
+            "and a run that finds a difference, or cannot look, sends no buy and no top-up; exits and decreases go. "
+            "Under both, a holding the instrument list no longer names is carried under its new series where the "
+            "broker's row bears it out, and traded under that symbol. 'off' = neither read is made and nothing is "
+            "followed. A paper run never compares. In a live run an order whose row cannot be written to orders.csv "
+            "is not sent, whatever this is."
         ),
     )
     reconcile_cash_tolerance: float = Field(

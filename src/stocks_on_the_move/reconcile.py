@@ -12,17 +12,20 @@ there is none. A read that fails is an ERROR and ``failed`` in
 ``run.json``. Nothing here stops a run, and never a kill switch: every
 failure is caught, logged by its type and left behind.
 
-Under ``RECONCILE=warn`` that is all. Under ``block_buys`` a run that finds
-a difference, or cannot look, sends no buy and no top-up: ``report``
-returns the causes, and the size rebalance and the buy step write
-``SKIP:reconcile`` where every other rule let a buy through. Exits and
-decreases go. Each cause is settled here, before the run trades, so a
+Under ``RECONCILE=warn`` nothing is held back, and one thing still changes
+what the run trades: a holding the instrument list no longer names is
+carried under its new series (below). Under ``block_buys`` a run that finds
+a difference, or cannot look, sends no buy and no top-up besides:
+``report`` returns the causes, and the size rebalance and the buy step
+write ``SKIP:reconcile`` where every other rule let a buy through. Exits
+and decreases go. Each cause is settled here, before the run trades, so a
 run's own exits never hold back its own buys. The causes: a read that
 failed, a cash figure Kite did not give, a cash shortfall beyond
 ``RECONCILE_CASH_TOLERANCE``, a quantity that differs, a holding at the
-broker that the ledger does not have, a trade booked today by an earlier
-run, and an order of an earlier live run today whose row in that run's
-``orders.csv`` does not say finally that nothing filled.
+broker that the ledger does not have, a holding the instrument list no
+longer names that could not be followed, a trade booked today by an
+earlier run, and an order of an earlier live run today whose row in that
+run's ``orders.csv`` does not say finally that nothing filled.
 
 What may be written of the broker's answers is what CLAUDE.md rule 9
 allows and nothing else: the broker's quantity for a holding the ledger
@@ -35,9 +38,10 @@ logged by its type alone: its message may quote Kite's answer.
 A holding the instrument list no longer names is followed to the one
 symbol the list has for its base symbol, on the evidence of the broker's
 row: ``follow`` says which, and the run carries the holding under that
-symbol from the comparison on. It is built and switched off
-(``FOLLOWS_MOVED_HOLDINGS``) until the owner's run of the ADR's plan step 5
-has borne out the quantities it rests on.
+symbol from the comparison on. ``FOLLOWS_MOVED_HOLDINGS`` switches it. It
+is on since ADR-051, which set it and the default before the run of
+ADR-042's plan step 5 had borne out the quantities both rest on, and says
+how that check is still made.
 
 ``compare`` is the pure part: positions, the broker's rows, the list's
 ISINs and the sides booked today in, rows and counts out. The day's trades
@@ -84,9 +88,9 @@ CASH_FIGURE = "live_balance"
 NOTHING_FILLED = frozenset({"REFUSED", "REJECTED", "CANCELLED"})
 
 # Whether a run that compares follows a holding the instrument list no longer names (the ADR's point 6).
-# Built ahead of the owner's run of plan step 5 and off until that run has borne the quantities out: the
-# commit that makes ``block_buys`` the default turns it on. Never set anywhere else.
-FOLLOWS_MOVED_HOLDINGS = False
+# On since the commit that made ``block_buys`` the default, before the quantities were checked (ADR-051).
+# Never set anywhere else.
+FOLLOWS_MOVED_HOLDINGS = True
 
 Verdict = Literal["match", "fewer", "more", "absent", "traded_today"]
 

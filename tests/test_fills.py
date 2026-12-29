@@ -196,7 +196,7 @@ def test_kites_sentence_on_a_rejected_order_is_in_no_line_and_in_no_file_of_the_
         {"status": "REJECTED", "filled_quantity": 0, "pending_quantity": 0, "status_message": "SECRET-MARKER funds"}
     ]
     live, _ = kite_broker(kite, interval=0.0)  # a real KiteBroker: the one place Kite's answer is read
-    ctx = make_context(live, allow_kite_execution=True, artifacts=True)
+    ctx = make_context(live, allow_kite_execution=True, artifacts=True, reconcile="off")  # not about the comparison
     ctx.artifacts.attach_log()
     init_cash_balance(ctx)
     ctx.portfolio.cash = 10_000.0

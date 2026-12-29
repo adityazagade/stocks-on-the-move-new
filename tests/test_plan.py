@@ -160,7 +160,8 @@ def test_a_plan_run_decides_everything_sends_nothing_and_writes_no_state(make_co
 
 def test_a_plan_wins_over_execution_and_the_kill_switch_plans_the_liquidation(make_context, tmp_path):
     broker = FakeBroker(ltp={"NSE:AAA": 100.0, "NSE:BBB": 50.0})
-    ctx = make_context(broker, plan_only=True, kill_switch=True, allow_kite_execution=True, artifacts=True)
+    live = {"allow_kite_execution": True, "reconcile": "warn"}  # a live run names its mode: this is not about it
+    ctx = make_context(broker, plan_only=True, kill_switch=True, artifacts=True, **live)
     write_portfolio(ctx.settings.portfolio_file, {"AAA": 10, "BBB": 4})
 
     run(ctx)
