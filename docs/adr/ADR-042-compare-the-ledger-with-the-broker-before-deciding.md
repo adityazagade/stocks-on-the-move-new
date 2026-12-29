@@ -593,10 +593,17 @@ adding positions rests on the broker's quantities being read rightly
 (step 7 of the plan), and noted that adding was settled for two
 positions only. It is now stated for any number.
 
-Put to the owner:
+Put to the owner, and answered on 2026-12-29:
 
-1. **Is the Zerodha account the strategy's alone?** The default takes
-   it that it is. If the account also holds other shares or other
-   cash, it runs under `RECONCILE=warn`: every other holding would
-   hold back the buys, and the cash comparison can only ever say "at
-   least". The count in the run of step 5 shows it either way.
+1. **Is the Zerodha account the strategy's alone?** There is one
+   account, and this ADR is to take it that the strategy's cash is
+   kept in it as cash. So the default stands. If the account turns
+   out to hold other shares, the run of step 5 shows their count, and
+   such an account runs under `RECONCILE=warn`: every other holding
+   would hold back the buys, and the cash comparison can only ever
+   say "at least".
+
+   The owner also wants idle cash held as units of a liquid ETF. That
+   is left to an ADR of its own, not drafted yet. Until it is built,
+   units bought by hand would be a holding the ledger does not have
+   and a cash shortfall, and the default would hold back every buy.
