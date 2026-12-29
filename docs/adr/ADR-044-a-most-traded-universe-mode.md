@@ -1,6 +1,6 @@
 # ADR-044: A most-traded universe mode
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -432,7 +432,15 @@ figure above. The mode stays off in `.env` until the owner turns it on.
 
 ## Implementation Status
 
-Proposed; nothing implemented.
+Accepted on 2026-12-29, on the owner's instruction: they asked for the
+ADR to be settled with the reviewer, accepted once the two agreed, and
+built in steps with a review after each. The reviewer had four findings
+and five smaller corrections on the first draft, and three further points
+and two figures on the second. It recommended accepting the third as it
+stands. One point went the other way: it withdrew its answer for a
+shorter lookback in favour of the one in the Decision.
+
+Nothing is implemented yet.
 
 ## References
 
