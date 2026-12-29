@@ -1,8 +1,8 @@
 # ADR-036: Pace Kite calls by endpoint
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-049](ADR-049-a-send-is-tried-again-only-on-a-429-by-its-status.md)
 - **Date**: 2026-12-21
-- **Last Updated**: 2026-12-21
+- **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
 
 ## Context

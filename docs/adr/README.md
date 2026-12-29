@@ -40,7 +40,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-033](ADR-033-rank-the-whole-universe-and-qualify-for-entry.md) | Rank the whole universe and qualify names for entry | Implemented | 2026-09-14 |
 | [ADR-034](ADR-034-tradability-at-entry.md) | Tradability at entry: the price band, the BZ series, and the limit price | Implemented | 2026-09-14 |
 | [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Implemented | 2026-12-20 |
-| [ADR-036](ADR-036-pace-kite-calls-by-endpoint.md) | Pace Kite calls by endpoint | Implemented | 2026-12-21 |
+| [ADR-036](ADR-036-pace-kite-calls-by-endpoint.md) | Pace Kite calls by endpoint | Superseded | 2026-12-21 |
 | [ADR-037](ADR-037-decide-on-candles-through-the-day-before-the-run.md) | Decide on candles through the day before the run | Implemented | 2026-12-21 |
 | [ADR-038](ADR-038-backtest-fills-at-the-open-locked-days-and-daily-marks.md) | A backtest that fills at the open, refuses locked days and reports daily marks | Implemented | 2026-12-24 |
 | [ADR-039](ADR-039-a-backtest-universe-from-nse-daily-files.md) | A backtest universe with the delisted companies, from NSE's daily files | Implemented | 2026-12-24 |
@@ -53,7 +53,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Proposed | 2026-12-24 |
 | [ADR-047](ADR-047-no-size-increase-in-a-holding-the-run-tried-to-exit.md) | No size increase in a holding the run tried to exit | Implemented | 2026-12-25 |
 | [ADR-048](ADR-048-no-buy-of-a-name-sold-the-same-day.md) | No buy of a name sold the same day | Implemented | 2026-12-25 |
-| [ADR-049](ADR-049-a-send-is-tried-again-only-on-a-429-by-its-status.md) | A send is tried again only on a 429 by its status | Proposed | 2026-12-29 |
+| [ADR-049](ADR-049-a-send-is-tried-again-only-on-a-429-by-its-status.md) | A send is tried again only on a 429 by its status | Accepted | 2026-12-29 |
 | [ADR-050](ADR-050-an-error-of-kites-is-logged-by-its-type-and-status.md) | An error of Kite's is logged by its type and status | Proposed | 2026-12-29 |
 
 ## Writing a new ADR

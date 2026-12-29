@@ -1,6 +1,6 @@
 # ADR-049: A send is tried again only on a 429 by its status
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-29
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -162,3 +162,16 @@ and the run ends where a later attempt fails.
 - ADR-042: the order's row, `REFUSED`, and the correction this follows.
 - `src/stocks_on_the_move/broker.py`: `KiteBroker.call`,
   `_is_rate_limit`, `refused`.
+
+## Implementation Status
+
+Accepted on 2026-12-29. The reviewer recommended accepting it once two
+wordings were fixed: what it replaces in ADR-036, and what a cancel
+that is not tried again leaves. The commit before the acceptance made
+both. The owner did not accept it in so many words: on the same day
+they had left the acceptance of an ADR to the reviewer, as ADR-042
+records. The status rests on that and is the owner's to undo.
+
+ADR-036 is marked Superseded by this ADR from the same commit.
+
+Nothing is built yet.
