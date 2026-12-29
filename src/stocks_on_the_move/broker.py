@@ -2,8 +2,9 @@
 
 ``Broker`` is the whole of what the strategy asks of the outside world:
 instruments, last prices, quotes with depth, daily candles, orders, what
-became of an order and its cancellation (ADR-019), and the profile check the
-login uses. Results are our own small types, never raw Kite dicts.
+became of an order and its cancellation (ADR-019), the account's holdings
+and funds (ADR-042), and the profile check the login uses. Results are our
+own small types, never raw Kite dicts.
 ``KiteBroker`` adapts ``KiteConnect`` to the protocol and owns the request
 spacing, the jittered backoff on "too many requests" and the retry limit that
 ``kite_call`` used to have; after the last retry it raises ``BrokerError``
@@ -110,6 +111,43 @@ class OrderStatus:
         return self.status in TERMINAL_STATUSES
 
 
+@dataclass(frozen=True)
+class Holding:
+    """One row of the account's holdings (ADR-042).
+
+    ``quantity`` is what has settled and ``t1_quantity`` what was bought and
+    has not; ``owned`` is their sum, which is a reading of Kite's fields that
+    the ADR's gate tests. ``exchange`` is the one the broker reports the row
+    under, which need not be the one the shares were bought on, so the
+    ``isin`` is what says which security it is. These five fields are all the
+    strategy ever reads of a row.
+    """
+
+    tradingsymbol: str
+    exchange: str
+    isin: str
+    quantity: int
+    t1_quantity: int
+
+    @property
+    def owned(self) -> int:
+        return self.quantity + self.t1_quantity
+
+
+@dataclass(frozen=True)
+class Funds:
+    """The equity segment's four cash figures (ADR-042); ``None`` where the broker's answer had none.
+
+    Which of them is the ledger's cash is not known yet: ``live_balance`` is
+    the ADR's reading until a run on a day with something unsettled.
+    """
+
+    net: float | None
+    cash: float | None
+    opening_balance: float | None
+    live_balance: float | None
+
+
 class Broker(Protocol):
     def instruments(self, exchange: str) -> list[Instrument]: ...
 
@@ -131,6 +169,14 @@ class Broker(Protocol):
 
     def cancel_order(self, order_id: str) -> None:
         """Cancel a regular order that has not (fully) filled."""
+        ...
+
+    def holdings(self) -> list[Holding]:
+        """What the account holds, a row per security and exchange as the broker reports it (ADR-042)."""
+        ...
+
+    def funds(self) -> Funds:
+        """The equity segment's cash figures (ADR-042)."""
         ...
 
     def profile(self) -> dict[str, Any]: ...
@@ -179,6 +225,39 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
         average_price=float(row.get("average_price") or 0.0),
         status_message=str(message) if message else None,
     )
+
+
+def _shares(value: Any) -> int:
+    """A quantity as a whole number of shares: nought when the row has none, an error when it is not one."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise TypeError("a quantity is a number")
+    number = float(value)
+    if number != int(number):  # also raises for a nan or an infinity
+        raise ValueError("a quantity is a whole number of shares")
+    return int(number)
+
+
+def _holding_from(row: Mapping[str, Any]) -> Holding:
+    """Our ``Holding`` from one row of Kite's holdings; nothing else is read."""
+    return Holding(
+        tradingsymbol=str(row.get("tradingsymbol") or "").upper(),
+        exchange=str(row.get("exchange") or "").upper(),
+        isin=str(row.get("isin") or "").upper(),
+        quantity=_shares(row.get("quantity")),
+        t1_quantity=_shares(row.get("t1_quantity")),
+    )
+
+
+def _figure(value: Any) -> float | None:
+    """A cash figure as a float; ``None`` when the answer had none, or one that is not a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class KiteBroker:
@@ -391,6 +470,28 @@ class KiteBroker:
     def cancel_order(self, order_id: str) -> None:
         self.call("other", self._kite.cancel_order, self._kite.VARIETY_REGULAR, order_id, read=False)
 
+    def holdings(self) -> list[Holding]:
+        rows = self.call("other", self._kite.holdings, read=True)
+        try:
+            return [_holding_from(row) for row in rows or []]
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            # never the row, and never the error that quotes it: what it holds is the account's (rule 9)
+            raise BrokerError("Kite's holdings could not be read: a row is not in the form expected") from None
+
+    def funds(self) -> Funds:
+        raw = self.call("other", self._kite.margins, "equity", read=True)
+        if not isinstance(raw, Mapping):
+            raise BrokerError("Kite's equity margins could not be read: the answer is not in the form expected")
+        available = raw.get("available")
+        if not isinstance(available, Mapping):
+            available = {}
+        return Funds(
+            net=_figure(raw.get("net")),
+            cash=_figure(available.get("cash")),
+            opening_balance=_figure(available.get("opening_balance")),
+            live_balance=_figure(available.get("live_balance")),
+        )
+
     def profile(self) -> dict[str, Any]:
         return dict(self.call("other", self._kite.profile, read=True))
 
@@ -442,6 +543,12 @@ class PaperBroker:
 
     def cancel_order(self, order_id: str) -> None:
         logger.debug("Paper cancel %s: nothing was sent, nothing to cancel", order_id)
+
+    def holdings(self) -> list[Holding]:
+        return self._inner.holdings()
+
+    def funds(self) -> Funds:
+        return self._inner.funds()
 
     def profile(self) -> dict[str, Any]:
         return self._inner.profile()

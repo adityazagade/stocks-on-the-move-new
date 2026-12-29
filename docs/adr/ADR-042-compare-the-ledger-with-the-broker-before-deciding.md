@@ -618,14 +618,30 @@ changed. The reviewer gave its technical sign-off of this text the
 same day, and did not call that an acceptance. The status rests on
 the owner's words and is the owner's to undo.
 
-Nothing is built yet.
-
 Once this ADR is accepted, its Context, Decision, Consequences,
 Alternatives, Implementation Plan and Notes are not changed. A change
 to a decision is a new ADR (ADR-001). Three things are still written:
 the status line with its date, the row in the index, and this section,
 which records what each step built and what the owner's two runs
 showed.
+
+What was built, step by step:
+
+1. **The protocol** (2026-12-29). `broker.py` has `Holding`: trading
+   symbol, exchange, ISIN, settled and T+1 quantity, and `owned`,
+   their sum. It has `Funds`: `net`, `cash`, `opening_balance` and
+   `live_balance`. `Broker` has `holdings()` and `funds()`.
+   `KiteBroker` makes both through the paced call, as reads, so a
+   lost connection is tried again. Nothing calls either yet. What the
+   build settled:
+   - **A row that cannot be read is a `BrokerError` that quotes
+     nothing of it**, and its traceback has no chain to the error
+     that would. A quantity that is not a whole number of shares is
+     such a row, and so is an answer that is not rows.
+   - **A cash figure that is missing or not a number is `None`**,
+     never nought.
+   - **`FakeBroker`'s account is empty, with no figures, until a test
+     sets it**, and `account_error` is what both reads then raise.
 
 ## Notes
 

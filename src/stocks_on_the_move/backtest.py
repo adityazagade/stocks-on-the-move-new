@@ -83,7 +83,7 @@ import pandas as pd
 
 from stocks_on_the_move import charges, nse_history
 from stocks_on_the_move.artifacts import NoArtifacts, settings_snapshot
-from stocks_on_the_move.broker import Broker, Candle, Instrument, Order, OrderStatus, Quote
+from stocks_on_the_move.broker import Broker, Candle, Funds, Holding, Instrument, Order, OrderStatus, Quote
 from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent
@@ -713,6 +713,12 @@ class ReplayBroker:
 
     def cancel_order(self, order_id: str) -> None:
         raise RuntimeError("the replay sends no orders")
+
+    def holdings(self) -> list[Holding]:
+        raise RuntimeError("the replay has no account to compare with (ADR-042)")
+
+    def funds(self) -> Funds:
+        raise RuntimeError("the replay has no account to compare with (ADR-042)")
 
     def profile(self) -> dict[str, Any]:
         return {"user_id": "REPLAY"}

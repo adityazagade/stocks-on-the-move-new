@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from stocks_on_the_move.broker import Candle, Instrument, Order, OrderStatus, Quote
+from stocks_on_the_move.broker import Candle, Funds, Holding, Instrument, Order, OrderStatus, Quote
 from stocks_on_the_move.params import StrategyParams
 
 # Kite hands back datetimes with a fixed +05:30 offset; the CSV cache round-trips the same.
@@ -77,6 +77,10 @@ class FakeBroker:
     unless ``script_fills`` scripted the symbol: then each poll consumes one step
     and the last step repeats. A step that is terminal wins over a cancellation,
     which is how a cancel that races a fill is modelled (ADR-019).
+
+    The account is empty with no cash figures until ``set_account`` says what
+    it holds; ``account_error`` is what both of its reads raise, when a test
+    sets one (ADR-042).
     """
 
     def __init__(
@@ -98,8 +102,18 @@ class FakeBroker:
         self._polls: dict[str, int] = {}
         self._cancelled: set[str] = set()
         self._last: dict[str, OrderStatus] = {}
+        self.account_holdings: list[Holding] = []
+        self.account_funds = Funds(None, None, None, None)
+        self.account_error: Exception | None = None
 
     # -- helpers for tests --------------------------------------------------
+    def set_account(self, holdings: Iterable[Holding] = (), funds: Funds | None = None):
+        """What ``holdings`` and ``funds`` answer from here on (ADR-042)."""
+        self.account_holdings = list(holdings)
+        if funds is not None:
+            self.account_funds = funds
+        return self
+
     def script_fills(self, symbol: str, *steps: FillStep):
         """What ``order_status`` answers, poll by poll, for the next orders on ``symbol``."""
         self.fills[symbol] = list(steps)
@@ -160,6 +174,18 @@ class FakeBroker:
     def cancel_order(self, order_id: str) -> None:
         self.calls.append(("cancel_order", order_id))
         self._cancelled.add(order_id)
+
+    def holdings(self) -> list[Holding]:
+        self.calls.append(("holdings", None))
+        if self.account_error is not None:
+            raise self.account_error
+        return list(self.account_holdings)
+
+    def funds(self) -> Funds:
+        self.calls.append(("funds", None))
+        if self.account_error is not None:
+            raise self.account_error
+        return self.account_funds
 
     def profile(self) -> dict[str, Any]:
         self.calls.append(("profile", None))

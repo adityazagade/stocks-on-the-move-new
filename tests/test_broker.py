@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import fields as dataclass_fields
 from datetime import date
+from typing import Any
 
 import pytest
 import requests.exceptions
@@ -13,6 +15,8 @@ from stocks_on_the_move.broker import (
     CONNECTION_ATTEMPTS,
     TERMINAL_STATUSES,
     BrokerError,
+    Funds,
+    Holding,
     Instrument,
     KiteBroker,
     Order,
@@ -21,9 +25,64 @@ from stocks_on_the_move.broker import (
     Quote,
 )
 
+# Two rows with the keys of Zerodha's own sample of the holdings call (kiteconnect-mocks, holdings.json), and
+# made-up values. The second is a share listed on NSE that the broker reports under BSE, as that sample has one.
+HOLDING_ROWS = [
+    {
+        "tradingsymbol": "TCS",
+        "exchange": "NSE",
+        "instrument_token": 1,
+        "isin": "INE000000011",
+        "product": "CNC",
+        "price": 0,
+        "quantity": 10,
+        "used_quantity": 0,
+        "t1_quantity": 2,
+        "realised_quantity": 10,
+        "authorised_quantity": 0,
+        "opening_quantity": 12,
+        "collateral_quantity": 0,
+        "collateral_type": "",
+        "discrepancy": False,
+        "average_price": 3111.25,
+        "last_price": 3500.5,
+        "close_price": 3490.0,
+        "pnl": 4671.0,
+        "day_change": 10.5,
+        "day_change_percentage": 0.3,
+        "mtf": {"quantity": 0, "used_quantity": 0, "average_price": 0, "value": 0, "initial_margin": 0},
+    },
+    {
+        "tradingsymbol": "idea",
+        "exchange": "bse",
+        "instrument_token": 77,
+        "isin": "ine000000029",
+        "quantity": 500,
+        "t1_quantity": 0,
+        "average_price": 9.75,
+        "last_price": 10.0,
+        "pnl": 125.0,
+    },
+]
+
+# The shape of Zerodha's sample of the equity margins call (margins_equity.json), with made-up figures.
+MARGINS_EQUITY = {
+    "enabled": True,
+    "net": 99725.05,
+    "available": {
+        "adhoc_margin": 0,
+        "cash": 245431.6,
+        "opening_balance": 245431.6,
+        "live_balance": 99725.05,
+        "collateral": 0,
+        "intraday_payin": 0,
+    },
+    "utilised": {"debits": 145706.55, "exposure": 38981.25, "m2m_realised": 761.7, "span": 101989, "delivery": 0},
+}
+
 
 class FakeKite:
-    """Just enough of KiteConnect: the constants and the eight methods, all scripted."""
+    """Just enough of KiteConnect: the constants and the ten methods, all scripted."""
 
     VARIETY_REGULAR = "regular"
     EXCHANGE_NSE = "NSE"
@@ -39,6 +98,8 @@ class FakeKite:
         self.calls: list[tuple] = []
         self.instrument_downloads = 0
         self.history: dict[str, list[dict]] = {}  # order id -> the entries order_history returns
+        self.holding_rows: Any = [dict(row) for row in HOLDING_ROWS]  # what holdings() answers; a test may replace it
+        self.equity_margins: Any = dict(MARGINS_EQUITY)  # what margins("equity") answers
 
     def _maybe_429(self):
         if self.remaining_429 > 0:
@@ -91,6 +152,16 @@ class FakeKite:
         self._maybe_429()
         self.calls.append(("cancel_order", variety, order_id))
         return order_id
+
+    def holdings(self):
+        self._maybe_429()
+        self.calls.append(("holdings",))
+        return self.holding_rows
+
+    def margins(self, segment=None):
+        self._maybe_429()
+        self.calls.append(("margins", segment))
+        return self.equity_margins
 
     def profile(self):
         return {"user_id": "AB1234"}
@@ -307,6 +378,8 @@ READS = {
     "historical_data": lambda b: b.historical_data(1, DAY, DAY),
     "order_history": lambda b: b.order_status("1"),
     "profile": lambda b: b.profile(),
+    "holdings": lambda b: b.holdings(),  # the account's two reads change nothing at the broker (ADR-042)
+    "margins": lambda b: b.funds(),
 }
 WRITES = {
     "place_order": lambda b: b.place_order(Order("TCS", "BUY", 1, "MARKET")),
@@ -531,6 +604,92 @@ def test_order_status_with_no_history_yet_is_unknown_not_terminal():
     assert not status.terminal
 
 
+# ── KiteBroker: the account's holdings and funds (ADR-042) ───────────────
+
+
+def test_holdings_keep_five_fields_of_a_row_and_nothing_else():
+    b, _ = broker(FakeKite())
+    held = b.holdings()
+    assert held == [
+        Holding("TCS", "NSE", "INE000000011", quantity=10, t1_quantity=2),
+        Holding("IDEA", "BSE", "INE000000029", quantity=500, t1_quantity=0),  # upper-cased, under the row's exchange
+    ]
+    assert [h.owned for h in held] == [12, 500]  # settled and not yet settled, together
+    assert {f.name for f in dataclass_fields(Holding)} == {
+        "tradingsymbol",
+        "exchange",
+        "isin",
+        "quantity",
+        "t1_quantity",
+    }  # no price, no average, no profit: none of it is the strategy's to read
+
+
+def test_a_holdings_row_tolerates_missing_fields_and_an_account_that_holds_nothing():
+    kite = FakeKite()
+    kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": None}, {"isin": "INE000000037", "t1_quantity": "4"}]
+    b, _ = broker(kite)
+    assert b.holdings() == [Holding("TCS", "", "", 0, 0), Holding("", "", "INE000000037", 0, 4)]
+    kite.holding_rows = None
+    assert b.holdings() == []
+
+
+@pytest.mark.parametrize("bad", ["not-a-number-4711", 2.5, float("nan"), True, ["4711"]], ids=repr)
+def test_a_holdings_row_that_cannot_be_read_is_an_error_that_does_not_quote_it(bad):
+    kite = FakeKite()
+    kite.holding_rows = [{"tradingsymbol": "SECRETCO", "isin": "INE000000045", "quantity": bad}]
+    b, _ = broker(kite)
+    with pytest.raises(BrokerError, match="holdings could not be read") as err:
+        b.holdings()
+    assert "SECRETCO" not in str(err.value) and "4711" not in str(err.value) and "INE0" not in str(err.value)
+    assert err.value.__cause__ is None and err.value.__suppress_context__  # nor does a traceback's chain
+
+
+def test_a_holdings_answer_that_is_not_rows_is_the_same_error():
+    kite = FakeKite()
+    kite.holding_rows = ["SECRETCO"]
+    b, _ = broker(kite)
+    with pytest.raises(BrokerError, match="holdings could not be read") as err:
+        b.holdings()
+    assert "SECRETCO" not in str(err.value)
+
+
+def test_funds_keep_the_equity_segments_four_cash_figures():
+    kite = FakeKite()
+    b, _ = broker(kite)
+    assert b.funds() == Funds(net=99725.05, cash=245431.6, opening_balance=245431.6, live_balance=99725.05)
+    assert ("margins", "equity") in kite.calls  # the equity segment, not every segment
+    assert {f.name for f in dataclass_fields(Funds)} == {"net", "cash", "opening_balance", "live_balance"}
+
+
+def test_a_cash_figure_that_is_missing_or_not_a_number_is_none_not_nought():
+    kite = FakeKite()
+    kite.equity_margins = {"net": "n/a", "available": {"cash": None, "live_balance": True}}
+    b, _ = broker(kite)
+    assert b.funds() == Funds(None, None, None, None)
+    kite.equity_margins = {"net": 12.5, "available": None}
+    assert b.funds() == Funds(12.5, None, None, None)
+    kite.equity_margins = {"net": "40.25", "available": {"cash": 0}}
+    assert b.funds() == Funds(40.25, 0.0, None, None)  # nought is a figure
+
+
+def test_a_funds_answer_that_is_not_an_object_is_an_error():
+    kite = FakeKite()
+    kite.equity_margins = [1, 2]
+    b, _ = broker(kite)
+    with pytest.raises(BrokerError, match="margins could not be read"):
+        b.funds()
+
+
+def test_the_accounts_two_reads_wait_their_turn_and_back_off_like_every_other_call():
+    kite = FakeKite(rate_limit_first=1)
+    b, clock = paced(kite, general=0.5)
+    b.holdings()  # refused once, then answered
+    b.funds()
+    counts = b.call_counts()["other"]
+    assert counts["requests"] == 3 and counts["rate_limited"] == 1
+    assert clock.sleeps == [0.25, 0.25, 0.5]  # the backoff, the rest of the general gap, then the gap again
+
+
 def test_cancel_order_speaks_kite_vocabulary_and_goes_through_the_wrapper():
     kite = FakeKite(rate_limit_first=1)
     b, sleeps = broker(kite, retries=3, interval=0.0)
@@ -562,6 +721,25 @@ def test_paper_broker_delegates_reads_and_swallows_orders(caplog):
     assert paper.orders == [order, order]
     assert inner.orders == []  # never reached the real broker
     assert "not sent" in caplog.text
+
+
+def test_paper_broker_passes_the_accounts_two_reads_through():
+    held = [Holding("TCS", "NSE", "INE000000011", 10, 0)]
+    funds = Funds(net=1.0, cash=2.0, opening_balance=3.0, live_balance=4.0)
+    inner = FakeBroker().set_account(held, funds)
+    paper = PaperBroker(inner)
+    assert paper.holdings() == held and paper.funds() == funds
+    assert inner.calls == [("holdings", None), ("funds", None)]
+
+
+def test_the_fake_brokers_account_is_empty_until_it_is_set_and_raises_what_it_is_told_to():
+    fake = FakeBroker()
+    assert fake.holdings() == [] and fake.funds() == Funds(None, None, None, None)
+    fake.account_error = BrokerError("down")
+    with pytest.raises(BrokerError):
+        fake.holdings()
+    with pytest.raises(BrokerError):
+        fake.funds()
 
 
 def test_paper_broker_fills_every_order_in_full_on_the_first_poll():

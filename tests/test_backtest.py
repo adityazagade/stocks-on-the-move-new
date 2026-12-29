@@ -160,6 +160,9 @@ def test_replay_broker_prices_at_the_run_dates_open_or_its_close_and_sends_nothi
     assert [i.tradingsymbol for i in broker.instruments("NSE")][:2] == ["ALPHA", "BRAVO"]
     with pytest.raises(RuntimeError, match="sends no orders"):
         broker.place_order(Order("ALPHA", "BUY", 1, "MARKET"))
+    for read in (broker.holdings, broker.funds):  # a replay never compares with an account (ADR-042)
+        with pytest.raises(RuntimeError, match="no account"):
+            read()
 
 
 def test_run_dates_follow_the_weekday_and_move_to_the_next_trading_day():
