@@ -57,8 +57,18 @@ ADR-042 reads every 4xx on a send that way already.
    with a 429 through every attempt still ends as a `BrokerError`, and
    its row stays `SENDING`.
 
-This narrows Decision 3 of ADR-036 for the two calls that are no reads.
-The rest of ADR-036 stands, and it stays Implemented.
+**This replaces Decision 3 of ADR-036 for `place_order` and
+`cancel_order`**, the two calls that are no reads. **Everything else
+ADR-036 decided is carried forward as it is written there**: the pacing
+of each kind of call and its settings, Decision 3 for every read, the
+backoff and `KITE_MAX_RETRIES`, the retry of a read that lost its
+connection, the rule that a send is never tried again on one, and the
+counts in `run.json`.
+
+On acceptance ADR-036 is marked Superseded by this ADR, in its status
+line and in the index, as ADR-001 asks where an accepted decision
+changes. Its text is left as written, and it is where the decisions
+carried forward are read.
 
 ## Consequences
 
@@ -79,10 +89,15 @@ The rest of ADR-036 stands, and it stays Implemented.
   `RECONCILE=block_buys` a later run that day does not buy. The owner
   looks at the order book. Orders go out one at a time against a limit
   of ten a second, and no run has logged a rate limit of any kind.
-- The same for `cancel_order`: a cancel answered that way ends the run
-  with the order still open at the broker and its row `PLACED`. A
-  second cancel would have been harmless. One rule for both calls is
-  kept for what it costs: `read` goes on meaning one thing.
+- The same for `cancel_order`, and there **the order's state is not
+  known**: the cancel may have taken effect, the order may have filled,
+  in whole or in part, or it may still be open. Nothing catches an
+  error around the cancel, so the run ends there. The row stays
+  `PLACED` with its order id, and a part that had filled is not booked.
+  Kite's order book is where the owner looks. A later run that day
+  finds the row, and under `RECONCILE=block_buys` does not buy. One
+  rule for both calls is kept for what it costs: `read` goes on meaning
+  one thing.
 
 ### Neutral
 
@@ -142,7 +157,8 @@ and the run ends where a later attempt fails.
 
 ## References
 
-- ADR-036: the pacing, and what a rate limit is.
+- ADR-036: the pacing, and what a rate limit is. Superseded by this
+  ADR on acceptance; ADR-001, the lifecycle.
 - ADR-042: the order's row, `REFUSED`, and the correction this follows.
 - `src/stocks_on_the_move/broker.py`: `KiteBroker.call`,
   `_is_rate_limit`, `refused`.
