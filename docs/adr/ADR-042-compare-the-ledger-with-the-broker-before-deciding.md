@@ -97,11 +97,14 @@ Before it decides anything, a run establishes what it holds.
    - **Quantity.** The ledger's against the row's settled plus T+1
      quantity. Holdings of the ledger that share an ISIN are counted
      together.
-   - **A name traded today.** A holding with a trade booked today
-     (ADR-048's record) is `traded_today`. Its figures are written and
-     it is no difference, and the broker's row for a name sold out
-     today is not counted below. Where Kite shows the day's own buys
-     and sales is not known (Notes).
+   - **A name traded today.** A day's purchases are in Kite's
+     positions and reach its holdings the next trading day (Notes). So
+     a holding with a trade booked today (ADR-048's record) cannot be
+     checked. It is `traded_today`: its figures are written, and the
+     broker's row for a name sold out today is not counted below. It
+     is counted on its own, not among those that differ, and the run
+     logs one WARNING for all of them. It is no `match` either: see
+     point 5.
    - **What is left over.** The broker's rows that no holding of the
      ledger matched are counted.
    - **Cash.** The ledger's figure against the broker's.
@@ -115,29 +118,42 @@ Before it decides anything, a run establishes what it holds.
      `fewer`, `more`, `absent`, `traded_today`), for the ledger's
      holdings only;
    - in `run.json`: the mode, the ledger's cash, the broker's cash,
-     their difference whatever its size, how many holdings were compared
-     and how many differ, the **count** of holdings at the broker that
-     the ledger does not have, and whether buys were held back;
+     their difference whatever its size, how many holdings were
+     compared, how many differ and how many traded today, the **count**
+     of holdings at the broker that the ledger does not have, and
+     whether buys were held back, with each cause;
    - one WARNING per difference, and one INFO line when there is none.
 
    Holdings the ledger does not know are never named, counted in shares
    or valued, in a log or in a file. A read that fails is an ERROR in
    the log and `failed` in `run.json`. It never stops a run, and never a
    kill switch.
+
+   Rule 9 forbids logging "the contents of a Kite response". The commit
+   that first writes these figures amends it to allow them and nothing
+   else, in a run's log and its own files (ADR-014): the broker's
+   quantity for a holding the ledger has, the count of holdings it does
+   not have, and the equity segment's funds figures.
 5. **`RECONCILE`**, a new setting:
-   - `warn`, the default: report, and go on exactly as today.
-   - `block_buys`: each of these holds back every buy and top-up for
-     the run:
+   - `block_buys`, the default: each of these holds back every buy and
+     top-up for the run:
      - a quantity that differs;
      - a holding at the broker that the ledger does not have;
      - a holding that point 6 leaves `unresolved`;
+     - a trade booked today by an earlier run, whether or not the
+       portfolio file has it: what it did to the account cannot be
+       checked until the next trading day;
      - a cash shortfall beyond `RECONCILE_CASH_TOLERANCE` (default
        Rs 100);
      - a read that failed.
 
+     Each cause is settled at the comparison, before the run trades. A
+     run's own exits never hold back its own buys.
+
      Exits and decreases go, as they do in a bear regime. What was held
      back reads `SKIP:reconcile` in `sizing.csv` and `candidates.csv`.
      The regime in the log and in `run.json` stays the index's.
+   - `warn`: report, and go on exactly as today.
    - `off`: neither call is made.
 
    The run never corrects anything. A quantity is corrected by the owner
@@ -158,13 +174,17 @@ Before it decides anything, a run establishes what it holds.
 
    The run then carries the holding under the new trading symbol, in
    its candles, its exits, its orders and the portfolio file it writes
-   at step 12, with a WARNING and `moved` in `run.json`. If the
-   portfolio already has a position under the new symbol, the two
-   quantities are added and nothing is overwritten.
+   at step 12, with a WARNING and `moved` in `run.json`.
+
+   If the portfolio already has a position under the new symbol, the
+   two are added only when their quantities add up to the broker's for
+   it. When they do not, the same shares may be in the file twice, and
+   both are left as they are.
 
    Anything else is `unresolved`, and the holding is left as it is: no
    candidate or several, a candidate in another series, no ISIN in the
-   list, or no row at the broker with it. A run with no row or no list
+   list, no row at the broker with it, or a position under the new
+   symbol that does not add up. A run with no row or no list
    to go by follows nothing: a paper run, a run under `RECONCILE=off`,
    a run whose read failed, and a kill-switch run, which has no list.
 7. **A holding with no live price is valued at the last close in its
@@ -187,9 +207,11 @@ Before it decides anything, a run establishes what it holds.
    pipeline as a plan, so "a plan compares" would reach it. Its settings
    set `RECONCILE=off`.
 
-Points 1 to 5 change no trade under the default. Points 6 and 7 change
-behaviour: a moved holding becomes one the run can exit, and a holding
-without a price no longer shrinks the account for a week.
+Under `warn`, points 1 to 5 change no trade. Under the default they
+change one thing: a run that finds a difference, or cannot look, does
+not buy. Point 6 changes behaviour where a run compares: a moved holding
+becomes one it can exit. Point 7 changes it in every run but a replay: a
+holding without a price no longer shrinks the account for a week.
 
 ## Consequences
 
@@ -202,18 +224,21 @@ without a price no longer shrinks the account for a week.
 - A holding the exchange moved to trade-for-trade can be sold. Today it
   cannot, and the only notice is a WARNING that repeats.
 - One missing quote no longer lowers every size in the run.
-- The strict mode stops the two worst cases: a second position bought
-  on top of a split one, and one bought on top of a purchase whose
-  snapshot was never promoted.
+- The default stops the worst cases: a second position bought on top
+  of a split one, on top of a purchase whose snapshot was never
+  promoted, or by a second run on a day whose first was cut short.
 
 ### Negative
 
 - Two more Kite calls at the start of every live and plan run.
-- Under `warn` the split case still trades wrongly; it is only visible.
-  The default is the mode that moves nothing, not the safe one.
-- Under `block_buys` an account that holds anything else of the owner's
-  never buys: each such holding is one the ledger does not have. The
-  strict mode is for an account the strategy has to itself.
+- The default can cost a week's buys for a difference that is the
+  comparison's own: a quantity of Kite's read wrongly, a holding NSE's
+  list does not have, a read that failed. A plan shows it before the
+  live run, and `RECONCILE=warn` lets a run through.
+- In an account that holds anything else of the owner's, the default
+  never buys: each such holding is one the ledger does not have. Such
+  an account runs under `warn`, where the split case still trades
+  wrongly and is only visible.
 - The match is as good as NSE's list. A holding the list does not have
   is matched by trading symbol, and reads `absent` if Kite reports it
   under BSE. With the NIFTY 500 as the universe, that is every holding
@@ -228,11 +253,11 @@ without a price no longer shrinks the account for a week.
   does today.
 - A rename to a different symbol is not a change of series and is not
   followed. It shows as `absent`, and the owner renames it in the file.
-- A second run on one day compares less than the first: the names
-  traded that day are set aside.
+- On a day with a trade already booked, a second run does not buy
+  under the default, whatever the reason for running again.
 - `block_buys` waits for the owner's run on a quiet day (step 5 of the
-  plan). Its cash figure stays a reading until a run on a day with
-  something unsettled.
+  plan), and the setting defaults to `warn` until then. Its cash figure
+  stays a reading until a run on a day with something unsettled.
 - An exit for more shares than the account holds is still refused by
   the broker and the holding stays. The comparison says why; it does not
   cap the order.
@@ -311,6 +336,21 @@ The first draft of this ADR.
   are in the account, and under `block_buys` the run never buys again.
 - A moved holding is followed on the instrument list's word alone.
 
+### Option 6: A third read, of the day's positions
+
+Kite's positions show what was bought and sold today, which its
+holdings do not.
+
+**Pros:**
+
+- A name traded today could be checked the same day.
+
+**Cons:**
+
+- A third set of the broker's fields to map, for the one case of two
+  runs on a day. Holding back the second run's buys covers it with
+  what the trades ledger already knows.
+
 ## Implementation Plan
 
 1. **The protocol**, one commit: `Holding`, `Funds`, the two methods on
@@ -322,9 +362,11 @@ The first draft of this ADR.
    backtest's cache and `warm` read, return what they return today.
    Tests on both lists' columns and on a copy in each form.
 3. **The comparison, reporting only**, one commit: the step, the table,
-   the `run.json` entry, `RECONCILE` with `warn` and `off`. It writes
-   each of the four funds figures of the Notes beside the ledger's
-   cash. Tests: a match; fewer, more and absent; a row under BSE found
+   the `run.json` entry, `RECONCILE` with `warn` and `off`, and `warn`
+   the default until step 6. It writes each of the four funds figures
+   of the Notes beside the ledger's cash. It is the first commit to
+   write a figure of the broker's, so it amends CLAUDE.md rule 9
+   (ADR-014). Tests: a match; fewer, more and absent; a row under BSE found
    by its ISIN; a holding without an ISIN; two holdings with one ISIN;
    a name traded today; a failed read; paper mode and a replay make no
    call; the kill switch is never held back; no name outside the ledger
@@ -333,8 +375,10 @@ The first draft of this ADR.
    not wait for step 5. Tests: `XYZ` held with only `XYZ-BE` listed and
    the broker's row agreeing is exited as `XYZ-BE`; without the row,
    with two candidates, or with `XYZ-N1` or `XYZ-SM` alone it stays
-   `unresolved`; a position already under the new symbol is added to;
-   `KiteBroker` returns no quote for a last price of zero; a holding
+   `unresolved`; a position already under the new symbol is added to
+   when the two add up to the broker's quantity, and both stay as they
+   are when they do not; `KiteBroker` returns no quote for a last price
+   of zero; a holding
    with no quote is valued at its last close and the run's sizes do not
    change with it; a replay's figures do not move.
 5. **The gate.** The owner's `PLAN_ONLY=1` run on a quiet day, read
@@ -343,22 +387,26 @@ The first draft of this ADR.
    come back under BSE. It cannot choose the funds figure: with nothing
    in use the four are expected to be one (Notes). This ADR is amended
    with what the run shows.
-6. **`block_buys`**, one commit, on the quantities of step 5: the buy
-   gate, the tolerance, `SKIP:reconcile`. Its cash cause compares
-   `live_balance`. Tests: each of its five causes; a shortfall inside
-   and outside the tolerance; exits and decreases go; the regime is
-   untouched.
+6. **`block_buys`, and the default**, one commit, on the quantities of
+   step 5: the buy gate, the tolerance, `SKIP:reconcile`, and
+   `block_buys` as the setting's default. Its cash cause compares
+   `live_balance`. Tests: each of its six causes; a trade booked today
+   holds back the buys with the name in the portfolio file and without
+   it; a run's own sale does not hold back its buys; a shortfall
+   inside and outside the tolerance; exits and decreases go; the regime
+   is untouched. A test of a live run that is not about the comparison
+   names the mode it runs under.
 7. **Docs**: `ONBOARDING.md` section 3 (the new step) and section 5 (how
-   a quantity and cash are corrected); `.env.example` regenerated;
-   CLAUDE.md rule 9 if the owner's answer to question 4 changes it
-   (ADR-014).
-8. **Validation.** Suite green, golden files untouched, `uv run ty
-   check` clean. The check against the account is step 5, inside the
-   build. One thing stays open after the last commit and is recorded
-   as a follow-up: a run on a day with something unsettled, the day
-   after a sale or a second run on a trading day, which confirms
-   `live_balance` or changes it, and shows where the day's own trades
-   appear.
+   a quantity and cash are corrected, and when to run under `warn`);
+   `.env.example` regenerated.
+8. **Validation before Implemented.** Suite green, golden files
+   untouched, `uv run ty check` clean. The check of the quantities is
+   step 5, inside the build. One run is left after the last commit: on
+   a day with something unsettled, the day after a sale or a second
+   run on a trading day. It confirms `live_balance` or changes it, and
+   shows where the day's own trades appear. It decides whether the
+   ledger's cash agrees with the broker's, so this ADR stays Accepted
+   until it is made, as ADR-040 waits for its contract note.
 
 ## References
 
@@ -397,7 +445,10 @@ What we do not know, and the owner's own account settles (steps 5 and
   sample response has six more, among them `used_quantity`,
   `opening_quantity` and `collateral_quantity`, and an `mtf` object with
   two of its own. Nothing read says where a sale made earlier the same
-  day, or pledged shares, appear.
+  day, or pledged shares, appear. A day's purchases are in positions
+  until the next trading day: so Kite's documentation says, as the
+  second review cites it and a search summarises it. Neither page was
+  opened from here: Kite's site refuses the request.
 - **Which funds figure is the ledger's cash.** The sample response
   offers `net`, and under `available`: `cash`, `opening_balance` and
   `live_balance`. The documentation calls `opening_balance` "Opening
@@ -435,27 +486,40 @@ Zerodha's published samples.
   a flat rate, that a replay counts a name without a candle for
   nothing, and that no reader of NSE's corporate actions exists.
 
+Revised again on 2026-12-29 after the second review, which found two
+things in the first revision and corrected the plan in one place.
+
+- **A trade booked today slipped through.** A name traded today was
+  set aside, so an unpromoted purchase and a second run the same day
+  met no check. A trade booked today now holds back the buys of a
+  later run that day (point 5).
+- **Adding two positions could count the same shares twice.** They are
+  now added only when they add up to the broker's quantity (point 6).
+- **Rule 9** is amended in the commit that first writes a figure of
+  the broker's, not with the documents (point 4, step 3 of the plan).
+
+It took the kill-switch run as drafted, and `live_balance` as the cash
+figure for now, until a run on an account with something unsettled
+(step 8 of the plan).
+
+The first revision put six questions to the owner. On five the second
+review made a recommendation. Each is now in the Decision, and is the
+owner's to overrule when the ADR is accepted:
+
+- the run follows a change of series itself, on the evidence of
+  point 6;
+- the cash tolerance is Rs 100, and a setting;
+- rule 9 is amended narrowly, for the figures of point 4 alone;
+- `block_buys` is the default, for a live run and for a plan;
+- a snapshot nobody promoted gets a guard of its own in a separate
+  ADR, not drafted yet. It would set the last booking run's
+  `next_portfolio.csv` beside `current_portfolio.csv`, and so work in
+  a shared account and in paper mode.
+
 Put to the owner:
 
-1. **Is the Zerodha account the strategy's alone?** If it is,
-   `block_buys` is the mode to run. If it also holds other shares or
-   other cash, `warn` is: every other holding would hold back the buys,
-   and the cash comparison can only ever say "at least".
-2. **Should the run follow a change of series itself** (point 6), or
-   only report it and wait for the file to be edited?
-3. **The cash tolerance.** Rs 100 is a guess at contract-note rounding
-   over a few weeks.
-4. **CLAUDE.md rule 9** says a run never logs "the contents of a Kite
-   response". Point 4 writes two things that come from one: the broker's
-   quantity for a holding the ledger already has, and the broker's
-   funds figures, four of them until one is confirmed. If the owner
-   reads the rule as covering those, either they are left out and only
-   the verdict is written, or this ADR amends the rule in the same
-   commit (ADR-014).
-5. **The default.** `warn` changes no trade. The review would have a
-   live run hold back its buys unless told otherwise.
-6. **A snapshot nobody promoted** can also be seen without the broker,
-   by setting the last booking run's `next_portfolio.csv` beside
-   `current_portfolio.csv`. That would work in a shared account and in
-   paper mode. It is not designed here; is it wanted, here or in an ADR
-   of its own?
+1. **Is the Zerodha account the strategy's alone?** The default takes
+   it that it is. If the account also holds other shares or other
+   cash, it runs under `RECONCILE=warn`: every other holding would
+   hold back the buys, and the cash comparison can only ever say "at
+   least".
