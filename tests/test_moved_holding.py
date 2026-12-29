@@ -12,17 +12,18 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
 from fakes import LAST_SESSION, FakeBroker, trending_closes
-from stocks_on_the_move import reconcile
+from stocks_on_the_move import pipeline, reconcile
 from stocks_on_the_move.broker import BrokerError, Funds, Instrument, Quote
 from stocks_on_the_move.ledger import read_portfolio, write_portfolio
 from stocks_on_the_move.pipeline import run
 from stocks_on_the_move.reconcile import Move, follow
 from stocks_on_the_move.universe import Listing, StaticUniverse
-from test_reconcile import DRIFTS, LISTED, LOG, A, X, bull_market, entry, held, read_table
+from test_reconcile import DRIFTS, LISTED, LOG, A, X, bull_market, entry, held, read_table, todays_ledger
 
 CASH = 100_000.0  # the ledger's cash: the tests' starting cash, with no row in either ledger
 MEMBERS = {*DRIFTS, "XYZ"}  # NSE's list has the base symbol, whatever series the share trades in
@@ -272,6 +273,49 @@ def test_a_run_whose_holdings_could_not_be_read_follows_nothing(make_context, fo
     assert entry(ctx)["causes"][0] == "read_failed" and read_portfolio(ctx.settings.out_file)["XYZ"] == 10
 
 
+@pytest.mark.parametrize("mode", ["warn", "block_buys"])
+def test_a_run_whose_funds_alone_could_not_be_read_follows_nothing_and_still_compares_the_rows(
+    make_context, following, monkeypatch, mode
+):
+    broker = market("XYZ-BE")
+    ctx = live(make_context, broker, {"XYZ": 10}, [held("XYZ-BE", 10, isin=X)], reconcile=mode)
+
+    def no_funds() -> Funds:
+        broker.calls.append(("funds", None))
+        raise BrokerError("the read failed")
+
+    monkeypatch.setattr(broker, "funds", no_funds)
+
+    run(ctx)
+
+    assert_nothing_followed(ctx, broker)  # "a run whose read failed": either of the two
+    got = entry(ctx)
+    assert (got["status"], got["failed"], got["causes"][0]) == ("failed", ["funds"], "read_failed")
+    (row,) = read_table(ctx.artifacts.path / "reconcile.csv")  # the rows that were read are compared all the same
+    assert (row["symbol"], row["ledger_qty"], row["broker_qty"]) == ("XYZ", "10", "10")
+    assert read_portfolio(ctx.settings.out_file)["XYZ"] == 10
+
+
+@pytest.mark.parametrize("step", ["compare", "unsettled_orders"])
+def test_a_comparison_that_fails_leaves_every_position_as_it_was(make_context, following, monkeypatch, caplog, step):
+    broker = market("XYZ-BE")
+    ctx = live(make_context, broker, {"XYZ": 10}, [held("XYZ-BE", 10, isin=X)], reconcile="warn")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug in the comparison")
+
+    monkeypatch.setattr(reconcile, step, broken)  # before the quantities are compared, or after
+
+    with caplog.at_level(logging.INFO, logger=LOG):
+        run(ctx)
+
+    assert_nothing_followed(ctx, broker)  # the move was found, and it waits for a comparison that is made
+    got = entry(ctx)
+    assert (got["status"], got["failed"]) == ("failed", ["comparison"])
+    assert "the run carries it as" not in caplog.text
+    assert read_portfolio(ctx.settings.out_file)["XYZ"] == 10 and ctx.portfolio.followed == {}
+
+
 def test_a_kill_switch_follows_nothing(make_context, following):
     broker = market("XYZ-BE")
     ctx = live(make_context, broker, {"XYZ": 10, "AAA": 3}, [held("XYZ-BE", 10, isin=X)], kill_switch=True)
@@ -289,6 +333,46 @@ def test_a_list_with_no_isin_for_the_base_symbol_follows_nothing(make_context, f
 
     assert entry(ctx)["unresolved"] == [{"symbol": "XYZ", "reason": "no_isin"}]
     assert read_portfolio(ctx.settings.out_file)["XYZ"] == 10
+
+
+# ── the day's trades under the symbol left ───────────────────────────────
+@pytest.mark.parametrize("booked", ["before the run", "while the run ranks"])
+@pytest.mark.parametrize(
+    ("sale_under", "bought"),
+    [(None, True), ("XYZ", False), ("AAA", True)],
+    ids=["no sale today", "a sale under the symbol left", "a sale of another name"],
+)
+def test_a_sale_booked_today_under_the_symbol_left_holds_back_a_buy_of_the_followed_holding(
+    make_context, following, monkeypatch, booked, sale_under, bought
+):
+    broker = market("XYZ-BE", falling=False)  # the strongest name there is: kept, and topped up by the resize
+    ctx = live(make_context, broker, {"XYZ": 10}, [held("XYZ-BE", 10, isin=X)], reconcile="warn")
+    Path(ctx.settings.trades_ledger_file).unlink(missing_ok=True)
+    real_rank = pipeline.rank_step
+
+    def book() -> None:
+        if sale_under is not None:
+            todays_ledger(ctx, ("SELL", sale_under, 5))
+
+    def rank_while_another_run_sells(ctx_, universe):
+        book()
+        return real_rank(ctx_, universe)
+
+    if booked == "before the run":
+        book()
+    else:  # the day's record is taken when a step first asks, and that is after the move
+        monkeypatch.setattr(pipeline, "rank_step", rank_while_another_run_sells)
+
+    run(ctx)
+
+    assert ctx.portfolio.followed == {"XYZ-BE": ("XYZ",)}
+    assert (("XYZ-BE", "BUY") in {(symbol, side) for symbol, side, _ in sent(broker)}) is bought
+    sizing = {row["symbol"]: row for row in read_table(ctx.artifacts.path / "sizing.csv")}
+    assert int(sizing["XYZ-BE"]["delta"]) > 0  # the resize would add to it
+    assert sizing["XYZ-BE"]["action"] == ("BUY" if bought else "SKIP:sold_today")
+    if sale_under is not None:  # the ledger's row stays as it was booked
+        rows = read_table(ctx.settings.trades_ledger_file)
+        assert ("SELL", sale_under, "5") in {(row["side"], row["symbol"], row["qty"]) for row in rows}
 
 
 # ── the switch ───────────────────────────────────────────────────────────

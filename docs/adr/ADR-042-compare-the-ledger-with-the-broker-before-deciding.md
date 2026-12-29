@@ -872,8 +872,10 @@ decides what becomes of what was built.
 
 7. **The moved holding** (2026-12-29), built and switched off. The
    lookup is `reconcile.follow`, made in the comparison after the
-   reads and before the quantities are compared, and what it finds is
-   applied to the run's positions there. It runs only when the
+   reads and before the quantities are compared. The quantities are
+   compared as the moves would leave the positions, and the moves
+   are applied to the run's positions once the comparison is made
+   and written. It runs only when the
    constant `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is true. The
    constant is false, so no run follows anything yet: the commit
    that makes `block_buys` the default after step 5 sets it. What
@@ -890,9 +892,9 @@ decides what becomes of what was built.
      quantity**, and the comparison then reports the difference.
      Only where the portfolio has more than one position of the base
      symbol must they be the broker's quantity together.
-   - **The holdings read decides.** A run whose holdings could not
-     be read follows nothing. One whose funds alone could not be
-     read still follows: the rows are there to go by.
+   - **Both reads decide.** A run whose holdings or whose funds
+     could not be read follows nothing. The rows that were read are
+     compared all the same.
    - **`run.json` has `moved` and `unresolved` where the lookup was
      made**, empty where it found nothing, and neither where it was
      not made. `moved` gives the symbols left, the symbol taken and
@@ -901,8 +903,29 @@ decides what becomes of what was built.
      `candidate_series`, `no_isin`, `no_row`, `not_adding_up`. The
      cause that holds back the buys is `unresolved`.
    - **The opening figure of step 3 is taken before the lookup**, as
-     it is before the candles. A followed holding is in the run's
-     closing figure and not in its opening one.
+     it is before the candles. A holding is in it under the symbol
+     the portfolio file has: one whose old symbol the broker still
+     quotes is counted, one already held under the new symbol is
+     counted, and one with no quote is valued as point 7 values it.
+
+   The reviewer's findings on that commit, corrected (2026-12-29):
+   - **A failed funds read let a move through.** The first build
+     followed whenever the holdings were read. The Decision says a
+     run whose read failed follows nothing, and that is either read.
+   - **A move outlived a comparison that failed.** The positions
+     were changed before the quantities were compared, so an error
+     after that left `run.json` saying `failed`, with no `moved`,
+     and the run trading under the new symbol. The moves are now
+     staged, compared, and applied last.
+   - **A sale booked today under the old symbol did not hold back a
+     buy under the new one.** The day's record is kept by symbol
+     (ADR-048), and the comparison alone knew the two were one
+     stock. The portfolio now keeps the symbols a position was
+     carried from, and the day's sides of a stock are read under its
+     symbol and under those: the buy is passed over as
+     `SKIP:sold_today`, and a second sale pays no second DP charge
+     (ADR-040). The day's record is still read when a step first
+     asks, and no row of the ledger is rewritten.
 
 ## Notes
 

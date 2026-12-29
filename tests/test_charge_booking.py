@@ -43,6 +43,14 @@ def funded(ctx: RunContext, cash: float = 10_000.0, **ltps: float) -> RunContext
     return ctx
 
 
+def quoted(ctx: RunContext, **prices: float) -> RunContext:
+    """A bid and an ask for each: a series without market orders is traded at them (ADR-034)."""
+    broker = ctx.broker
+    assert isinstance(broker, FakeBroker)
+    broker.quotes.update({f"NSE:{sym}": Quote(last_price=p, best_bid=p, best_ask=p) for sym, p in prices.items()})
+    return ctx
+
+
 def charge_of(row: dict) -> float:
     """The rupees a ledger row was charged, from its own columns."""
     return float(row["qty"]) * float(row["price"]) * float(row["fees_pct"])
@@ -111,6 +119,37 @@ def test_a_sale_booked_by_an_earlier_run_of_the_day_has_paid_the_dp_charge(make_
 
     morning, later = ledger_rows(second.settings.trades_ledger_file)
     assert charge_of(morning) - charge_of(later) == pytest.approx(DP, abs=0.005)
+
+
+def test_a_sale_under_the_symbol_a_holding_was_carried_from_has_paid_its_dp_charge(make_context):
+    """The comparison carried TCS as TCS-BE this run (ADR-042): the morning's sale of TCS was a sale of this stock."""
+    first = funded(make_context(), TCS=100.0)
+    safe_sell(first, "TCS", 10)
+
+    second = quoted(funded(make_context()), **{"TCS-BE": 100.0, "INFY-BE": 50.0})
+    assert not sold_today(second, "TCS-BE")
+    second.portfolio.followed["TCS-BE"] = ("TCS",)
+    assert second.portfolio.booked_today is not None  # the day's record was taken before the move, and still serves
+    assert sold_today(second, "TCS-BE") and sold_today(second, "TCS") and not sold_today(second, "INFY-BE")
+    safe_sell(second, "TCS-BE", 10)
+    safe_sell(second, "INFY-BE", 10)
+    assert second.portfolio.booked_today["TCS-BE"] == {"SELL"}  # this run's sale is kept under the symbol it has now
+
+    morning, later, other = ledger_rows(second.settings.trades_ledger_file)
+    assert [row["symbol"] for row in (morning, later, other)] == ["TCS", "TCS-BE", "INFY-BE"]  # each as it was booked
+    assert charge_of(morning) - charge_of(later) == pytest.approx(DP, abs=0.005)
+    assert charge_of(other) == pytest.approx(500.0 * SELL_RATE + DP, abs=0.005)  # another stock pays its own
+
+
+def test_a_buy_after_a_sale_under_the_symbol_left_is_said_to_be_a_round_trip(make_context, caplog):
+    first = funded(make_context(), TCS=100.0)
+    safe_sell(first, "TCS", 10)
+
+    second = quoted(funded(make_context()), **{"TCS-BE": 100.0})
+    second.portfolio.followed["TCS-BE"] = ("TCS",)
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        safe_buy(second, "TCS-BE", 10)
+    assert "TCS-BE is bought and sold on" in caplog.text
 
 
 def test_a_sale_on_a_later_date_pays_the_dp_charge_again(make_context):

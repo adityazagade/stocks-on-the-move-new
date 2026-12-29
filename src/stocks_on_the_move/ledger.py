@@ -167,9 +167,24 @@ def booked_today(ctx: RunContext) -> dict[str, set[str]]:
     return pf.booked_today
 
 
+def sides_today(ctx: RunContext, symbol: str) -> set[str]:
+    """The sides booked for the stock on the run's date, under its symbol or one it was carried from.
+
+    A holding the comparison followed to another series this run (ADR-042)
+    is the stock it was, so a trade booked earlier today under the symbol it
+    left counts as its own. The ledger's rows stay as they were booked.
+    """
+    booked = booked_today(ctx)
+    symbol = symbol.upper()
+    sides: set[str] = set()
+    for name in (symbol, *ctx.portfolio.followed.get(symbol, ())):
+        sides |= booked.get(name, set())
+    return sides
+
+
 def sold_today(ctx: RunContext, symbol: str) -> bool:
     """Whether a sale of the stock is booked on the run's date, so that its DP charge is paid (ADR-040)."""
-    return "SELL" in booked_today(ctx).get(symbol.upper(), ())
+    return "SELL" in sides_today(ctx, symbol)
 
 
 def record_trade(
@@ -202,7 +217,7 @@ def record_trade(
     if side not in ("BUY", "SELL"):
         raise ValueError("side must be BUY or SELL")
     symbol = symbol.upper()
-    sides = booked_today(ctx).setdefault(symbol, set())
+    sides = sides_today(ctx, symbol)
     dp_due = side == "SELL" and "SELL" not in sides  # once for a stock and a date, whatever the orders (ADR-040)
     if side == "BUY":
         cash_delta = -buy_cost(s, price, qty, slippage)
@@ -219,7 +234,7 @@ def record_trade(
             symbol,
             ctx.now().date().isoformat(),
         )
-    sides.add(side)
+    booked_today(ctx).setdefault(symbol, set()).add(side)
     values = [
         ctx.now().isoformat(timespec="seconds"),
         side,

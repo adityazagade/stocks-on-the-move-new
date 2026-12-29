@@ -530,19 +530,35 @@ def _difference(figure: float | None, ledger_cash: float) -> float | None:
     return None if figure is None else round(figure - ledger_cash, 2)
 
 
-def _follow(ctx: RunContext, holdings: Sequence[Holding], listings: Mapping[str, Listing]) -> dict[str, Any]:
-    """Carry each moved holding under its new symbol from here on; what ``run.json`` says of it (point 6).
-
-    The portfolio's positions are changed here, before the quantities are
-    compared and before anything is ranked, sized or sold: the candles, the
-    exits, the orders and the portfolio file the run writes all go by them.
-    """
-    positions = ctx.portfolio.positions
-    moves, unresolved = follow(positions, ctx.broker.instruments("NSE"), listings, holdings)
+def _staged(positions: Mapping[str, int], moves: Sequence[Move]) -> dict[str, int]:
+    """The positions as the moves would leave them. The run's own are not touched."""
+    staged = dict(positions)
     for move in moves:
         for symbol in move.was:
-            del positions[symbol]
-        positions[move.to] = move.quantity
+            del staged[symbol]
+        staged[move.to] = move.quantity
+    return staged
+
+
+def _carry(ctx: RunContext, moves: Sequence[Move]) -> None:
+    """Carry each moved holding under its new symbol from here on (point 6).
+
+    Made once the comparison is made and written, and not before: a
+    comparison that fails leaves every position as it was. From here the
+    candles, the exits, the orders and the portfolio file the run writes
+    all go by the new symbol. The symbols left are kept beside it, since a
+    trade booked today under one of them is a trade of the same stock: the
+    day's sale still holds back a buy and has paid the DP charge (ADR-048,
+    ADR-040). The ledger's rows stay as they were booked.
+    """
+    if not moves:
+        return
+    pf = ctx.portfolio
+    staged = _staged(pf.positions, moves)
+    pf.positions.clear()
+    pf.positions.update(staged)
+    for move in moves:
+        pf.followed[move.to] = tuple(move.gone)
         logger.warning(
             "RECONCILE %s: the instrument list no longer names it, and the broker has a holding with its ISIN: "
             "the run carries it as %s from here on (%d share(s)%s)",
@@ -551,16 +567,6 @@ def _follow(ctx: RunContext, holdings: Sequence[Holding], listings: Mapping[str,
             move.quantity,
             f", with the {move.to} the portfolio already had" if move.to in move.was else "",
         )
-    for symbol, reason in unresolved.items():
-        logger.warning(
-            "RECONCILE %s: the instrument list no longer names it, and it is not followed (%s): it is left as it is",
-            symbol,
-            reason,
-        )
-    return {
-        "moved": [{"from": move.gone, "to": move.to, "quantity": move.quantity} for move in moves],
-        "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
-    }
 
 
 def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], *, follows: bool = False) -> list[str]:
@@ -617,11 +623,27 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     booked = read_booked_today(ctx, day)
     not_compared: list[str] = []
     followed: dict[str, Any] = {}
+    moves: list[Move] = []
+    positions: Mapping[str, int] = pf.positions
     if account.holdings is not None:
-        if follows:  # after the reads and before the quantities are compared
-            followed = _follow(ctx, account.holdings, listings)
-            warned = warned or bool(followed["moved"] or followed["unresolved"])
-        result = compare(pf.positions, account.holdings, listings, booked)
+        # After the reads, both of them, and before the quantities are compared. A run whose funds could
+        # not be read has the rows and follows nothing all the same: it is a run whose read failed
+        if follows and not account.failed:
+            moves, unresolved = follow(pf.positions, ctx.broker.instruments("NSE"), listings, account.holdings)
+            for symbol, reason in unresolved.items():
+                logger.warning(
+                    "RECONCILE %s: the instrument list no longer names it, and it is not followed (%s): "
+                    "it is left as it is",
+                    symbol,
+                    reason,
+                )
+            followed = {
+                "moved": [{"from": move.gone, "to": move.to, "quantity": move.quantity} for move in moves],
+                "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
+            }
+            warned = warned or bool(moves or unresolved)
+            positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
+        result = compare(positions, account.holdings, listings, booked)
         ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
         counts.update(
             holdings_compared=len(result.compared),
@@ -681,6 +703,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
         causes=causes,
     )
     ctx.artifacts.record(reconcile=entry)
+    _carry(ctx, moves)  # only now that the comparison is made and written
     if not warned:
         logger.info(
             "RECONCILE: the ledger and the broker agree: %d holding(s), cash within Rs %.0f",
