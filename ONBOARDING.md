@@ -200,7 +200,7 @@ behind each step.
 | 1.5 | Egress address | `egress.check_egress`, `gate`, `report` | Between the guard and the login, when `KITE_REGISTERED_IPS` is set. A run that would send orders aborts from an unregistered address; the others report (ADR-035) |
 | 2 | Load state | `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Cash is reconstructed from ledgers, never stored |
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
-| 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR and `failed` in `run.json`, and never stops a run (ADR-042) |
+| 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR, and the comparison's entry in `run.json` then has the status `failed` and names the read. It never stops the run, which goes on and can still end well (ADR-042) |
 | 3.5 | Kill switch | `liquidate_all` | Sells everything, writes `OUT_FILE`, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and holds nothing back (ADR-042) |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
 | 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=warn` that is all; under `block_buys` a run that finds a difference, or cannot look, sends no buy and no top-up, and exits and decreases go (ADR-042; section 4) |
@@ -526,8 +526,10 @@ counted, never named.
 **Every live order leaves a row before it leaves** (ADR-042). `_place`
 writes the order's row to `orders.csv` as `SENDING` and only then sends it.
 The row becomes `PLACED` with the broker's id and then the broker's verdict;
-it becomes `REFUSED` when Kite answered every attempt of the send with a 4xx,
-and stays `SENDING` when the send got no answer that says what became of it.
+it becomes `REFUSED` when the send ended on a 4xx of Kite's, and stays
+`SENDING` when the send got no answer that says what became of it. One 4xx
+is no refusal: a 429 is a rate limit and is tried again, and a send that got
+nothing but 429s through every attempt stays `SENDING` (ADR-049).
 An order whose row cannot be written is not sent and the run ends
 (`OrderNotRecorded`), under every setting of `RECONCILE` and for a kill
 switch's sale too: a live run with no run directory sends nothing. Every
@@ -537,14 +539,24 @@ may have bought: a row that is not final with nothing filled holds back its
 buys under `block_buys`.
 
 **A holding the exchange moved to another series is followed, once the
-switch is on** (ADR-042). When Kite's instrument list no longer has `XYZ`
-and has exactly one share with that base symbol, `XYZ-BE` say, and the
-broker has a holding with the ISIN NSE's list gives `XYZ`, the run carries
-the holding as `XYZ-BE` from the comparison on. Anything short of that is
-`unresolved`, is left as it is, and is a cause under `block_buys`. It is
-built and off: `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is false until the
-same quiet-day run has passed, and the commit that changes the default sets
-it. Do not set it in passing.
+switch is on** (ADR-042). All of this must hold: Kite's instrument list no
+longer has `XYZ`; exactly one NSE instrument shares that base symbol,
+`XYZ-BE` say; that one is a share in `EQ`, `BE` or `BZ`, as the holding's own
+symbol is; and the broker has a holding with the ISIN NSE's list gives
+`XYZ`. Where the portfolio has more than one position of that base symbol,
+the one already under `XYZ-BE` among them, they must together be the
+broker's quantity, and are then carried as one. Anything short of that is
+`unresolved`, is left as it is, and is a cause under `block_buys`.
+
+The run carries the holding as `XYZ-BE` once the comparison is made, and a
+comparison that fails leaves every position as it was. A run whose read of
+the holdings or of the funds failed follows nothing. A trade booked today
+under `XYZ` counts as a trade of `XYZ-BE`: the day's sale still holds back a
+buy and has paid the DP charge.
+
+It is built and off: `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` is false
+until the same quiet-day run has passed, and the commit that changes the
+default sets it. Do not set it in passing.
 
 **Configuration is one validated object.** `settings.Settings` (ADR-007) holds
 every environment knob with its type, default and, where a wrong value is
@@ -639,11 +651,19 @@ sends nothing. Then correct the ledger where the ledger is wrong:
 - **Cash.** A dated row in `runs/cash_ledger.csv` for the difference, with
   a note that says what it is.
 - **A fill that was never booked.** Both: its shares in the portfolio file,
-  and what they cost as a row in the cash ledger. Never a row in
+  added for a purchase and taken off for a sale, and its cash as one dated
+  row in the cash ledger. The amount is what the trade moved, charges
+  included: negative for a purchase, its value plus its charges; positive
+  for a sale, its value less its charges, the DP charge among them. The
+  contract note gives that figure as the trade's net amount. Never a row in
   `runs/trades_ledger.csv` (rule 7).
-- **A trade or an order of today.** Nothing to correct. A fill of today is
-  not in Kite's holdings until the next trading day, so a second run that
-  day cannot check it; from the next date it can.
+- **A trade or an order of today.** A fill of today is not in Kite's
+  holdings until the next trading day, so a second run that day cannot check
+  it. You can: read the day's orders in Kite's order book and set each one
+  that filled beside `runs/trades_ledger.csv`. One that has its row there is
+  booked, and there is nothing to correct. One that has none is a fill that
+  was never booked: correct it as above. A row left `SENDING` or `PLACED` in
+  an earlier run's `orders.csv` is the place to start.
 
 Run under `RECONCILE=warn` when the difference is one you have looked into
 and the comparison cannot settle: a second run on a day when you have read
