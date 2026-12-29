@@ -396,6 +396,9 @@ ours:
 
    What is left is the one statement inside that `except`. An
    interrupt that lands on it leaves with the error it interrupted.
+   And a run interrupted while its failure is being reported keeps
+   no final status in `run.json`, as before this ADR. The reviewer
+   accepted both as they are.
 
 Tests: a stream that takes nothing under each handler, through `main`
 and through `warm`; a line that cannot be put together; an interrupt
