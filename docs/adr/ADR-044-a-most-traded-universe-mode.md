@@ -1,6 +1,6 @@
 # ADR-044: A most-traded universe mode
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-29
 - **Author**: Aditya Zagade
@@ -461,6 +461,112 @@ What was built:
   those on the run's context, where steps 7, 8 and 9 read them. With the
   mode off there are none and every step decides as it did.
 - **Step 3, the docs** (2026-12-29). `ONBOARDING.md` sections 1, 3 and 4.
+- **Step 4, the validation** (2026-12-29), below.
+
+### The validation
+
+**With the mode off nothing moved.** Four replays with the code of step 2
+wrote the files that the code before step 1 wrote, byte for byte: the
+second halves of 2016 and 2024 and the last quarter of 2026 on Kite's
+candles, and the first half of 2019 on NSE's files. `params.json` alone
+differs, by the new parameters and settings and by the scratch directory
+each replay was given, which the comparison sets aside. The source has
+changed since step 2 in comments and docstrings only.
+
+**Beside the outside engine**, over the Kite candles, eleven replays of a
+year each, with every year of 2017-2025 in at least one: 574 run dates.
+The settings were 500/750 with the Rs 10 floor in five of them, 100/120
+with a floor of Rs 100 in three, 500/500 in two and 100/100 in one. All
+5,528 trades are the engine's, in its order. So are the 15 refusals, the
+number of ranked names on every date and the equity, to the paisa. There
+is no difference to trace. The engine refused 12 increases of a holding
+outside the ranking and made 26 sales of one beyond the hold rank. The
+three replays with no buffer were added because the other eight had no
+such sale.
+
+**Over the store of NSE's files**, the separate program, on every run date
+of 2016-2026:
+
+| Settings | Run dates | Trades | New positions | Kept (for the price) | Increases refused | Sold beyond the hold rank | Differences |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 500/750, Rs 10, five weekdays | 2,824 | 28,049 | 6,523 | 920 (37) | 186 | 0 | 0 |
+| 500/500, Rs 10, Wednesdays | 573 | 5,689 | 1,347 | 4 (4) | 0 | 44 | 0 |
+| 100/120, Rs 100, Wednesdays | 573 | 3,224 | 927 | 189 (33) | 33 | 1 | 0 |
+
+The program was itself tested. Seven faults planted in copies of the
+source, one at a time, each gave differences. The one that lets an
+increase of a holding outside the ranking through gave none on the first
+two windows tried, since no such increase came up there with the right
+source either; the refusals are counted in the table for that reason. The
+first version did not see four alterations of a finished replay, three of
+them the review's. The program was corrected and finds all four: among
+other things it now rebuilds the holdings a run opens with from the
+replay's own account.
+
+What these runs do not show:
+
+- **A link that takes one company into another.** None of the 428 links
+  of this store does, so the program's joining of two companies' candles
+  never ran.
+- **The scores.** The program takes them, and which names have none, from
+  the run's own tables. The engine works them out for itself.
+- **An empty ranking.** It never came up: no date of either source ranked
+  fewer than 74 names. The tests cover it.
+
+**The replay's figures, the mode on and off**, 2016-2026, Rs 1 lakh,
+`RISK_FACTOR=0.001`, the mean of five weekdays with the lowest and the
+highest of them in brackets. After costs and before tax:
+
+| | 500/750, Rs 10 | Off, every NSE equity |
+| --- | --- | --- |
+| Return a year | 7.3% (6.0 to 8.0) | -0.2% (-1.9 to 1.4) |
+| Worst fall, daily closes | 26.4% (22.2 to 32.7) | 45.8% (40.5 to 49.8) |
+| Volatility a year | 11.5% (11.1 to 11.8) | 12.1% (11.8 to 12.6) |
+| Costs a year, of the account | 4.0% (3.8 to 4.2) | 7.6% (7.0 to 8.1) |
+| Trades a year | 512 (505 to 516) | 534 (524 to 543) |
+| Invested, on average | 48% (48 to 49) | 43% (43 to 44) |
+| Orders refused on a locked day | 30 (27 to 33) | 545 (479 to 590) |
+| Holdings written off | 0.0 (0.0 to 0.0) | 3.4 (2.0 to 4.0) |
+| Holdings held through an unresolved action | 0.6 (0.0 to 1.0) | 1.4 (1.0 to 3.0) |
+
+The summary's note, which goes with every figure of the table:
+
+> Rests on assumptions: NSE's daily files, each run date ranking the
+> companies that traded in the five sessions before it. A holding's share
+> count follows a split, a consolidation and a bonus, and it is paid in cash
+> what a rights issue or a demerger took out of its price. A share that
+> stops trading is written down and then written off at a recovery that is
+> an assumption, not a measurement. The summary counts the holdings held
+> through an action that NSE's records did not establish, and events.csv
+> lists them. A company that traded in none of those five sessions is not
+> bought and, if held, is asked to leave, a rule the weekly run does not
+> have. Quote a figure of this summary only with this note. Fills at the run
+> date's open; an order on a one-price day that moved against it is refused,
+> which is an assumption; slippage by turnover tier, a guess, times 1; the
+> broker's charges as read on 2026-12-25, on every date.
+
+These are not the figures of Context and are not meant to be. The store
+pays for rights and demergers, writes down what stops trading and charges
+by ADR-040's schedule, and Context's are after tax. The whole exchange
+does worse here than there; which of these lowers it was not traced. As
+in Context, no replay has the live price-band rule, which may already
+give the owner's runs part of the difference. And it is one period, the
+one in which the 500 were ahead in Context as well. In 2011-2015 they
+were behind there, and this replay was not run over those years.
+
+### What is left
+
+- **The owner's `PLAN_ONLY=1` run with the mode on**, as the plan has it.
+  The mode is off until the owner turns it on.
+- **The reason in `exits.csv` for a price band.** With
+  `rank_scope=qualified` and `MIN_PRICE_BAND_PCT` set, a holding that its
+  band keeps out reads `unranked:not_in_universe` there and `price_band`
+  in `universe.csv`. The review found it. It is older than this ADR, the
+  holding is sold either way, and it is left as it is.
+- **The score's own record.** The code ranks by the regression slope, and
+  has since `4d5c7ab`, while ADR-028 is Rejected and ADR-030 Proposed.
+  The guide and the comments now say what the code does. The decision to
+  write down is the owner's.
 
 ## References
 
