@@ -862,6 +862,14 @@ decides what becomes of what was built.
    carries the text of Kite's error, as it has since ADR-015. That
    is not this ADR's to change, and ADR-050 proposes it.
 
+   Both ADRs were accepted and built the same day. ADR-049 took the
+   first point further: a send is tried again only on a 429 by its
+   status, so no attempt that proves nothing is followed by another,
+   and the `BrokerError` and the ERROR line of that point are gone.
+   ADR-050 changed the last line, and with it an order's verdict:
+   Kite's status message is no longer read, and the row's
+   `status_message` holds only the error's type on a `REFUSED` row.
+
 7. **The moved holding** (2026-12-29), built and switched off. The
    lookup is `reconcile.follow`, made in the comparison after the
    reads and before the quantities are compared, and what it finds is
