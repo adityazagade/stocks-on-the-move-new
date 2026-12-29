@@ -210,7 +210,7 @@ behind each step.
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, so is one of any holding the ranking does not hold: `SKIP:disqualified:turnover`, `:price`, `:history` or whatever keeps it out (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `safe_buy` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
@@ -219,11 +219,14 @@ behind each step.
 
 Two questions, not one (ADR-033). First, **can the name be scored at all?**
 It needs to be listed by Kite as `instrument_type == "EQ"` in segment `NSE`
-with its base symbol in the NIFTY 500 list, to have
+with its base symbol in the list the run ranks (the NIFTY 500, or every NSE
+equity with `USE_FULL_NIFTY_UNIVERSE=1`), to have
 `max(MA_FILTER_100, LOOKBACK_LONG + 1, REG_LOOKBACK + 1)` daily candles, and
-to come back with a score that is not `nan`. A name that fails any of these
-has no momentum to place it by: it is **excluded**, it takes no rank, and a
-holding in that state exits as `unranked:<cause>`. In `ranking.csv` it is
+to come back with a score that is not `nan`. That is 127 candles; with
+`UNIVERSE_MOST_TRADED` set it is never fewer than the 126 the turnover is
+taken over, whatever a backtest does to the lookbacks. A name that fails any
+of these has no momentum to place it by: it is **excluded**, it takes no
+rank, and a holding in that state exits as `unranked:<cause>`. In `ranking.csv` it is
 listed at the end with its rank, `pct_rank` and `score` left blank — blank
 and not zero, because a zero would be a position in the ranking that was
 assigned rather than measured, and zero is the middle of a list whose scores
@@ -252,16 +255,18 @@ price series.
    in the last 90 trading days (ADR-025), `1` disables the rule — `gap`.
 
 A name that fails one of these is **disqualified**, not dropped: it is still
-scored and still takes the place its momentum earns it, and only step 11
-reads the flag, skipping it with `SKIP:disqualified:<reason>`. Which of the
+scored and still takes the place its momentum earns it. Steps 9 and 11 read
+the flag: a holding is not increased and a new position is not opened, each
+with `SKIP:disqualified:<reason>`. Which of the
 two lists the ranking actually holds is `rank_scope` in `StrategyParams`:
 `universe`, the live default, ranks every scoreable name with its
 qualification beside it, so a name's place is its momentum and nothing else;
 `qualified` is the opt-out that ranks only the buyable names, as the strategy
 did before ADR-033. Note what the default means for `CUT_OFF_PCT`: it now
-divides the whole scoreable universe, not the names that happened to pass the
-filters, so its width no longer moves with market breadth — and the same
-percentage covers many more names than it used to.
+divides every scoreable name of the list, or of the most-traded names when
+that rule is on, and not the names that happened to pass the filters. Its
+width no longer moves with market breadth — and the same percentage covers
+many more names than it used to.
 
 **The most-traded names** (ADR-044) are a question between the two, asked
 only with `UNIVERSE_MOST_TRADED` above 0. A name's turnover is the median of
@@ -274,13 +279,20 @@ is at least `UNIVERSE_MIN_PRICE` (default Rs 10). Any other reads `excluded`,
 names that are left: a fifth of 500 is 100. A name with fewer than 126
 candles, or a median that is not above zero, has no turnover and no place.
 
-A holding that has left those names is **kept** while its place is within
-`UNIVERSE_HOLD_RANK`, by default one and a half times the count, and so is
-one whose close has fallen under the floor. It is not in the ranking or its
-count. `ranking.csv` lists it after the ranked names, with its score, the
-percentile that score would have and no rank. The run's log has one line
-with the size of the set, the turnover of its last name and the holdings
-kept outside it.
+A holding that has left those names, by its turnover or by a close under the
+floor, is **kept** on two conditions: it has a score, and its
+`turnover_rank` is within `UNIVERSE_HOLD_RANK`, by default one and a half
+times the count. A holding under the floor is held to that rank like any
+other. A kept holding is not in the ranking or its count. `ranking.csv`
+lists it after the ranked names, with its score, the percentile that score
+would have and no rank. The run's log has one line with the size of the set,
+the turnover of its last name and the holdings kept outside it.
+
+**Turn it on with a `PLAN_ONLY=1` run first**, and read that run's
+`exits.csv`. The first run with the mode on sells, in one go, every holding
+beyond the hold rank, and judges the rest against a cut-off of at most a
+fifth of the count. For a portfolio built on the whole exchange that can be
+most of it.
 
 Every instrument's verdict — `ranked`, `disqualified` or `excluded`, with the
 rule that stopped it (`history`, `non_compliant`, `price_band`, `below_ma100`,
