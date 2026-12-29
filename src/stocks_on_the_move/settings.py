@@ -96,12 +96,22 @@ class Settings(BaseSettings):
             "address; paper and plan runs only report it. Empty turns the check off."
         ),
     )
-    reconcile: Literal["warn", "off"] = Field(
+    reconcile: Literal["block_buys", "warn", "off"] = Field(
         "warn",
         description=(
             "'warn' = a live run, and a plan of one, reads the account's holdings and funds from Kite, compares them "
-            "with the ledger and reports what differs; it changes no trade (ADR-042). 'off' = neither read is made. "
-            "A paper run never compares."
+            "with the ledger and reports what differs; it changes no trade (ADR-042). 'block_buys' = the same, and "
+            "a run that finds a difference, or cannot look, sends no buy and no top-up; exits and decreases go. "
+            "'off' = neither read is made. A paper run never compares. In a live run an order whose row cannot be "
+            "written to orders.csv is not sent, whatever this is."
+        ),
+    )
+    reconcile_cash_tolerance: float = Field(
+        100.0,
+        ge=0,
+        description=(
+            "Rupees by which the broker's cash may differ from the ledger's before the comparison says so "
+            "(ADR-042). Under RECONCILE=block_buys a shortfall beyond it holds back the run's buys."
         ),
     )
 
@@ -382,7 +392,15 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Safety switches",
-        ("allow_kite_execution", "kill_switch", "force_resize", "plan_only", "kite_registered_ips", "reconcile"),
+        (
+            "allow_kite_execution",
+            "kill_switch",
+            "force_resize",
+            "plan_only",
+            "kite_registered_ips",
+            "reconcile",
+            "reconcile_cash_tolerance",
+        ),
     ),
     ("Universe and regime", ("index_symbol", "index_exchange", "use_full_nifty_universe")),
     (

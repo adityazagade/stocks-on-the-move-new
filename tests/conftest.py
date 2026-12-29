@@ -82,7 +82,9 @@ def make_context(make_settings) -> Callable[..., RunContext]:
     The clock is frozen at a Wednesday in an even ISO week unless ``now`` says
     otherwise; the candle store's "today" follows that clock, and neither it nor
     the wait for a fill ever sleeps. ``artifacts=True`` gives the context a real
-    run directory under the tmp path.
+    run directory under the tmp path. ``paper`` is what ``main`` would make it:
+    false only for settings that send orders, and such a context needs that
+    directory before it can send one (ADR-042).
     """
 
     def make(
@@ -102,7 +104,7 @@ def make_context(make_settings) -> Callable[..., RunContext]:
             broker=broker,
             candles=candles,
             now=clock,
-            paper=True,
+            paper=not s.allow_kite_execution or s.plan_only,  # as main() sets it
             sleep=lambda _: None,
             bands=NO_BANDS,  # a static, permissive lookup, as StaticUniverse stands in for the archives (ADR-034)
         )

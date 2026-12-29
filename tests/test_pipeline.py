@@ -151,7 +151,9 @@ def test_tiny_quantities_are_ignored(ctx):
     assert ctx.broker.calls == []
 
 
-def test_trade_lines_keep_the_paper_label(ctx, caplog):
+def test_trade_lines_keep_the_paper_label(make_context, caplog):
+    # the second order is a live one, which needs its row; the mode is named, as ADR-042 asks of a live test
+    ctx = make_context(artifacts=True, reconcile="off")
     init_cash_balance(ctx)
     ctx.broker.ltps["NSE:TCS"] = 100.0
     with caplog.at_level(logging.INFO, logger=LOG):

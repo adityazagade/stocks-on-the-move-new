@@ -6,11 +6,23 @@ step 4, as soon as NSE's list is read. A kill-switch run ends before the
 list is read, so it compares at step 3, by trading symbol alone. A paper
 run does not compare: its ledger records trades that were never sent.
 
-The comparison reports and changes nothing: ``reconcile.csv`` for the
-ledger's holdings, an entry in ``run.json``, one WARNING per difference and
-one INFO line when there is none. A read that fails is an ERROR and
-``failed`` in ``run.json``. Nothing here stops a run, and never a kill
-switch: every failure is caught, logged by its type and left behind.
+The comparison reports: ``reconcile.csv`` for the ledger's holdings, an
+entry in ``run.json``, one WARNING per difference and one INFO line when
+there is none. A read that fails is an ERROR and ``failed`` in
+``run.json``. Nothing here stops a run, and never a kill switch: every
+failure is caught, logged by its type and left behind.
+
+Under ``RECONCILE=warn`` that is all. Under ``block_buys`` a run that finds
+a difference, or cannot look, sends no buy and no top-up: ``report``
+returns the causes, and the size rebalance and the buy step write
+``SKIP:reconcile`` where every other rule let a buy through. Exits and
+decreases go. Each cause is settled here, before the run trades, so a
+run's own exits never hold back its own buys. The causes: a read that
+failed, a cash figure Kite did not give, a cash shortfall beyond
+``RECONCILE_CASH_TOLERANCE``, a quantity that differs, a holding at the
+broker that the ledger does not have, a trade booked today by an earlier
+run, and an order of an earlier live run today whose row in that run's
+``orders.csv`` does not say finally that nothing filled.
 
 What may be written of the broker's answers is what CLAUDE.md rule 9
 allows and nothing else: the broker's quantity for a holding the ledger
@@ -29,9 +41,15 @@ comparison, so that looking changes no decision.
 
 from __future__ import annotations
 
+import csv
+import json
 import logging
+import os
+import stat
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 
 from stocks_on_the_move.broker import Funds, Holding
@@ -51,9 +69,9 @@ LISTED_SERIES = frozenset({"EQ", "BE", "BZ"})
 # The broker's cash is ``live_balance``: the ADR's reading until its last validation run says otherwise.
 CASH_FIGURE = "live_balance"
 
-# A cash difference larger than this is a WARNING. Reporting only: the setting that holds back buys on a
-# shortfall, with this as its default, comes with the buy gate.
-CASH_WARN_RS = 100.0
+# The statuses that say an order ended, where the row's filled quantity is nought, without a share changing hands:
+# the broker's two, and REFUSED, which a send answered with a 4xx leaves.
+NOTHING_FILLED = frozenset({"REFUSED", "REJECTED", "CANCELLED"})
 
 Verdict = Literal["match", "fewer", "more", "absent", "traded_today"]
 
@@ -118,6 +136,11 @@ class Account:
     holdings: tuple[Holding, ...] | None
     funds: Funds | None
     failed: tuple[str, ...] = ()
+
+
+def blocks(settings: Settings) -> bool:
+    """Whether a cause holds back this run's buys: under ``block_buys``, and never in a kill switch, which buys none."""
+    return settings.reconcile == "block_buys" and not settings.kill_switch
 
 
 def compares(settings: Settings) -> bool:
@@ -249,22 +272,128 @@ def read_account(ctx: RunContext) -> Account | None:
     return Account(holdings, funds, tuple(failed))
 
 
-def report(ctx: RunContext, account: Account | None, source: UniverseSource | None) -> None:
-    """Compare and report: the table, the ``run.json`` entry and the log lines. Changes nothing, raises nothing.
+def _sent_orders(run_dir: Path) -> bool:
+    """Whether the run that left ``run_dir`` could send an order, by the settings in its ``run.json``.
+
+    A kill-switch run is named alike whether it sold in the account or on
+    paper, so the directory's name does not say. A ``run.json`` that cannot
+    be read, or does not say, counts as a run that could.
+    """
+    try:
+        settings = json.loads((run_dir / "run.json").read_text())["settings"]
+        live, plan = settings["ALLOW_KITE_EXECUTION"], settings["PLAN_ONLY"]
+    except Exception:
+        return True
+    if not isinstance(live, bool) or not isinstance(plan, bool):
+        return True
+    return live and not plan
+
+
+def _nothing_filled(row: Mapping[str, Any]) -> bool:
+    """Whether an order's row says finally that nothing filled: a final status, and a filled quantity of nought.
+
+    The quantity is read exactly, never through a float, which would make
+    nought of ``1e-400``. One that is no number says nothing.
+    """
+    try:
+        unfilled = Decimal(str(row.get("filled_qty")).strip()) == 0
+    except ArithmeticError:
+        return False
+    return unfilled and str(row.get("status")).strip().upper() in NOTHING_FILLED
+
+
+def _may_have_filled(run_dir: Path) -> int:
+    """How many orders in the run's ``orders.csv`` may have filled; one for a table that cannot be read.
+
+    No table is no order: a live run sends none without its row. A row with
+    no final verdict may have filled, and one that filled may not have been
+    booked.
+    """
+    path = run_dir / "orders.csv"
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return 1
+    try:
+        with path.open(newline="") as f:
+            reader = csv.DictReader(f, strict=True)
+            if reader.fieldnames is None or not {"status", "filled_qty"} <= set(reader.fieldnames):
+                return 1
+            return sum(1 for row in reader if not _nothing_filled(row))
+    except Exception:
+        return 1
+
+
+def unsettled_orders(ctx: RunContext) -> int:
+    """The orders of the day's earlier live runs that may have changed the account (ADR-042).
+
+    Read from the ``orders.csv`` each run left in its own directory under
+    the run date's, this run's own left out. A fill of today is not in the
+    holdings until the next trading day, so the comparison cannot see what
+    such an order did. A paper run's orders and a plan's count for nothing,
+    and so does an order of the day before. What cannot be looked at counts
+    as one order: the directory of the day, an entry in it, or a run's table.
+    """
+    day_dir = Path(ctx.settings.runs_dir) / ctx.now().date().isoformat()
+    try:
+        names = sorted(os.listdir(day_dir))
+        own = None if ctx.artifacts.path is None else ctx.artifacts.path.resolve()
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return 1
+    count = 0
+    for name in names:
+        run_dir = day_dir / name
+        try:
+            if not stat.S_ISDIR(os.stat(run_dir).st_mode) or run_dir.resolve() == own:
+                continue
+        except OSError:
+            count += 1
+            continue
+        if _sent_orders(run_dir):
+            count += _may_have_filled(run_dir)
+    return count
+
+
+def report(ctx: RunContext, account: Account | None, source: UniverseSource | None) -> tuple[str, ...]:
+    """Compare and report: the table, the ``run.json`` entry and the log lines. Raises nothing.
 
     ``source`` is where step 4's list came from, whose ISINs the holdings
     take; ``None`` for a kill-switch run, which has read no list and
     matches by trading symbol alone.
+
+    Returns the causes that hold back this run's buys and top-ups: none
+    unless the run compares under ``RECONCILE=block_buys`` and found one. A
+    comparison that could not be made is one, as a read that failed is.
     """
     if account is None:
-        return
+        return ()
+    s = ctx.settings
     try:
-        _report(ctx, account, source.listings() if source is not None else {})
+        causes = _report(ctx, account, source.listings() if source is not None else {})
     except Exception as exc:
         logger.error("RECONCILE: the comparison could not be made (%s); the run goes on", type(exc).__name__)
+        causes = ["read_failed"]
         ctx.artifacts.record(
-            reconcile={"mode": ctx.settings.reconcile, "status": "failed", "failed": [*account.failed, "comparison"]}
+            reconcile={
+                "mode": s.reconcile,
+                "status": "failed",
+                "failed": [*account.failed, "comparison"],
+                "buys_held_back": blocks(s),
+                "causes": causes,
+            }
         )
+    if not causes or not blocks(s):
+        return ()
+    logger.warning(
+        "RECONCILE: no buy and no top-up is sent this run (%s); exits and decreases go. RECONCILE=warn lets a "
+        "run through",
+        ", ".join(causes),
+    )
+    return tuple(causes)
 
 
 def _difference(figure: float | None, ledger_cash: float) -> float | None:
@@ -272,11 +401,15 @@ def _difference(figure: float | None, ledger_cash: float) -> float | None:
     return None if figure is None else round(figure - ledger_cash, 2)
 
 
-def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) -> None:
+def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) -> list[str]:
+    """The comparison and its report; the causes it found that hold back buys under ``block_buys``, in a fixed order."""
     pf = ctx.portfolio
+    s = ctx.settings
+    tolerance = s.reconcile_cash_tolerance
     warned = bool(account.failed)
+    causes: list[str] = ["read_failed"] if account.failed else []
     entry: dict[str, Any] = {
-        "mode": ctx.settings.reconcile,
+        "mode": s.reconcile,
         "status": "failed" if account.failed else "compared",
         "failed": list(account.failed),
         "ledger_cash": pf.cash,
@@ -292,14 +425,18 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
     entry.update(
         broker_cash=broker_cash,
         cash_difference=difference,
+        cash_tolerance=tolerance,
         funds=figures,
         funds_less_ledger=None if figures is None else {k: _difference(v, pf.cash) for k, v in figures.items()},
     )
     if figures is not None and difference is None:
         warned = True
+        causes.append("no_cash_figure")  # the read was made and the cash still cannot be looked at
         logger.warning("RECONCILE cash: Kite gave no %s; the ledger's %.2f is not compared", CASH_FIGURE, pf.cash)
-    elif difference is not None and abs(difference) > CASH_WARN_RS:
+    elif difference is not None and abs(difference) > tolerance:
         warned = True
+        if difference < 0:  # a shortfall: the ledger would spend cash the account does not have
+            causes.append("cash_shortfall")
         logger.warning(
             "RECONCILE cash: the ledger has %.2f, the broker %.2f (%s): the broker has %.2f %s",
             pf.cash,
@@ -313,8 +450,10 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
     counts: dict[str, int | None] = dict.fromkeys(
         ("holdings_compared", "holdings_with_t1", "holdings_differ", "holdings_traded_today", "broker_only")
     )
+    booked = read_booked_today(ctx)
+    not_compared: list[str] = []
     if account.holdings is not None:
-        result = compare(pf.positions, account.holdings, listings, read_booked_today(ctx))
+        result = compare(pf.positions, account.holdings, listings, booked)
         ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
         counts.update(
             holdings_compared=len(result.compared),
@@ -323,6 +462,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
             holdings_traded_today=len(result.traded_today),
             broker_only=result.broker_only,
         )
+        not_compared = [row.symbol for row in result.traded_today]
         for row in result.differing:
             warned = True
             if row.broker_qty is None:
@@ -335,25 +475,48 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing]) 
                     row.exchange or "no exchange",
                     row.matched_by,
                 )
-        if result.traded_today:
-            warned = True
-            logger.warning(
-                "RECONCILE: %d holding(s) with a trade booked today cannot be checked until the next trading day: %s",
-                len(result.traded_today),
-                ", ".join(row.symbol for row in result.traded_today),
-            )
+        if result.differing:
+            causes.append("quantity_differs")
         if result.broker_only:
             warned = True
+            causes.append("broker_only")
             logger.warning("RECONCILE: the broker has %d holding(s) the ledger does not have", result.broker_only)
-    # this commit reports and holds nothing back; the buy gate brings the causes
-    entry.update(counts, buys_held_back=False, causes=[])
+
+    # the day: what an earlier run booked or sent today is not in the holdings until the next trading day
+    if booked:
+        warned = True
+        causes.append("traded_today")
+        logger.warning(
+            "RECONCILE: %d name(s) have a trade booked today, which cannot be checked until the next trading day; "
+            "holdings not compared: %s",
+            len(booked),
+            ", ".join(not_compared) or "none",
+        )
+    unsettled = unsettled_orders(ctx)
+    if unsettled:
+        warned = True
+        causes.append("orders_today")
+        logger.warning(
+            "RECONCILE: %d order(s) of an earlier live run today may have filled, or left a table that cannot "
+            "be read: orders.csv in that run's directory says which",
+            unsettled,
+        )
+
+    entry.update(
+        counts,
+        traded_today=len(booked),
+        orders_unsettled=unsettled,
+        buys_held_back=bool(causes) and blocks(s),
+        causes=causes,
+    )
     ctx.artifacts.record(reconcile=entry)
     if not warned:
         logger.info(
             "RECONCILE: the ledger and the broker agree: %d holding(s), cash within Rs %.0f",
             counts["holdings_compared"],
-            CASH_WARN_RS,
+            tolerance,
         )
+    return causes
 
 
 def _ledger(row: Row) -> tuple[str, str]:

@@ -32,7 +32,6 @@ from stocks_on_the_move.context import (
     token_of,
 )
 from stocks_on_the_move.execution import (
-    ORDER_COLUMNS,
     gross_cost_for_buy,
     live_value,
     ltp_map,
@@ -40,6 +39,7 @@ from stocks_on_the_move.execution import (
     price_for,
     quantity_to_raise,
     trade,
+    write_orders,
 )
 from stocks_on_the_move.indicators import Snapshot, SnapshotError
 from stocks_on_the_move.ledger import (
@@ -317,7 +317,9 @@ def prune_portfolio(ctx: RunContext, ranks: list[RankItem]) -> None:
 
 
 # ── 9 ▸ size rebalance ───────────────────────────────────────────────────
-def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()) -> None:
+def resize_positions(
+    ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = (), held_back: Sequence[str] = ()
+) -> None:
     """Rebalance sizes toward ATR targets when the last rebalance is old enough (ADR-027); verdicts go to sizing.csv.
 
     Due when ``strategy_state.json`` records no rebalance, or one at least
@@ -331,6 +333,11 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
     with a sale booked on the run's date, by this run or an earlier one of
     the day: the withdrawal sale of step 8 is the case, and buying it back
     pays two sets of charges and intraday brokerage (ADR-048).
+
+    ``held_back`` is what the comparison with the broker found that holds
+    back this run's buys (ADR-042). With a cause in it an increase that
+    every other rule let through is not sent and reads ``SKIP:reconcile``;
+    a decrease goes, as it does in a bear regime.
     """
     pf = ctx.portfolio
     s = ctx.settings
@@ -407,8 +414,11 @@ def resize_positions(ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = ()
         if intent.symbol in exit_wanted:  # the run does not add to what it tried to close (ADR-047)
             rows[intent.symbol]["action"] = "SKIP:exit_wanted"
             continue
-        if sold_today(ctx, intent.symbol):  # the last test: no buy of a name with a sale booked today (ADR-048)
+        if sold_today(ctx, intent.symbol):  # no buy of a name with a sale booked today (ADR-048)
             rows[intent.symbol]["action"] = "SKIP:sold_today"
+            continue
+        if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)
+            rows[intent.symbol]["action"] = "SKIP:reconcile"
             continue
         fill = trade(ctx, intent)
         rows[intent.symbol]["action"] = outcome_for(ctx, intent, fill)
@@ -470,7 +480,9 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
 
 
 # ── 11 ▸ new buys ────────────────────────────────────────────────────────
-def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_equity: float) -> None:
+def buy_candidates(
+    ctx: RunContext, ranks: list[RankItem], bull: bool, account_equity: float, held_back: Sequence[str] = ()
+) -> None:
     """Step 11: open new positions down the ranking while the regime is bull and cash allows.
 
     Every ranked name visited gets a row in candidates.csv with the decision taken
@@ -479,6 +491,11 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
     ``min_position_fraction`` of its target is passed over for the next (ADR-026).
     A name sold this run, or with a sale booked on the run's date by an earlier
     run, is passed over too (ADR-048).
+
+    ``held_back`` is what the comparison with the broker found that holds back
+    this run's buys (ADR-042). With a cause in it no order is sent: a candidate
+    that every other rule let through reads ``SKIP:reconcile``. Nothing is
+    bought, so each is judged against the cash and the positions the run has.
     """
     s = ctx.settings
     pf = ctx.portfolio
@@ -532,12 +549,18 @@ def buy_candidates(ctx: RunContext, ranks: list[RankItem], bull: bool, account_e
                 row["decision"] = "SKIP:below_min_fraction"
                 continue
 
+            if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)
+                row["decision"] = "SKIP:reconcile"
+                continue
             intent = TradeIntent(r.symbol, "BUY", affordable_qty, "new_position", r.close)
             fill = trade(ctx, intent)  # the position is what filled, not what was asked (ADR-019)
             row["decision"] = outcome_for(ctx, intent, fill)
             if filled_qty(fill):
                 account_equity = pf.cash + live_value(ctx, last_close=True)  # update for subsequent picks
                 row["cash_after"] = pf.cash
+        kept = sum(1 for row in candidates if row.get("decision") == "SKIP:reconcile")
+        if kept:
+            logger.info("No new buys – %d candidate(s) held back by the comparison with the broker (ADR-042)", kept)
     else:
         logger.info("No new buys – bear regime or no cash.")
     ctx.artifacts.write_table("candidates", CANDIDATE_COLUMNS, candidates)
@@ -570,7 +593,7 @@ def _finish(ctx: RunContext, status: str, equity_after: float) -> None:
     pf = ctx.portfolio
     ctx.artifacts.write_rows("portfolio_after", sorted(pf.positions.items()))
     ctx.artifacts.write_table("trades", TRADE_COLUMNS, pf.trades)
-    ctx.artifacts.write_table("orders", ORDER_COLUMNS, pf.orders)
+    write_orders(ctx)  # whole or not at all, like every rewrite of this table (ADR-042)
     ctx.artifacts.record(
         cash_after=pf.cash, equity_after=equity_after, positions_after=dict(sorted(pf.positions.items()))
     )
@@ -604,7 +627,8 @@ def run(ctx: RunContext) -> None:
 
     # 3.5) KILL SWITCH – liquidate everything and exit
     if s.kill_switch:
-        report_account(ctx, account, None)  # no list is read on this path: by trading symbol alone; it reports only
+        # no list is read on this path: by trading symbol alone. A kill switch buys nothing, so nothing is held back
+        report_account(ctx, account, None)
         liquidate_all(ctx)
         _write_snapshot(ctx)
         logger.warning("KILL SWITCH run finished. Final cash: %.2f", pf.cash)
@@ -616,8 +640,10 @@ def run(ctx: RunContext) -> None:
     symbols = source.symbols()
     logger.info("Universe symbols loaded: %d", len(symbols))
     art.record(universe_size=len(symbols))
-    # The comparison, as soon as the list is read: its ISINs say which of the broker's rows is a holding's (ADR-042)
-    report_account(ctx, account, source)
+    # The comparison, as soon as the list is read: its ISINs say which of the broker's rows is a holding's (ADR-042).
+    # What it returns holds back this run's buys and top-ups, and nothing else: every cause is settled here,
+    # before the run trades
+    held_back = report_account(ctx, account, source)
     if not symbols:
         logger.error("Empty universe – aborting run to avoid accidental actions")
         _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)
@@ -660,7 +686,7 @@ def run(ctx: RunContext) -> None:
     raise_cash_if_needed(ctx, ranks)
 
     # 9) Size rebalance when the last one is twelve or more days old (ADR-027), cash-aware
-    resize_positions(ctx, bull, ranks=ranks)
+    resize_positions(ctx, bull, ranks=ranks, held_back=held_back)
 
     # 10) Cash left after re-sizing
     cash_left = pf.cash
@@ -670,7 +696,7 @@ def run(ctx: RunContext) -> None:
     )
 
     # 11) New buys if bull regime and cash available; every ranked name visited goes to candidates.csv
-    buy_candidates(ctx, ranks, bull, account_equity)
+    buy_candidates(ctx, ranks, bull, account_equity, held_back=held_back)
 
     # 12) Write next portfolio snapshot
     _write_snapshot(ctx)

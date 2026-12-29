@@ -125,7 +125,10 @@ def main() -> None:
         artifacts = RunArtifacts.create(settings.runs_dir, started=started, mode=run_mode(settings), settings=settings)
     except OSError as exc:
         logger.warning(
-            "Could not create a run directory under %s (%s); running without artifacts", settings.runs_dir, exc
+            "Could not create a run directory under %s (%s); running without artifacts. A live run sends no order "
+            "without one: an order needs its row in orders.csv first (ADR-042)",
+            settings.runs_dir,
+            exc,
         )
         artifacts = NoArtifacts()
     artifacts.attach_log()

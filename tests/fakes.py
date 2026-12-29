@@ -80,7 +80,8 @@ class FakeBroker:
 
     The account is empty with no cash figures until ``set_account`` says what
     it holds; ``account_error`` is what both of its reads raise, when a test
-    sets one (ADR-042).
+    sets one (ADR-042). ``send_error`` is what ``place_order`` raises, when a
+    test sets one: the call is recorded and no order is taken.
     """
 
     def __init__(
@@ -105,6 +106,7 @@ class FakeBroker:
         self.account_holdings: list[Holding] = []
         self.account_funds = Funds(None, None, None, None)
         self.account_error: Exception | None = None
+        self.send_error: Exception | None = None
 
     # -- helpers for tests --------------------------------------------------
     def set_account(self, holdings: Iterable[Holding] = (), funds: Funds | None = None):
@@ -146,6 +148,8 @@ class FakeBroker:
 
     def place_order(self, order: Order) -> str:
         self.calls.append(("place_order", order))
+        if self.send_error is not None:
+            raise self.send_error
         self.orders.append(order)
         order_id = f"FAKE-{len(self.orders):04d}"
         self._placed[order_id] = order

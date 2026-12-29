@@ -162,7 +162,7 @@ class Broker(Protocol):
     def historical_data(self, token: int, from_date: date, to_date: date, interval: str = "day") -> list[Candle]: ...
 
     def place_order(self, order: Order) -> str:
-        """Returns the broker's order id."""
+        """Returns the broker's order id. Of an error it raises, ``refused`` says whether no order was taken."""
         ...
 
     def order_status(self, order_id: str) -> OrderStatus:
@@ -193,6 +193,21 @@ KINDS: tuple[Kind, ...] = ("candles", "quotes", "other")
 
 CONNECTION_ATTEMPTS = 3  # a read that loses its connection is tried this many times in all
 _LOST_CONNECTION = (RequestsConnectionError, RequestsTimeout)
+
+
+def refused(exc: BaseException) -> bool:
+    """Whether the error a send raised says Kite answered it with a 4xx status (ADR-042).
+
+    Then the request was at fault and no order was taken. Kite's client
+    puts the answer's HTTP status on the error it raises for an answer it
+    could read. For an answer it could not read it raises its own error,
+    which carries a 5xx; for no answer at all the error is not Kite's.
+    Neither proves anything, and nor does ``BrokerError`` after the retries
+    of a rate limit: a rate limit is also told by its message, whatever the
+    status was.
+    """
+    code = getattr(exc, "code", None)
+    return isinstance(exc, KiteException) and type(code) is int and 400 <= code <= 499
 
 
 def _is_rate_limit(exc: KiteException) -> bool:

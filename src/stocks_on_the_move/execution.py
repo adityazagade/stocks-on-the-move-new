@@ -17,7 +17,7 @@ import math
 from collections.abc import Iterable
 from typing import Any, Literal, Protocol
 
-from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Side
+from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Side, refused
 from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.ledger import record_trade
@@ -25,6 +25,10 @@ from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import NO_MARKET_SERIES, series_of
 
 logger = logging.getLogger(__name__)
+
+
+class OrderNotRecorded(RuntimeError):
+    """A live order was not sent, because its row could not be written to ``orders.csv`` first (ADR-042)."""
 
 
 ORDER_COLUMNS = [  # every order this run sent and what the broker did with it (ADR-019)
@@ -233,19 +237,61 @@ def await_fill(ctx: RunContext, order_id: str) -> tuple[OrderStatus, int, float]
     return status, polls, waited
 
 
+def write_orders(ctx: RunContext) -> bool:
+    """Rewrite ``orders.csv`` whole from the run's rows; whether it reached the disk. Never raises (ADR-042)."""
+    try:
+        return bool(ctx.artifacts.replace_table("orders", ORDER_COLUMNS, ctx.portfolio.orders))
+    except Exception as exc:  # whatever the sink is, a failed write is a row that did not reach the disk
+        logger.warning("Could not write orders.csv (%s)", type(exc).__name__)
+        return False
+
+
+def _update_orders(ctx: RunContext, order: Order, status: str) -> None:
+    """Bring ``orders.csv`` up to date after a send; a row that cannot be written keeps its last status on the disk.
+
+    The run goes on to the verdict and the booking either way. Where the
+    order was a real one the run says so at ERROR: the table then tells a
+    later run of the day less than happened, and that run does not buy
+    (ADR-042).
+    """
+    if not write_orders(ctx) and not ctx.paper:
+        logger.error(
+            "orders.csv could not be brought up to date: the row of %s %s x%d keeps its last status there, not %s",
+            order.side,
+            order.symbol,
+            order.quantity,
+            status,
+        )
+
+
 def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_type: OrderType) -> Fill:
-    """Send the order, wait for the broker's verdict, return what filled (ADR-019). Books nothing."""
+    """Record the order, send it, wait for the broker's verdict, return what filled (ADR-019). Books nothing.
+
+    The order's row is written before the order is sent, as ``SENDING``, so
+    that a send which gets no answer still leaves a row for a later run of
+    the day to read (ADR-042). An order that really leaves needs that row:
+    where it cannot be written the order is not sent and the run ends, for a
+    buy, an exit and a kill switch's sale alike. ``ctx.paper`` is the run's
+    word that nothing leaves; a context that does not say so is taken at
+    the stricter reading.
+
+    The row becomes ``PLACED`` with the broker's id, and then what the
+    broker made of the order. It becomes ``REFUSED``, a final verdict, when
+    the broker answered the send with a 4xx status: the request was at fault
+    and no order was taken. Any other error proves nothing, and the row
+    stays ``SENDING``. The error itself leaves as it came.
+    """
     pf = ctx.portfolio
     limit = price if order_type == "LIMIT" else None
-    order_id = ctx.broker.place_order(Order(sym, side, qty, order_type, limit_price=limit))
+    order = Order(sym, side, qty, order_type, limit_price=limit)
     row: dict[str, Any] = {
-        "order_id": order_id,
+        "order_id": None,
         "symbol": sym,
         "side": side,
         "order_type": order_type,
         "limit_price": limit,
         "requested_qty": qty,
-        "status": "PLACED",
+        "status": "SENDING",
         "filled_qty": 0,
         "average_price": None,
         "status_message": None,
@@ -253,7 +299,30 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
         "waited_s": 0.0,
     }
     pf.orders.append(row)
-    ctx.artifacts.write_table("orders", ORDER_COLUMNS, pf.orders)  # a crash mid-wait still leaves the order id
+    if not write_orders(ctx) and not ctx.paper:
+        pf.orders.pop()  # the row just added: nothing was sent, and nothing of it is on the disk
+        raise OrderNotRecorded(
+            f"{side} {sym} x{qty} was not sent: its row could not be written to orders.csv, and an order "
+            "that leaves no row is not sent (ADR-042)"
+        )
+    try:
+        order_id = ctx.broker.place_order(order)
+    except Exception as exc:
+        if refused(exc):  # answered with a 4xx: nothing was taken. The row says so, and never what the answer said
+            row.update(status="REFUSED", status_message=type(exc).__name__)
+            _update_orders(ctx, order, "REFUSED")
+        elif not ctx.paper:
+            logger.error(
+                "The send of %s %s x%d got no answer that says what became of it (%s): its row stays SENDING, "
+                "and the order may have been taken",
+                side,
+                sym,
+                qty,
+                type(exc).__name__,
+            )
+        raise
+    row.update(order_id=order_id, status="PLACED")
+    _update_orders(ctx, order, "PLACED")  # a crash mid-wait still leaves the order id
 
     status, polls, waited = await_fill(ctx, order_id)
     row.update(
@@ -264,7 +333,7 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
         polls=polls,
         waited_s=round(waited, 1),
     )
-    ctx.artifacts.write_table("orders", ORDER_COLUMNS, pf.orders)
+    _update_orders(ctx, order, status.status)
 
     filled = status.filled_quantity
     if filled <= 0:
@@ -329,7 +398,7 @@ class PlanExecutor:
                 "waited_s": 0.0,
             }
         )
-        ctx.artifacts.write_table("orders", ORDER_COLUMNS, pf.orders)
+        write_orders(ctx)
         return Fill(intent.symbol, intent.side, order_id, "PLANNED", intent.quantity, intent.quantity, price)
 
 

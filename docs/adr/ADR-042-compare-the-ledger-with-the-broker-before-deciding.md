@@ -757,6 +757,78 @@ What was built, step by step:
    with 500. The symbols are those of the copies saved two and six
    days before, and three listed since.
 
+On 2026-12-29, the owner instructed that the remaining implementation
+steps be built together, ahead of the account validation in step 5.
+The implementation sequence therefore changed. The validation
+requirements remain outstanding. The quantity-dependent behaviour
+awaits successful validation under step 5, and step 9 remains
+necessary before this ADR is marked Implemented.
+
+So steps 6 to 8 were built before the run of step 5, and what rests
+on Kite's quantities is built and left switched off until that run
+bears them out: `RECONCILE` keeps `warn` as its default, with
+`block_buys` there to be chosen. If the run does not bear them out,
+the default is not changed, and the new ADR that step 5 asks for
+decides what becomes of what was built.
+
+6. **`block_buys`, and the order's row** (2026-12-29), with `warn`
+   still the default. `RECONCILE` takes `block_buys`, and
+   `RECONCILE_CASH_TOLERANCE` is a setting. The comparison returns
+   its causes to the run, and the size rebalance and the buy step
+   write `SKIP:reconcile`. `execution.py` writes an order's row
+   before the order is sent. What the build settled:
+   - **An order with no row ends the run.** The send is not made,
+     the run fails as `OrderNotRecorded`, and no later order is
+     tried: none could be recorded either.
+   - **The run's own word says whether an order leaves.** A context
+     that does not say it is a paper run needs the row.
+   - **`REFUSED` is an error of Kite's with a status from 400 to
+     499.** Kite's client gives an answer it could not read a 5xx of
+     its own. A rate limit that outlasts its retries leaves
+     `SENDING`: it is told by its message too, which proves no
+     status. The row has the error's type and nothing of its
+     message, and the error leaves as it came, so the run ends with
+     the status it always had.
+   - **Every rewrite of `orders.csv` goes through the one write**, a
+     paper run's and a plan's too. The bytes are what they were.
+   - **Which run could send orders is read from its `run.json`**:
+     `ALLOW_KITE_EXECUTION` set and `PLAN_ONLY` not. A kill-switch
+     run's directory is named alike whether it sold in the account
+     or on paper. A `run.json` that cannot be read, or does not say,
+     counts as a run that could.
+   - **No table is no order, and a table that cannot be read is
+     one.** So is a day's directory that cannot be listed, and an
+     entry in it that cannot be looked at. A row holds nothing back
+     when its status is `REFUSED`, `REJECTED` or `CANCELLED` and its
+     filled quantity is nought, read exactly.
+   - **A cash figure Kite did not give holds back the buys**, as a
+     read that failed does: the run cannot look. So does a
+     comparison that breaks.
+   - **`run.json` names the causes under `warn` too**, with
+     `buys_held_back` false: what `block_buys` would have held back
+     on. They are `read_failed`, `no_cash_figure`, `cash_shortfall`,
+     `quantity_differs`, `broker_only`, `traded_today` and
+     `orders_today`. The entry also has the tolerance, the number of
+     names with a trade booked today, and the number of the day's
+     earlier orders that may have filled.
+   - **`SKIP:reconcile` is written where a buy would have been
+     sent**, after every rule of the strategy's. A bear regime and a
+     want of cash keep their own words. Nothing is bought, so each
+     candidate is judged against the cash the run has, and more of
+     them can read `SKIP:reconcile` than would have been bought.
+   - **A kill-switch run holds nothing back**: it buys nothing. Its
+     entry still names what it found.
+   - **One WARNING covers the day's trades**: how many names have a
+     trade booked today, and which holdings were left uncompared. It
+     takes the place of step 3's line for those holdings.
+   - **The write that replaces a file whole moved to `files.py`**,
+     which the run directory and the universe share. The console
+     imports the run directory's module and nothing of the
+     strategy's (ADR-031).
+   - **A test's context is a live one when its settings are**, as
+     `main` makes it, and the two tests that sent a live order
+     without a run directory were given one.
+
 ## Notes
 
 What we do not know, and the owner's own account settles (steps 5 and

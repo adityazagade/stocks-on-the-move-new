@@ -17,7 +17,6 @@ import io
 import logging
 import math
 import os
-import secrets
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +31,7 @@ import pandas as pd
 
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.context import RunContext, ist_now
+from stocks_on_the_move.files import write_atomically
 from stocks_on_the_move.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -231,26 +231,6 @@ _COPY_HEADER = "# saved "
 
 
 _LISTING_COLUMNS = ["symbol", "isin", "series"]
-
-
-def write_atomically(path: Path, text: str) -> None:
-    """Write ``text`` to a new file beside ``path`` and rename it over ``path`` (ADR-042).
-
-    A write that is cut short leaves ``path`` as it was, never a shorter file
-    that still reads. The new file has a name of its own, so two writers at
-    once each rename a whole file and the later one stands.
-    """
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)  # the mode a plain write asks for
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 LOCK_WAIT_S = 10.0  # how long a save waits for another run's; after that it gives up, and the run goes on

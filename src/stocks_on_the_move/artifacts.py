@@ -1,4 +1,4 @@
-"""Per-run artifacts (ADR-006): what a run decided, written as it goes, never read back.
+"""Per-run artifacts (ADR-006): what a run decided, written as it goes, and never read back by that run.
 
 ``RunArtifacts.create`` makes ``runs/<YYYY-MM-DD>/<HHMMSS>-<mode>/``, points
 ``runs/latest`` at it and writes the first ``run.json``. Each pipeline step
@@ -9,6 +9,11 @@ up to that step on disk. ``attach_log`` copies the run's log lines into
 This module is the one place in the codebase where swallowing an exception is
 the intended behaviour: a failed write is logged at WARNING with its path and
 the run continues, because diagnostics must never change a trading decision.
+One table is more than a diagnostic: ``orders.csv`` is what a later run of
+the day reads to learn that an order went out (ADR-042). ``replace_table``
+writes it whole or not at all and says which, and the caller decides what a
+failure means: a live order whose row did not reach the disk is not sent.
+
 Credentials never appear here; the settings snapshot drops every key that
 contains KEY, SECRET or TOKEN.
 """
@@ -16,6 +21,7 @@ contains KEY, SECRET or TOKEN.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import math
@@ -26,6 +32,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Protocol
 
+from stocks_on_the_move.files import write_atomically
 from stocks_on_the_move.logging_setup import PACKAGE_LOGGER, file_handler
 from stocks_on_the_move.settings import Settings
 
@@ -43,6 +50,10 @@ class Artifacts(Protocol):
     def record(self, **fields: Any) -> None: ...
 
     def write_table(self, name: str, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> None: ...
+
+    def replace_table(self, name: str, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> bool:
+        """``write_table`` through a new file renamed over the old one; whether the table reached the disk."""
+        ...
 
     def write_rows(self, name: str, rows: Iterable[Sequence[Any]]) -> None: ...
 
@@ -100,6 +111,9 @@ class NoArtifacts:
 
     def write_table(self, name: str, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> None:
         pass
+
+    def replace_table(self, name: str, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> bool:
+        return False  # nothing reached a disk: a live order has no row here, and is not sent (ADR-042)
 
     def write_rows(self, name: str, rows: Iterable[Sequence[Any]]) -> None:
         pass
@@ -180,6 +194,26 @@ class RunArtifacts:
 
         self._guarded(self._path / f"{name}.csv", write)
 
+    def replace_table(self, name: str, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> bool:
+        """``<name>.csv`` as ``write_table`` writes it, replaced whole or left as it was (ADR-042).
+
+        The table goes to a new file beside the old one, which is flushed to
+        the disk and then renamed over it, so a rewrite that is cut short
+        never leaves a shorter table that still reads. Returns whether the
+        table reached the disk; a failure is logged like any other and never
+        raised.
+        """
+
+        def write(p: Path) -> None:
+            text = io.StringIO(newline="")
+            w = csv.DictWriter(text, fieldnames=list(columns), extrasaction="ignore")
+            w.writeheader()
+            for row in rows:
+                w.writerow({c: _cell(row.get(c)) for c in columns})
+            write_atomically(p, text.getvalue(), newline="")  # the csv module's own line ends, as write_table keeps
+
+        return self._guarded(self._path / f"{name}.csv", write)
+
     def write_rows(self, name: str, rows: Iterable[Sequence[Any]]) -> None:
         """``<name>.csv`` without a header, for the SYMBOL,QUANTITY portfolio format."""
 
@@ -226,8 +260,11 @@ class RunArtifacts:
 
         self._guarded(latest, relink)
 
-    def _guarded(self, path: Path, action) -> None:
+    def _guarded(self, path: Path, action) -> bool:
+        """Run one write; ``False``, with a WARNING, when it failed."""
         try:
             action(path)
         except Exception as exc:  # the intended swallow: artifacts must never stop a run
             logger.warning("Could not write artifact %s: %s", path, exc)
+            return False
+        return True

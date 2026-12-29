@@ -202,7 +202,8 @@ def test_a_fill_without_an_average_price_is_booked_at_the_price_seen(make_contex
 
 
 def test_a_live_row_carries_the_average_price_and_no_slippage(make_context):
-    ctx = make_context()
+    # an order that leaves needs its row, and so a run directory; the mode is named, as ADR-042 asks of a live test
+    ctx = make_context(artifacts=True, reconcile="off")
     funded(ctx, TCS=100.0)
     ctx.broker.script_fills("TCS", ("COMPLETE", 10, 100.4))
     ctx.paper = False

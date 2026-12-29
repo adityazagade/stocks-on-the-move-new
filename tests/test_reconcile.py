@@ -1,7 +1,9 @@
-"""Tests for the comparison of the ledger with the broker (ADR-042): reporting only.
+"""Tests for the comparison of the ledger with the broker (ADR-042): what it reports.
 
-The account is ``FakeBroker``'s, never Kite's. Every name, ISIN and
-quantity here is made up.
+What it holds back under ``RECONCILE=block_buys``, and the row every live
+order leaves, are in ``test_block_buys.py``. The account is
+``FakeBroker``'s, never Kite's. Every name, ISIN and quantity here is made
+up.
 """
 
 from __future__ import annotations
@@ -319,6 +321,7 @@ def test_a_plan_of_a_live_run_reads_the_account_once_and_reports_that_it_agrees(
         "ledger_cash": cash,
         "broker_cash": cash + 40.0,
         "cash_difference": 40.0,
+        "cash_tolerance": 100.0,
         "funds": {"net": cash + 40.0, "cash": cash - 5_000.0, "opening_balance": cash - 5_000.0}
         | {"live_balance": cash + 40.0},
         "funds_less_ledger": {"net": 40.0, "cash": -5_000.0, "opening_balance": -5_000.0, "live_balance": 40.0},
@@ -327,6 +330,8 @@ def test_a_plan_of_a_live_run_reads_the_account_once_and_reports_that_it_agrees(
         "holdings_differ": 0,
         "holdings_traded_today": 0,
         "broker_only": 0,
+        "traded_today": 0,
+        "orders_unsettled": 0,
         "buys_held_back": False,
         "causes": [],
     }
@@ -363,7 +368,9 @@ def test_each_difference_is_a_warning_and_the_run_goes_on_as_it_would_have(make_
     assert "the ledger and the broker agree" not in caplog.text
     got = entry(ctx)
     assert (got["holdings_compared"], got["holdings_differ"], got["broker_only"]) == (3, 3, 1)
-    assert got["cash_difference"] == -250.5 and got["buys_held_back"] is False and got["causes"] == []
+    # what would hold back the buys under block_buys is named, and under warn nothing is held back
+    assert got["cash_difference"] == -250.5 and got["buys_held_back"] is False
+    assert got["causes"] == ["cash_shortfall", "quantity_differs", "broker_only"]
     assert got["funds_less_ledger"] == {"net": None, "cash": None, "opening_balance": None, "live_balance": -250.5}
 
     # reporting only: the run decided what it decides with the comparison switched off
@@ -541,7 +548,13 @@ def test_a_comparison_that_breaks_is_an_error_and_the_kill_switch_still_sells(ma
         run(ctx)
 
     assert [(o.symbol, o.side, o.quantity) for o in broker.orders] == [("AAA", "SELL", 10)]
-    assert entry(ctx) == {"mode": "warn", "status": "failed", "failed": ["comparison"]}
+    assert entry(ctx) == {
+        "mode": "warn",
+        "status": "failed",
+        "failed": ["comparison"],
+        "buys_held_back": False,
+        "causes": ["read_failed"],
+    }
     assert "RECONCILE: the comparison could not be made (RuntimeError); the run goes on" in caplog.text
     assert "SECRET-MARKER" not in caplog.text
 
@@ -583,11 +596,13 @@ def test_a_holding_traded_today_is_one_warning_for_all_of_them(make_context, cap
     }
     assert (rows["AAA"]["broker_qty"], rows["BBB"]["broker_qty"]) == ("4", "")  # written, and not judged
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "RECONCILE" in r.message]
-    assert warnings == [
-        "RECONCILE: 2 holding(s) with a trade booked today cannot be checked until the next trading day: AAA, BBB"
+    assert warnings == [  # one line for the day: the three names booked, and the two holdings left uncompared
+        "RECONCILE: 3 name(s) have a trade booked today, which cannot be checked until the next trading day; "
+        "holdings not compared: AAA, BBB"
     ]
     got = entry(ctx)
     assert (got["holdings_compared"], got["holdings_differ"], got["holdings_traded_today"]) == (1, 0, 2)
+    assert got["traded_today"] == 3 and got["causes"] == ["traded_today"] and got["buys_held_back"] is False
     assert got["broker_only"] == 0  # the name sold out today is set aside, not counted
     assert "the ledger and the broker agree" not in caplog.text
 
