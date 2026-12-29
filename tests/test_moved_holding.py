@@ -296,15 +296,22 @@ def test_a_run_whose_funds_alone_could_not_be_read_follows_nothing_and_still_com
     assert read_portfolio(ctx.settings.out_file)["XYZ"] == 10
 
 
-@pytest.mark.parametrize("step", ["compare", "unsettled_orders"])
+@pytest.mark.parametrize("step", ["compare", "unsettled_orders", "the table"])
 def test_a_comparison_that_fails_leaves_every_position_as_it_was(make_context, following, monkeypatch, caplog, step):
     broker = market("XYZ-BE")
     ctx = live(make_context, broker, {"XYZ": 10}, [held("XYZ-BE", 10, isin=X)], reconcile="warn")
+    write_table = ctx.artifacts.write_table
 
     def broken(*args, **kwargs):
         raise RuntimeError("a bug in the comparison")
 
-    monkeypatch.setattr(reconcile, step, broken)  # before the quantities are compared, or after
+    def no_table_of_the_comparison(name, *args, **kwargs):
+        return broken() if name == "reconcile" else write_table(name, *args, **kwargs)
+
+    if step == "the table":  # the last thing written before the moves are made
+        monkeypatch.setattr(ctx.artifacts, "write_table", no_table_of_the_comparison)
+    else:  # before the quantities are compared, or after
+        monkeypatch.setattr(reconcile, step, broken)
 
     with caplog.at_level(logging.INFO, logger=LOG):
         run(ctx)
@@ -314,6 +321,7 @@ def test_a_comparison_that_fails_leaves_every_position_as_it_was(make_context, f
     assert (got["status"], got["failed"]) == ("failed", ["comparison"])
     assert "the run carries it as" not in caplog.text
     assert read_portfolio(ctx.settings.out_file)["XYZ"] == 10 and ctx.portfolio.followed == {}
+    assert not (ctx.artifacts.path / "reconcile.csv").exists()  # no table that names a move the run did not make
 
 
 def test_a_kill_switch_follows_nothing(make_context, following):

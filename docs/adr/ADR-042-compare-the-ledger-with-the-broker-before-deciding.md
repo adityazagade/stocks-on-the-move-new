@@ -916,7 +916,10 @@ decides what becomes of what was built.
      were changed before the quantities were compared, so an error
      after that left `run.json` saying `failed`, with no `moved`,
      and the run trading under the new symbol. The moves are now
-     staged, compared, and applied last.
+     staged, compared, and applied last. The table is written after
+     the entry and before the moves, once every part of the
+     comparison is made: a second review found it written early,
+     naming a move that a later failure then left unmade.
    - **A sale booked today under the old symbol did not hold back a
      buy under the new one.** The day's record is kept by symbol
      (ADR-048), and the comparison alone knew the two were one

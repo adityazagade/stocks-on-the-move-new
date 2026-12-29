@@ -625,6 +625,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     followed: dict[str, Any] = {}
     moves: list[Move] = []
     positions: Mapping[str, int] = pf.positions
+    result: Comparison | None = None
     if account.holdings is not None:
         # After the reads, both of them, and before the quantities are compared. A run whose funds could
         # not be read has the rows and follows nothing all the same: it is a run whose read failed
@@ -644,7 +645,6 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             warned = warned or bool(moves or unresolved)
             positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
         result = compare(positions, account.holdings, listings, booked)
-        ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
         counts.update(
             holdings_compared=len(result.compared),
             holdings_with_t1=result.with_t1,
@@ -702,8 +702,12 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
         buys_held_back=bool(causes) and blocks(s),
         causes=causes,
     )
+    # Written only now that every part of the comparison is made: the entry, then the table, then the moves.
+    # A comparison that fails on the way leaves no table that names a move the run did not make
     ctx.artifacts.record(reconcile=entry)
-    _carry(ctx, moves)  # only now that the comparison is made and written
+    if result is not None:
+        ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
+    _carry(ctx, moves)
     if not warned:
         logger.info(
             "RECONCILE: the ledger and the broker agree: %d holding(s), cash within Rs %.0f",
