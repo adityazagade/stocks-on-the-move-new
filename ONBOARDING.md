@@ -654,16 +654,23 @@ sends nothing. Then correct the ledger where the ledger is wrong:
   added for a purchase and taken off for a sale, and its cash as one dated
   row in the cash ledger. The amount is what the trade moved, charges
   included: negative for a purchase, its value plus its charges; positive
-  for a sale, its value less its charges, the DP charge among them. The
-  contract note gives that figure as the trade's net amount. Never a row in
-  `runs/trades_ledger.csv` (rule 7).
+  for a sale, its value less its charges. Two papers give the charges. The
+  contract note has the trade's own, and not the DP charge of a sale:
+  Zerodha posts that to the funds statement by itself. Take from each only
+  what the ledger has not booked already: the DP charge is booked once for a
+  stock and a date, so a sale of that stock booked the same day has paid it.
+  Never a row in `runs/trades_ledger.csv` (rule 7).
 - **A trade or an order of today.** A fill of today is not in Kite's
   holdings until the next trading day, so a second run that day cannot check
-  it. You can: read the day's orders in Kite's order book and set each one
-  that filled beside `runs/trades_ledger.csv`. One that has its row there is
-  booked, and there is nothing to correct. One that has none is a fill that
-  was never booked: correct it as above. A row left `SENDING` or `PLACED` in
-  an earlier run's `orders.csv` is the place to start.
+  it. You can. For each order of the day in Kite's order book, set the
+  quantity and the value it shows as executed beside what the rows of
+  `runs/trades_ledger.csv` for that stock, side and date add up to. A row
+  there does not prove the whole fill is booked: an order still open when
+  the run stopped waiting is booked for what had filled by then, and may
+  have filled more since. Where the two agree there is nothing to correct.
+  Where the ledger has less, the difference is a fill that was never
+  booked: correct that difference alone, as above. A row left `SENDING` or
+  `PLACED` in an earlier run's `orders.csv` is the place to start.
 
 Run under `RECONCILE=warn` when the difference is one you have looked into
 and the comparison cannot settle: a second run on a day when you have read
