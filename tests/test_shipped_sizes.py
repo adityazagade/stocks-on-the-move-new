@@ -20,10 +20,11 @@ from stocks_on_the_move.ledger import read_state, save_state, write_portfolio
 from stocks_on_the_move.outside import write_record
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.pipeline import run
-from stocks_on_the_move.settings import Settings, SettingsError
+from stocks_on_the_move.settings import SettingsError
 from stocks_on_the_move.universe import StaticUniverse
 from test_outside_run import LISTINGS, MEMBERS, on_record
 from test_reconcile import DRIFTS, LAST_SESSION, B, bull_market, entry, held, read_table
+from test_trim import from_environment
 
 NAMES = ("risk_factor", "resize_after_days", "trim_above_weight")
 SHIPPED = (0.002, 0, 0.15)
@@ -34,15 +35,9 @@ def three(of) -> tuple[float, int, float]:
     return tuple(getattr(of, name) for name in NAMES)
 
 
-def said(monkeypatch, **values: str) -> Settings:
-    for name, value in ({"KITE_API_KEY": "k", "KITE_API_SECRET": "s"} | values).items():
-        monkeypatch.setenv(name, value)
-    return Settings.from_env()
-
-
 # ── what is in force ─────────────────────────────────────────────────────
 def test_with_nothing_said_the_settings_the_parameters_and_a_replay_have_the_same_three(monkeypatch, make_settings):
-    settings = said(monkeypatch)
+    settings = from_environment(monkeypatch)
     assert three(settings) == three(make_settings(shipped=True)) == SHIPPED
     assert three(StrategyParams()) == three(StrategyParams.from_settings(settings)) == SHIPPED
     assert bt.parse_overrides([], StrategyParams.from_settings(settings)) == StrategyParams()
@@ -62,7 +57,7 @@ ALONE = {
 @pytest.mark.parametrize(("values", "in_force"), ALONE.values(), ids=ALONE)
 def test_what_a_line_alone_does_now(monkeypatch, values, in_force):
     params = bt.parse_overrides([f"{name.lower()}={value}" for name, value in values.items()], StrategyParams())
-    assert three(said(monkeypatch, **values)) == three(params) == in_force
+    assert three(from_environment(monkeypatch, **values)) == three(params) == in_force
 
 
 @pytest.mark.parametrize(
@@ -75,7 +70,7 @@ def test_what_a_line_alone_does_now(monkeypatch, values, in_force):
 )
 def test_what_a_line_alone_can_no_longer_say(monkeypatch, name, value, message):
     with pytest.raises(SettingsError, match=f"TRIM_ABOVE_WEIGHT: .*{message}"):
-        said(monkeypatch, **{name: value})
+        from_environment(monkeypatch, **{name: value})
     with pytest.raises(ValueError, match=message):
         bt.parse_overrides([f"{name.lower()}={value}"], StrategyParams())
 

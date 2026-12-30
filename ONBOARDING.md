@@ -17,10 +17,10 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    narrows either to its 500 most traded names by rupees (ADR-052),
 3. sells holdings that fell out of the top of the ranking, dropped below their
    100-day moving average, or hit a trailing stop,
-4. sells down a holding that has become too much of the account
-   (`TRIM_ABOVE_WEIGHT`, above 15% by default); and only where
-   `RESIZE_AFTER_DAYS` asks for it, every so many days, resizes what is left
-   toward an ATR-based risk target (ADR-043, ADR-055),
+4. rebalances what is left toward an ATR-based risk target when that is due
+   (`RESIZE_AFTER_DAYS`, off by default) or forced, and then sells down a
+   holding above 15% of the account (`TRIM_ABOVE_WEIGHT`) to 10% of it
+   (ADR-043, ADR-055),
 5. if bullish and there is cash, buys down the ranking until it runs out of
    cash or slots, and buys nothing that is below its own trailing stop
    (ADR-046).

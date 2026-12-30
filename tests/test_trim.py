@@ -612,6 +612,9 @@ def test_a_plan_after_a_live_run_of_the_day_says_what_a_run_would(make_context):
 
 # ── the settings ─────────────────────────────────────────────────────────
 def from_environment(monkeypatch, **values: str) -> Settings:
+    """The settings of an environment that says this and nothing else, whatever the shell has."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
     for name, value in ({"KITE_API_KEY": "k", "KITE_API_SECRET": "s"} | values).items():
         monkeypatch.setenv(name, value)
     return Settings.from_env()
