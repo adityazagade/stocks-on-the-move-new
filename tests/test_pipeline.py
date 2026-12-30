@@ -6,7 +6,7 @@ import csv
 import dataclasses
 import json
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY, FULL_HISTORY, LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move import pipeline as m
+from stocks_on_the_move.backtest import parse_overrides
 from stocks_on_the_move.broker import Instrument, Order, Quote
 from stocks_on_the_move.candles import CandleStore
 from stocks_on_the_move.charges import charges
@@ -39,6 +40,7 @@ from stocks_on_the_move.pipeline import (
 )
 from stocks_on_the_move.reporting import EXIT_COLUMNS, SIZING_COLUMNS
 from stocks_on_the_move.rules import RankItem, RegimeReadError
+from stocks_on_the_move.settings import Settings, SettingsError
 from stocks_on_the_move.universe import NO_BANDS, PriceBands, StaticUniverse
 
 TODAY = EVEN_WEEK_WEDNESDAY.date()
@@ -231,6 +233,69 @@ def test_resize_is_due_with_no_record_or_twelve_days_after_the_last_and_writes_t
             assert last_resize_date(state) == last and meta["last_resize_date_after"] == last.isoformat()
         if last is not None:
             assert state["note"] == "kept"  # other keys survive a rewrite
+
+
+def resize_alone(make_context, *, last: date | None, **settings):
+    """Step 9 on a holding far over its target: the context, whether the state file changed, and what run.json says."""
+    broker = FakeBroker()
+    broker.add_equity("AAA", 1, trending_closes(120), end=LAST_SESSION)
+    ctx = make_context(broker, artifacts=True, **settings)
+    file = Path(ctx.settings.state_file)
+    file.unlink(missing_ok=True)  # an earlier call of the same test may have left one
+    if last is not None:
+        save_state(str(file), {"last_resize_date": last.isoformat(), "note": "kept"})
+    before = file.read_bytes() if file.exists() else None
+    init_cash_balance(ctx)
+    build_token_cache(ctx)
+    ctx.portfolio.positions = {"AAA": 1000}
+    resize_positions(ctx, bull=True)
+    changed = (file.read_bytes() if file.exists() else None) != before
+    return ctx, changed, json.loads((ctx.artifacts.path / "run.json").read_text())
+
+
+@pytest.mark.parametrize("last", [None, TODAY - timedelta(days=400)], ids=["no state file", "a rebalance long ago"])
+def test_an_interval_of_nought_switches_the_rebalance_off(make_context, caplog, last):
+    with caplog.at_level(logging.INFO, logger=LOG):
+        ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=0)
+
+    assert ctx.portfolio.positions == {"AAA": 1000} and ctx.portfolio.intents == [] and not changed
+    assert (ctx.artifacts.path / "sizing.csv").read_text() == ",".join(SIZING_COLUMNS) + "\n"
+    on = last.isoformat() if last else None
+    assert meta["resize_performed"] is False
+    assert (meta["last_resize_date_before"], meta["last_resize_date_after"]) == (on, on)
+    assert f"Size rebalance off (RESIZE_AFTER_DAYS=0; last on {on or 'no date'})" in caplog.text
+
+
+@pytest.mark.parametrize("last", [None, TODAY - timedelta(days=1)], ids=["no state file", "a rebalance yesterday"])
+def test_force_resize_makes_one_with_the_rebalance_off_and_a_plan_of_it_writes_no_date(make_context, last):
+    plan, changed, meta = resize_alone(make_context, last=last, resize_after_days=0, force_resize=True, plan_only=True)
+    assert plan.portfolio.positions["AAA"] < 1000 and not changed  # the sale is planned, and no date written
+    assert (meta["resize_performed"], meta["last_resize_date_after"]) == (True, TODAY.isoformat())
+
+    ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=0, force_resize=True)
+    assert ctx.portfolio.positions == plan.portfolio.positions and changed and meta["resize_performed"] is True
+    assert last_resize_date(load_state(ctx.settings.state_file)) == TODAY
+
+
+@pytest.mark.parametrize("days", [1, 12, 28])
+def test_a_rebalance_is_due_when_the_last_is_the_interval_old(make_context, days):
+    for age, due in ((days, True), (days - 1, False)):
+        last = TODAY - timedelta(days=age)
+        ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=days)
+        assert meta["resize_performed"] is due and changed is due, (days, age)
+        assert (ctx.portfolio.positions["AAA"] < 1000) is due, (days, age)
+    assert resize_alone(make_context, last=None, resize_after_days=days)[2]["resize_performed"] is True
+
+
+@pytest.mark.parametrize("bad", ["-1", "1.5", "nan"])
+def test_an_interval_that_is_no_count_of_days_is_refused_by_the_settings_and_by_set(monkeypatch, bad):
+    with pytest.raises(ValueError, match="resize_after_days"):
+        parse_overrides([f"resize_after_days={bad}"], StrategyParams())
+    monkeypatch.setenv("KITE_API_KEY", "k")
+    monkeypatch.setenv("KITE_API_SECRET", "s")
+    monkeypatch.setenv("RESIZE_AFTER_DAYS", bad)
+    with pytest.raises(SettingsError, match="RESIZE_AFTER_DAYS"):
+        Settings.from_env()
 
 
 def test_an_unreadable_state_file_is_a_warning_and_counts_as_no_record(make_context, caplog):

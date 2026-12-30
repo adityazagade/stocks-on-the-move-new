@@ -53,7 +53,8 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 | --- | --- |
 | `ALLOW_KITE_EXECUTION=0` | Paper mode: runs the whole pipeline and writes ledgers, sends no orders |
 | `KILL_SWITCH=1` | Liquidate everything and exit, ignoring the weekday guard |
-| `FORCE_RESIZE=1` | Force the position-size rebalance regardless of the fortnightly schedule |
+| `RESIZE_AFTER_DAYS=<days>` | Days between position-size rebalances; 0 switches the rebalance off (ADR-043) |
+| `FORCE_RESIZE=1` | Rebalance position sizes on this run, whatever `RESIZE_AFTER_DAYS` says |
 | `ENV_CASHFLOW=<amount>` | Record a deposit (+) or withdrawal (-) before trading |
 | `KITE_FORGET_SESSION=1` | Discard the cached Kite session and log in afresh |
 | `LOG_LEVEL=DEBUG` | Verbose console; the run's `run.log` under `runs/` is always at DEBUG |
@@ -98,7 +99,7 @@ or the shell (ADR-032).
 | `runs/next_portfolio.csv` | Positions after the run; promote to `current_portfolio.csv` before the next one |
 | `runs/cash_ledger.csv` | Deposits and withdrawals |
 | `runs/trades_ledger.csv` | Every placed or paper trade with fees and slippage |
-| `runs/strategy_state.json` | The date of the last size rebalance (ADR-027) |
+| `runs/strategy_state.json` | The date of the last size rebalance (ADR-043) |
 | `.cache_candles/` | Incremental daily-candle cache per instrument token (git-ignored) |
 | `runs/<date>/<time>-<mode>/` | What each run decided: ranking, exits, sizes, candidates, trades, log, `run.json`; `runs/latest` is the newest |
 

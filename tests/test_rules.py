@@ -57,8 +57,9 @@ def test_params_from_default_settings_equal_the_code_defaults():
 
 
 def test_params_carry_the_settings_knobs(make_settings):
-    params = StrategyParams.from_settings(make_settings(atr_period=14, cut_off_pct=0.3, max_atr_pct=0.2))
-    assert (params.atr_period, params.cut_off_pct, params.max_atr_pct) == (14, 0.3, 0.2)
+    knobs = {"atr_period": 14, "cut_off_pct": 0.3, "max_atr_pct": 0.2, "resize_after_days": 28}
+    params = StrategyParams.from_settings(make_settings(**knobs))
+    assert (params.atr_period, params.cut_off_pct, params.max_atr_pct, params.resize_after_days) == (14, 0.3, 0.2, 28)
     assert params.lookback_short == 21  # the code's constants are untouched by settings
 
 

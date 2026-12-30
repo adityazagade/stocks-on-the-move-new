@@ -1,4 +1,4 @@
-"""The five state files: the portfolio snapshot, the two ledgers and the strategy state (ADR-020, ADR-027, ADR-029).
+"""The five state files: the portfolio snapshot, the two ledgers and the strategy state (ADR-020, ADR-043, ADR-029).
 
 Cash is never stored; it is reconstructed from the ledgers on every run. A
 trade reaches the ledger only through ``record_trade``.
@@ -252,7 +252,7 @@ def record_trade(
     return cash_delta
 
 
-# ── the strategy's own state (ADR-027) ───────────────────────────────────
+# ── the strategy's own state (ADR-043) ───────────────────────────────────
 def load_state(path: str) -> dict[str, Any]:
     """``strategy_state.json`` as a dict; empty when the file is missing, with a WARNING when it is unreadable."""
     if not os.path.isfile(path):

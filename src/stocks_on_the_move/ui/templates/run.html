@@ -18,7 +18,7 @@
   <dt>Universe</dt><dd>{{ m.universe_size if m.universe_size is not none else '' }}</dd>
   <dt>Regime</dt><dd>{% if m.regime %}index {{ m.regime.index_close }} vs MA200 {{ m.regime.ma200 }}: <strong>{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong>{% endif %}</dd>
   <dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is not none else '' }}</dd>
-  <dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not due' }} · last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}{% endif %}</dd>
+  <dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} · last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}{% endif %}</dd>
 </dl>
 {% elif tab == 'log' %}
 <pre class="log" id="log">{% for line in log %}{{ line }}

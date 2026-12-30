@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     )
     kill_switch: bool = Field(False, description="1 = liquidate everything and exit, ignoring the weekday guard.")
     force_resize: bool = Field(
-        False, description="1 = rebalance position sizes even when the last rebalance was under 12 days ago."
+        False, description="1 = rebalance position sizes on this run, whatever RESIZE_AFTER_DAYS says."
     )
     plan_only: bool = Field(
         False,
@@ -171,6 +171,14 @@ class Settings(BaseSettings):
     risk_factor: float = Field(0.001, ge=0, description="Fraction of equity risked per ATR when sizing a position.")
     atr_period: int = Field(20, gt=0, description="Days in the ATR used for sizing and the trailing stop.")
     max_weight: float = Field(0.10, gt=0, le=1, description="Cap on one position as a fraction of equity.")
+    resize_after_days: int = Field(
+        12,
+        ge=0,
+        description=(
+            "Rebalance position sizes when the last rebalance is at least this many days old, or none is on record "
+            "(ADR-043). 0 = never, unless FORCE_RESIZE is set."
+        ),
+    )
     max_positions: int = Field(25, gt=0, description="Stop opening new positions at this count.")
     min_position_fraction: float = Field(
         0.5,
@@ -316,7 +324,7 @@ class Settings(BaseSettings):
     cash_ledger_file: str = _state_file("cash_ledger.csv", "Deposits and withdrawals: date, amount, note.")
     trades_ledger_file: str = _state_file("trades_ledger.csv", "Every placed or paper trade and its cash effect.")
     state_file: str = _state_file(
-        "strategy_state.json", "The run's own state (ADR-027): the date of the last size rebalance."
+        "strategy_state.json", "The run's own state (ADR-043): the date of the last size rebalance."
     )
     cache_dir: Path = Field(Path(".cache_candles"), description="Per-instrument daily-candle cache; regenerable.")
     nse_files_dir: Path = Field(
@@ -464,6 +472,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "risk_factor",
             "atr_period",
             "max_weight",
+            "resize_after_days",
             "max_positions",
             "min_position_fraction",
             "cut_off_pct",

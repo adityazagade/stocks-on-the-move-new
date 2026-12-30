@@ -373,16 +373,20 @@ def prune_portfolio(ctx: RunContext, ranks: list[RankItem]) -> None:
 def resize_positions(
     ctx: RunContext, bull: bool, ranks: Sequence[RankItem] = (), held_back: Sequence[str] = ()
 ) -> None:
-    """Rebalance sizes toward ATR targets when the last rebalance is old enough (ADR-027); verdicts go to sizing.csv.
+    """Rebalance sizes toward ATR targets when the last rebalance is old enough (ADR-043); verdicts go to sizing.csv.
 
     Due when ``strategy_state.json`` records no rebalance, or one at least
     ``resize_after_days`` before the run date, or when ``FORCE_RESIZE`` is set.
-    The date is written back when a rebalance was performed, trades or not;
-    a plan reads it and leaves it alone. An increase into a name the entry
-    filters refuse is skipped — new money at new risk is what those filters
-    decide — and a decrease always goes (ADR-034). With the most-traded
-    universe on, so is an increase of any holding the ranking does not hold,
-    under the reason ``universe.csv`` gives it (ADR-044). Nor is a holding this run
+    With ``resize_after_days`` at 0 the rebalance is off, whatever the file
+    says, and only ``FORCE_RESIZE`` makes one. The date is written back when
+    a rebalance was performed, trades or not; a plan reads it and leaves it
+    alone.
+
+    An increase into a name the entry filters refuse is skipped — new money
+    at new risk is what those filters decide — and a decrease always goes
+    (ADR-034). With the most-traded universe on, so is an increase of any
+    holding the ranking does not hold, under the reason ``universe.csv``
+    gives it (ADR-044). Nor is a holding this run
     tried to exit increased, whatever became of the exit's order: refused,
     unfilled or filled in part, the run wanted it closed (ADR-047). Nor one
     with a sale booked on the run's date, by this run or an earlier one of
@@ -402,10 +406,14 @@ def resize_positions(
     last = last_resize_date(state)
     since = (today - last).days if last is not None else None
     ctx.artifacts.record(last_resize_date_before=last.isoformat() if last else None)
-    if since is not None and since < params.resize_after_days and not s.force_resize:
-        logger.info(
-            "Size rebalance skipped (last on %s, %d days ago; due after %d)", last, since, params.resize_after_days
-        )
+    off = params.resize_after_days == 0
+    if (off or (since is not None and since < params.resize_after_days)) and not s.force_resize:
+        if off:
+            logger.info("Size rebalance off (RESIZE_AFTER_DAYS=0; last on %s)", last or "no date")
+        else:
+            logger.info(
+                "Size rebalance skipped (last on %s, %d days ago; due after %d)", last, since, params.resize_after_days
+            )
         ctx.artifacts.write_table("sizing", SIZING_COLUMNS, [])
         ctx.artifacts.record(resize_performed=False, last_resize_date_after=last.isoformat() if last else None)
         return
@@ -751,7 +759,7 @@ def run(ctx: RunContext) -> None:
     # 8) If withdrawals exceed available cash, raise cash by selling worst holdings
     raise_cash_if_needed(ctx, ranks)
 
-    # 9) Size rebalance when the last one is twelve or more days old (ADR-027), cash-aware
+    # 9) Size rebalance when the last one is old enough (ADR-043), cash-aware
     resize_positions(ctx, bull, ranks=ranks, held_back=held_back)
 
     # 10) Cash left after re-sizing

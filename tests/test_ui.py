@@ -289,6 +289,14 @@ def test_run_summary_shows_the_rail_and_the_closing_numbers(client):
     assert "performed" in html and "2026-08-26" in html
 
 
+@pytest.mark.parametrize(("performed", "word"), [(True, "performed"), (False, "not performed")])
+def test_the_summary_says_whether_the_rebalance_was_performed(client, runs_tree, performed, word):
+    meta = _meta("paper", "2026-09-03T10:00:00+05:30", "completed", resize_performed=performed)
+    _write_run(runs_tree / "2026-09-03" / "100000-paper", meta | {"last_resize_date_after": "2026-08-26"})
+    html = " ".join(client.get("/runs/2026-09-03/100000-paper").text.split())
+    assert f"<dt>Resize</dt><dd>{word} · last resize never → 2026-08-26</dd>" in html  # not due, or off (ADR-043)
+
+
 def test_an_abandoned_run_is_named_and_its_rail_stops_where_the_files_do(client):
     html = client.get(f"/runs/{ABANDONED}").text
     assert "Abandoned" in html and "status-abandoned" in html
