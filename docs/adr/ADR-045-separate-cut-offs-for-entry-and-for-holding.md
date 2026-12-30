@@ -1,6 +1,6 @@
 # ADR-045: Separate cut-offs for entry and for holding
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -359,6 +359,16 @@ the buy step.
 By hand afterwards, before the next live run, and no condition of the
 status: the owner's plan, whose `run.json` shows that no line in `.env`
 holds the default back.
+
+## Implementation Status
+
+Accepted on 2026-12-31. The owner asked for a proof by backtest of the three
+ways to sell, and after it for this ADR to be brought up to those results,
+agreed with the reviewer, built and pushed. The default is the owner's:
+"Let's enable 35% setting by default". The acceptance was the reviewer's to
+give: "I accept ADR-045 as written at commit `3c06b2a`, with the default
+entry cut-off of 20% and holding cut-off of 35%." It had six corrections to
+the first revision, two figures in the second and none in the third.
 
 ## References
 
