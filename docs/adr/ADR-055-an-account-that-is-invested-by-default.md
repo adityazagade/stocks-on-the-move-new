@@ -1,6 +1,6 @@
 # ADR-055: An account that is invested by default
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -286,6 +286,16 @@ were in force.
 By hand afterwards, before the next live run, and no condition of the
 status: the owner's plan, whose `run.json` shows that no line in `.env`
 holds one of the three back.
+
+## Implementation Status
+
+Accepted on 2026-12-30. Asked whether this ADR should be written with these
+three defaults, agreed with the reviewer, built and pushed before the next
+live run, the owner answered "yes". The values are theirs, and the
+acceptance was the reviewer's to give: "I accept ADR-055 as written at
+`fb88121`, with ADR-043 marked Superseded and its remaining decisions
+carried forward." It had six corrections to the first draft and none to the
+second. ADR-043 is marked Superseded from the same commit.
 
 ## References
 

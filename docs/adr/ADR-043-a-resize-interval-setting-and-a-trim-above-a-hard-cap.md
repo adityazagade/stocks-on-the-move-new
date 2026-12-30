@@ -1,6 +1,6 @@
 # ADR-043: A resize interval that can be switched off, and a trim above a hard cap
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-055](ADR-055-an-account-that-is-invested-by-default.md)
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade

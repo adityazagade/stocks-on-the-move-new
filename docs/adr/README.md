@@ -47,7 +47,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-040](ADR-040-book-the-broker-charge-schedule.md) | Book the broker's charge schedule, not a flat fee | Accepted | 2026-12-24 |
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that survives holidays and refuses stale or incomplete data | Implemented | 2026-12-24 |
 | [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md) | Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved | Superseded | 2026-12-24 |
-| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Implemented | 2026-12-24 |
+| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Superseded | 2026-12-24 |
 | [ADR-044](ADR-044-a-most-traded-universe-mode.md) | A most-traded universe mode | Superseded | 2026-12-24 |
 | [ADR-045](ADR-045-separate-cut-offs-for-entry-and-for-holding.md) | Separate cut-offs for entry and for holding | Proposed | 2026-12-24 |
 | [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Implemented | 2026-12-24 |
@@ -59,7 +59,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-052](ADR-052-the-most-traded-500-by-default-and-no-floor-in-shares.md) | The most-traded 500 by default, and no floor in shares | Implemented | 2026-12-30 |
 | [ADR-053](ADR-053-shares-in-the-account-that-are-not-the-strategys.md) | Shares in the account that are not the strategy's | Implemented | 2026-12-30 |
 | [ADR-054](ADR-054-the-checks-of-the-quantities-and-the-cash-still-owed.md) | The checks of the quantities and the cash still owed | Accepted | 2026-12-30 |
-| [ADR-055](ADR-055-an-account-that-is-invested-by-default.md) | An account that is invested by default | Proposed | 2026-12-30 |
+| [ADR-055](ADR-055-an-account-that-is-invested-by-default.md) | An account that is invested by default | Accepted | 2026-12-30 |
 
 ## Writing a new ADR
 
