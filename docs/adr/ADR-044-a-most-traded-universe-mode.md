@@ -1,8 +1,8 @@
 # ADR-044: A most-traded universe mode
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-052](ADR-052-the-most-traded-500-by-default-and-no-floor-in-shares.md)
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-29
+- **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
 
 ## Context

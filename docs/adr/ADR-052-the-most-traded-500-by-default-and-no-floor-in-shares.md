@@ -1,6 +1,6 @@
 # ADR-052: The most-traded 500 by default, and no floor in shares
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -240,6 +240,15 @@ run first. An account with no holding has nothing to sell.
    differs by the parameter and the setting that went, and by the scratch
    directories, which are set aside. The replays do not show that a dear
    share was both opened and increased, so the tests of step 1 do.
+
+## Implementation Status
+
+Accepted by the owner on 2026-12-30, as written. Both decisions are
+theirs. The reviewer had six corrections to the draft and two of wording
+to the second, and then recommended it. ADR-044 is marked Superseded by
+this ADR from the same commit.
+
+Nothing is implemented yet.
 
 ## References
 
