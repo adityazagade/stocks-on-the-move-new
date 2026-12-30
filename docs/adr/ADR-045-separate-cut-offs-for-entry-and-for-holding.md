@@ -1,6 +1,6 @@
 # ADR-045: Separate cut-offs for entry and for holding
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -369,6 +369,40 @@ agreed with the reviewer, built and pushed. The default is the owner's:
 give: "I accept ADR-045 as written at commit `3c06b2a`, with the default
 entry cut-off of 20% and holding cut-off of 35%." It had six corrections to
 the first revision, two figures in the second and none in the third.
+
+**Implemented on 2026-12-31**, in the steps of the plan. The reviewer
+approved the code and the documents without a correction.
+
+**The validation of step 3.** The suite of 2,539 tests passes on Python
+3.13 and 3.12, with `uv run ty check` and the hooks. Of the golden files
+`candidates.csv` of `as_shipped` moved and nothing else: a buy now ends at
+place 6 of 30, and the rest read `SKIP:beyond_cutoff` where the run used to
+stop at its last free slot. The pinned replay did not move. Of 27 small
+wrong changes to the new lines, six of them to the order of the refusals,
+the tests notice every one.
+
+Each pair below is the code before and the new code at the same rule. Every
+file, and every row of the four tables kept by date, is the same to the
+byte, but for `params.json`, where the cut-offs and the scratch paths
+differ. The code before is `6a4b918`. In the second pair it is a replay kept
+from the study, made with the code of ADR-053's validation and ADR-055's
+three values named: the two differ in those defaults and in the words of
+messages, help and comments alone:
+
+| Pair | Code before | New code | Run dates | Trades | Ranking rows |
+| --- | --- | --- | --- | --- | --- |
+| NSE's files, 2016-01-06 to 2026-12-23 | nothing set | hold at 0 | 573 | 2,148 | 359,901 |
+| NSE's files, 2016-01-06 to 2026-12-23 | `--set cut_off_pct=0.35` | nothing set | 573 | 1,841 | 359,904 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | nothing set | hold at 0 | 53 | 88 | 51,005 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | `--set cut_off_pct=0.35` | nothing set | 53 | 76 | 51,005 |
+
+In the second and the fourth no name was bought beyond the top 20% of its
+ranking, no holding inside the top 35% was sold as `rank_cutoff`, and every
+ranked one beyond it was.
+
+**Still by hand, before the next live run, and no condition of the status:**
+the owner's plan, whose `run.json` shows that no line in `.env` holds the
+default back.
 
 ## References
 
