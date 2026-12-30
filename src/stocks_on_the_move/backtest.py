@@ -740,7 +740,8 @@ class ReplayBroker:
 class ReplayExecutor:
     """Fills an intent in full at the replay's quote, or refuses it and says why (ADR-038). Sends nothing.
 
-    The live sendability checks come first, as in a plan. Then, in this order:
+    The live sendability checks come first, as in a plan, the trailing stop of
+    a buy among them (ADR-046). Then, in this order:
     a name with no candle on the run date is refused as ``no_price``, since
     its quote is only its last close; an order on a day with one price is
     refused as ``locked`` when that price is above the previous close for a

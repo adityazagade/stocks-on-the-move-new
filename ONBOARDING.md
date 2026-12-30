@@ -22,7 +22,8 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    risk target; and where `TRIM_ABOVE_WEIGHT` asks for it, on every run,
    sells down a holding that has become too much of the account (ADR-043),
 5. if bullish and there is cash, buys down the ranking until it runs out of
-   cash or slots.
+   cash or slots, and buys nothing that is below its own trailing stop
+   (ADR-046).
 
 Orders go through Zerodha Kite Connect. State lives in five files at the
 root of `runs/` (`RUNS_DIR`): four CSVs and one JSON, outside version
@@ -213,10 +214,10 @@ behind each step.
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; writes the date back. With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; writes the date back. With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease always goes (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
 | 9.5 | Trim | `trim_positions` | Only with `TRIM_ABOVE_WEIGHT` set between 0 and 1. A holding worth more than that fraction of equity is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
-| 11 | Buys | `buy_candidates`, `size`, `safe_buy` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
+| 11 | Buys | `buy_candidates`, `size`, `trade` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034), and neither is any BUY at a price below the name's trailing stop: `SKIP:below_stop` (ADR-046). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
 
 ### Filters and scoring (step 6)
@@ -256,6 +257,11 @@ price series.
 4. ATR(20) no more than `MAX_ATR_PCT` of price — `atr_pct`.
 5. No single-day close-to-close move of `MAX_GAP_PCT` (default 15 %) or more
    in the last 90 trading days (ADR-025), `1` disables the rule — `gap`.
+6. Last close not below the trailing stop the exit reads — `trailing_stop` —
+   and there is a stop at all — `no_stop`. A name bought below it would be
+   sold at the next run, unless it had come back over it (ADR-046). Only settings that reach further back
+   than a name's candles, such as `ATR_PERIOD=70`, leave one that has a score
+   without a stop. There is no setting that switches this off.
 
 None of them asks how much a name trades. That is the next rule's question,
 and it asks it in rupees. Until ADR-052 a floor of 10,000 shares a day,
@@ -267,7 +273,9 @@ read, and no rule reads it now.
 A name that fails one of these is **disqualified**, not dropped: it is still
 scored and still takes the place its momentum earns it. Steps 9 and 11 read
 the flag: a holding is not increased and a new position is not opened, each
-with `SKIP:disqualified:<reason>`. Which of the
+with `SKIP:disqualified:<reason>`. What the filters read ends at the last
+close; an order goes out at a later price, and that price is asked about the
+stop once more when the buy is about to be sent (section 4). Which of the
 two lists the ranking actually holds is `rank_scope` in `StrategyParams`:
 `universe`, the live default, ranks every scoreable name with its
 qualification beside it, so a name's place is its momentum and nothing else;
@@ -309,10 +317,10 @@ the whole exchange that can be most of it.
 
 Every instrument's verdict — `ranked`, `disqualified` or `excluded`, with the
 rule that stopped it (`history`, `non_compliant`, `price_band`, `below_ma100`,
-`atr_pct`, `gap`, `insufficient_data`, `error:<type>`, `turnover`,
-`price`) and every metric measured whatever failed — is a row in the run's
-`universe.csv` (ADR-006), so a symbol disappearing from the ranking is a file
-open, not a re-run at DEBUG.
+`atr_pct`, `gap`, `trailing_stop`, `no_stop`, `insufficient_data`,
+`error:<type>`, `turnover`, `price`) and every metric measured whatever
+failed — is a row in the run's `universe.csv` (ADR-006), so a symbol
+disappearing from the ranking is a file open, not a re-run at DEBUG.
 
 ### Exit rules (step 7)
 
@@ -331,7 +339,9 @@ A holding is sold when any of these hold:
 - a single-day close-to-close move of `MAX_GAP_PCT` or more in the last 90
   trading days (ADR-025).
 - trailing stop: close is more than `EXIT_MULTIPLE` ATRs below the 40-day
-  rolling maximum close.
+  rolling maximum close. `stop_level` in `rules.py` is that level for the
+  exit and for the two tests of a buy (ADR-046). A fall since the last close
+  sells nothing here: it stops a buy, and the exit waits for the close.
 
 The ATR ceiling is deliberately **not** here. It was chosen to keep a name
 out of a new position, not as a reason to close a working one; before ADR-033
@@ -451,9 +461,11 @@ before the run's IST date, never asks Kite for the run day's candle, and
 drops one that an older cache file still holds. In market hours that candle
 is part of a day, and the same evening Kite has not finished it. The
 backtest reads the same way. Order prices, limits and the portfolio's value
-stay live. The run's date is the date it started on, so a download that
-crosses midnight does not change what the later names are decided on. Do not
-move the window's end back to the run date.
+stay live, and so does one test, of a buy's price against the trailing stop
+at the last close (ADR-046); it can stop a buy and decides nothing else. The
+run's date is the date it started on, so a download that crosses midnight
+does not change what the later names are decided on. Do not move the
+window's end back to the run date.
 
 **Candles are cached per instrument token in `CACHE_DIR/<token>.csv`.**
 `CandleStore.get` (`candles.py`) fetches incrementally and, on every update, re-downloads a
@@ -557,9 +569,14 @@ the best bid or ask from a `quote()` depth call. `series_of` and
 `base_symbol` do the parsing; both are unit tested. A limit BUY is not sent
 when the ask sits more than `MAX_ENTRY_SLIPPAGE_PCT` above the last price or
 the book is empty; a SELL is never held back, because an exit that does not
-go out leaves the risk on (ADR-034). The reason an intent was not sent is on
+go out leaves the risk on (ADR-034). A BUY of either type is not sent when
+the price it would go out at, the last price or the best ask, is below the
+name's trailing stop at the last close, or when the name has none (ADR-046).
+`sendable` asks this before the cash, of every buy a step makes, with no
+further call to the broker, and a replay asks it of the date's fill price.
+The reason an intent was not sent is on
 `portfolio.refusals` and in the tables as `SKIP:spread`, `SKIP:empty_book`,
-`SKIP:no_price`, `SKIP:no_cash`.
+`SKIP:no_price`, `SKIP:below_stop`, `SKIP:no_stop`, `SKIP:no_cash`.
 
 **All scheduling is IST.** The weekday check and the rebalance cadence use
 `ist_now()`, the candle window ends the day before the run's IST date
@@ -908,6 +925,7 @@ full at that date's open, or is refused:
 | --- | --- |
 | `locked` | the day had one price, above the previous close for a buy or below it for a sell |
 | `no_price` | the name has no candle that day; a holding keeps its last close in the mark |
+| `below_stop`, `no_stop` | a buy whose price is below the name's trailing stop at the last close, or of a name that has none (ADR-046) |
 | `no_cash` | the cash does not cover the buy once its slippage is counted |
 
 A refused order is a row of `refusals.csv`. The holding or the cash stays,
@@ -1199,6 +1217,7 @@ ADR-019's broker-confirmed fills.
 ## 8. Glossary
 
 - **ATR** Average True Range, here a simple 20-day mean of the true range. Used for sizing and the trailing stop.
+- **Trailing stop** `EXIT_MULTIPLE` (5) ATRs below the highest close of 40 days, both read through the last close. A holding that closes below it is sold; nothing is bought below it (ADR-046).
 - **MA** Simple moving average: the mean of the last N closes (ADR-024; EMAs until then).
 - **Resize cadence** `RESIZE_AFTER_DAYS`, twelve by default, or more days since `last_resize_date` in `runs/strategy_state.json`; 0 is off (ADR-043).
 - **Trim** Selling a holding above `TRIM_ABOVE_WEIGHT` of equity down to `MAX_WEIGHT` of it, on any run (ADR-043). Off by default.
