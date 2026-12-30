@@ -376,8 +376,9 @@ rebalance it has no date to keep it from going twice, so it leaves a holding
 where a sale may have gone out without being booked: an earlier live run of
 the day left an order that may have filled, of any stock
 (`SKIP:orders_today`), or the comparison with the broker did not bear out
-the ledger's count (`SKIP:unconfirmed`). Do not soften those two: a run that
-dies between a fill and its booking would sell the same shares again. A
+the ledger's count, or the instrument list no longer names the holding
+(`SKIP:unconfirmed`). Do not soften those two: a run that dies between a
+fill and its booking would sell the same shares again. A
 holding sold or tried today is left too (`SKIP:sold_today`,
 `SKIP:sale_tried`). With `RECONCILE=off` a sale never booked can still be
 repeated on a later day.

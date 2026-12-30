@@ -47,7 +47,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-040](ADR-040-book-the-broker-charge-schedule.md) | Book the broker's charge schedule, not a flat fee | Accepted | 2026-12-24 |
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that survives holidays and refuses stale or incomplete data | Implemented | 2026-12-24 |
 | [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md) | Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved | Superseded | 2026-12-24 |
-| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Accepted | 2026-12-24 |
+| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Implemented | 2026-12-24 |
 | [ADR-044](ADR-044-a-most-traded-universe-mode.md) | A most-traded universe mode | Superseded | 2026-12-24 |
 | [ADR-045](ADR-045-separate-cut-offs-for-entry-and-for-holding.md) | Separate cut-offs for entry and for holding | Proposed | 2026-12-24 |
 | [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Proposed | 2026-12-24 |

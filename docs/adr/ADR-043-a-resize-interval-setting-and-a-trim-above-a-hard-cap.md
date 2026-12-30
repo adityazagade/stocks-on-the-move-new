@@ -1,6 +1,6 @@
 # ADR-043: A resize interval that can be switched off, and a trim above a hard cap
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -376,3 +376,48 @@ A tolerance band: act when a holding is 25% or 50% off.
   review this ADR, for the two of us to agree on it, and for it to be
   accepted once the reviewer said so. The reviewer accepted the third
   revision as it stood. ADR-027 is marked Superseded in the same commit.
+- 2026-12-30: Built, reviewed and Implemented, as the plan has it: the
+  interval, the trim and the documents, one commit each, and a fourth
+  with the reviewer's four corrections. Two of them were unwanted sales.
+  In floats a holding at the line came a hair above it, and a target of
+  100 shares a hair under 100, so the trim now works in exact fractions.
+  And with only the funds read failing, a holding the instrument list no
+  longer names passed as confirmed. The reviewer then approved the code
+  and agreed to this status once the replays below did.
+
+**The validation of step 4**, on the corrected code. The suite of 2,030
+tests passes on Python 3.13 and 3.12, with `uv run ty check` and the
+hooks, and the golden files and the pinned replay are untouched. Of 42
+small wrong changes tried against the new code a test notices 41. The
+other compares the weights as floats instead of the exact values, and no
+amount in whole paise that an account could hold tells the two apart.
+
+At the defaults the new code and the code before it wrote the same files,
+byte for byte, in both pairs:
+
+| Pair | Run dates | Trades | Refusals | Rows of the rankings |
+|---|---|---|---|---|
+| NSE's files, 2016-01-06 to 2026-12-23 | 573 | 5,610 | 48 | 359,926 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | 53 | 223 | 2 | 51,007 |
+
+The equity, the exits, the sizes and the universe tables are the same as
+well. `params.json` differs by the two settings, the new parameter and the
+scratch paths.
+
+With the trim on, the package and the outside engine made the same trades
+in the same order, the same refusals and the same equity to the paisa in
+five one-year replays on Kite's candles, each with `RISK_FACTOR=0.002`:
+
+| Run dates | `RESIZE_AFTER_DAYS` | `TRIM_ABOVE_WEIGHT` | `MAX_WEIGHT` | Trades | Trims |
+|---|---|---|---|---|---|
+| July 2020 to June 2021 | 0 | 0.15 | 0.10 | 262 | 1 |
+| July 2020 to June 2021 | 0 | 0.11 | 0.10 | 265 | 4 |
+| July 2025 to June 2026 | 0 | 0.11 | 0.10 | 170 | 2 |
+| July 2020 to June 2021 | 0 | 0.07 | 0.06 | 275 | 9 |
+| July 2020 to June 2021 | 12 | 0.065 | 0.06 | 693 | 2 |
+
+No trim was refused in them. What the trim leaves alone rests on the
+tests, since a replay has no broker to disagree with.
+
+**Follow-up, by hand:** the owner's `PLAN_ONLY=1` run before either
+setting is changed in `.env`.

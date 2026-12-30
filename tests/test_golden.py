@@ -89,7 +89,7 @@ def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, upda
     account.mkdir()
     for name in ("portfolio_before.csv", "cash_ledger.csv", "trades_ledger.csv"):
         shutil.copy(GOLDEN / name, account / name)  # the run appends to the ledgers; never touch the fixtures
-    # the last rebalance the run finds on record: fourteen days ago in one config, seven in the other (ADR-027)
+    # the last rebalance the run finds on record: fourteen days ago in one config, seven in the other (ADR-043)
     (account / "strategy_state.json").write_text(
         json.dumps({"last_resize_date": meta["configs"][config]["last_resize_date"]}) + "\n"
     )
