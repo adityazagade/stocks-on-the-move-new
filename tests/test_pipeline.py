@@ -904,7 +904,7 @@ def test_prune_keeps_a_holding_it_cannot_price(make_context, caplog):
         "unranked:error:KeyError",  # no instrument, so no snapshot: the cause is the lookup that failed (ADR-025)
         "",
     )
-    assert "GHOST: exit wanted (unranked:error:KeyError) but no price came back" in caplog.text
+    assert "GHOST: exit wanted (unranked:error:KeyError) and not sent (no_price)" in caplog.text
 
 
 def test_resize_leaves_the_quantity_when_the_sell_down_has_no_price(make_context):

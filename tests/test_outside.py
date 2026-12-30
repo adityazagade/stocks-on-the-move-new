@@ -198,7 +198,7 @@ def test_a_record_of_this_account_is_what_the_run_goes_by(make_context, override
     write_record(record_path(ctx), RECORD)
     with caplog.at_level(logging.DEBUG, logger=LOG):
         assert needed(ctx) == OutsideRecord("FAKE01", (ALSO, MINE))
-    assert "Outside holdings on record: 2" in caplog.text
+    assert "There is a record of outside holdings, and it is this account's" in caplog.text
     assert "OWNED" not in caplog.text and "INE999" not in caplog.text and "FAKE01" not in caplog.text
 
 

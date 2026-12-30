@@ -13,6 +13,7 @@ from stocks_on_the_move.charges import charges
 from stocks_on_the_move.context import Fill, RunContext, build_token_cache, filled_qty
 from stocks_on_the_move.execution import book, safe_buy, safe_sell
 from stocks_on_the_move.ledger import init_cash_balance, read_portfolio, write_portfolio
+from stocks_on_the_move.ownership import Ownership
 from stocks_on_the_move.pipeline import prune_portfolio, raise_cash_if_needed, resize_positions, run
 from stocks_on_the_move.rules import RankItem
 from stocks_on_the_move.universe import StaticUniverse
@@ -197,6 +198,7 @@ def test_kites_sentence_on_a_rejected_order_is_in_no_line_and_in_no_file_of_the_
     ]
     live, _ = kite_broker(kite, interval=0.0)  # a real KiteBroker: the one place Kite's answer is read
     ctx = make_context(live, allow_kite_execution=True, artifacts=True, reconcile="off")  # not about the comparison
+    ctx.ownership = Ownership(None, None, {})  # looked at, and there is no record (ADR-053)
     ctx.artifacts.attach_log()
     init_cash_balance(ctx)
     ctx.portfolio.cash = 10_000.0

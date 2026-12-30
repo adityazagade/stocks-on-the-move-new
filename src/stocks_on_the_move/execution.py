@@ -21,6 +21,7 @@ from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Sid
 from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.ledger import record_trade
+from stocks_on_the_move.outside import applies
 from stocks_on_the_move.rules import price_refusal, stop_level
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import NO_MARKET_SERIES, series_of
@@ -171,8 +172,38 @@ def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, O
     return (price, "MARKET") if price > 0 else "no_price"
 
 
+def ownership_refusal(ctx: RunContext, sym: str, side: Side) -> str | None:
+    """Why whose the stock is keeps this order from going, or ``None`` (ADR-053).
+
+    For a holding of the ledger it is a WARNING too, since the kill switch
+    and the sale for a withdrawal have no table. For a stock the ledger does
+    not have it is in the step's table alone. A context whose orders could
+    leave, and that has not looked, sends none.
+    """
+    if ctx.ownership is None:
+        if not applies(ctx.settings):  # a paper run and a replay: nothing of theirs reaches the account
+            return None
+        logger.error("%s: no %s is sent: whose the account's holdings are has not been looked at (ADR-053)", sym, side)
+        return "ownership_unresolved"
+    reason = ctx.ownership.refusal(sym, side, ctx.portfolio.positions)
+    if reason is not None and (side == "SELL" or sym in ctx.portfolio.positions):
+        logger.warning(
+            "%s: no %s is sent (%s): %s",
+            sym,
+            side,
+            reason,
+            "the record of outside holdings has it"
+            if reason == "ownership_conflict"
+            else "it cannot be told whether the record of outside holdings has it",
+        )
+    return reason
+
+
 def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | str:
     """The price and order type the intent would go out at, or the reason it is not sent, logged.
+
+    Whose the stock is comes before its price (ADR-053), so that every step's
+    orders are asked, a kill switch's among them.
 
     A strategy's buy is not sent at a price below the name's trailing stop,
     ``below_stop``, nor for a name that has none, ``no_stop`` (ADR-046): the
@@ -183,6 +214,8 @@ def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | 
     sym, side, qty = intent.symbol, intent.side, intent.quantity
     if qty < strategy_params(ctx).min_shares:
         return "min_shares"
+    if (reason := ownership_refusal(ctx, sym, side)) is not None:
+        return reason
     priced = price_for(ctx, sym, side, qty)
     if isinstance(priced, str):
         if priced == "no_price":
@@ -499,8 +532,10 @@ def outcome_for(ctx: RunContext, intent: TradeIntent, fill: Fill | None) -> str:
     """``outcome``, naming the executor's own reason when nothing was sent (ADR-034).
 
     ``SKIP:no_price``, ``SKIP:no_cash``, ``SKIP:min_shares``, ``SKIP:spread``,
-    ``SKIP:empty_book``, ``SKIP:below_stop``, ``SKIP:no_stop``; ``SKIP:not_placed``
-    only when no reason was recorded.
+    ``SKIP:empty_book``, ``SKIP:below_stop``, ``SKIP:no_stop``, and whose the
+    stock is (ADR-053): ``SKIP:outside_portfolio``, ``SKIP:no_isin``,
+    ``SKIP:ownership_conflict``, ``SKIP:ownership_unresolved``;
+    ``SKIP:not_placed`` only when no reason was recorded.
     """
     if fill is None:
         reason = ctx.portfolio.refusals.get(intent)

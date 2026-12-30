@@ -30,11 +30,11 @@ from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import locked, read_regular, write_atomically
 from stocks_on_the_move.ledger import OUTSIDE_MARK, read_state
 from stocks_on_the_move.settings import Settings
+from stocks_on_the_move.universe import ISIN
 
 logger = logging.getLogger(__name__)
 
 VERSION = 1
-ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
 NAME = re.compile(r"[A-Z0-9&*._-]+")  # a trading symbol as Kite and NSE spell them, upper-cased
 _ENTRY_KEYS = {"isin", "symbol", "nse_symbol", "confirmed"}
 
@@ -154,7 +154,7 @@ def needed(ctx: RunContext) -> OutsideRecord | None:
         if applies(s):
             record = _reliable(Path(s.outside_holdings_file), s.state_file, ctx.broker.account())
             if record is not None:
-                logger.info("Outside holdings on record: %d", len(record.entries))
+                logger.info("There is a record of outside holdings, and it is this account's (ADR-053)")
             return record
         if not s.plan_only:
             _marked(s.state_file)

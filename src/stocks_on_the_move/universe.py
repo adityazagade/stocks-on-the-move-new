@@ -15,6 +15,7 @@ import csv
 import io
 import logging
 import math
+import re
 import time
 import urllib.error
 import urllib.request
@@ -100,6 +101,15 @@ class Listing:
 
     isin: str
     series: str
+
+
+ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
+
+
+def known_isin(text: str) -> str:
+    """``text`` where it has the form of an ISIN; nothing for any other, ``N/A`` or a dash: that is none (ADR-053)."""
+    text = text.strip().upper()
+    return text if ISIN.fullmatch(text) else ""
 
 
 def _cell(value: object) -> str:

@@ -37,6 +37,7 @@ from stocks_on_the_move.broker import BrokerError, Funds, refused
 from stocks_on_the_move.execution import ORDER_COLUMNS, OrderNotRecorded, safe_buy, safe_sell, write_orders
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import init_cash_balance, write_portfolio
+from stocks_on_the_move.ownership import Ownership
 from stocks_on_the_move.pipeline import run
 from stocks_on_the_move.universe import StaticUniverse
 from test_reconcile import DRIFTS, LISTED, LOG, NIFTY, A, bull_market, entry, held, read_table, todays_ledger
@@ -734,7 +735,7 @@ def test_a_run_that_crosses_midnight_keeps_the_evidence_of_the_day_it_started_on
         ctx = live_run(make_context, broker, {}, cut_off_pct=0.2, plan_only=True, now=lambda: now)
         ctx.started = started
         init_cash_balance(ctx)
-        return reconcile.report(ctx, reconcile.read_account(ctx), ctx.universe)
+        return reconcile.report(ctx, reconcile.read_account(ctx), ctx.universe.listings())
 
     late = EVEN_WEEK_WEDNESDAY.replace(hour=23, minute=59)
     after = late + timedelta(minutes=2)  # the comparison is made on the Thursday
@@ -839,6 +840,7 @@ def live(make_context, broker: FakeBroker | None = None, *, artifacts: bool = Tr
     """A funded live context for one order outside any step: ``ctx.paper`` is false, as ``main`` would have it."""
     broker = FakeBroker(ltp={"NSE:TCS": 100.0}) if broker is None else broker
     ctx = make_context(broker, allow_kite_execution=True, artifacts=artifacts, reconcile="off", **overrides)
+    ctx.ownership = Ownership(None, None, {})  # looked at, and there is no record (ADR-053)
     init_cash_balance(ctx)
     assert ctx.paper is False
     return ctx

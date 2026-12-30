@@ -22,18 +22,23 @@ and decreases go. Each cause is settled here, before the run trades, so a
 run's own exits never hold back its own buys. The causes: a read that
 failed, a cash figure Kite did not give, a cash shortfall beyond
 ``RECONCILE_CASH_TOLERANCE``, a quantity that differs, a holding at the
-broker that the ledger does not have, a holding the instrument list no
-longer names that could not be followed, a trade booked today by an
-earlier run, and an order of an earlier live run today whose row in that
-run's ``orders.csv`` does not say finally that nothing filled.
+broker that neither the ledger nor the record of outside holdings has, a
+holding of the ledger that is on that record or is not known not to be
+(ADR-053), a holding the instrument list no longer names that could not be
+followed, a trade booked today by an earlier run, and an order of an
+earlier live run today whose row in that run's ``orders.csv`` does not say
+finally that nothing filled.
 
 What may be written of the broker's answers is what CLAUDE.md rule 9
 allows and nothing else: the broker's quantity for a holding the ledger
 has and the exchange Kite reports it under, the count of those holdings
 with shares in the T+1 quantity, the count of holdings the ledger does not
-have, and the equity segment's funds figures. A holding the ledger does not
-have is counted, and never named, counted in shares or valued. An error is
-logged by its type alone: its message may quote Kite's answer.
+have, the count of those the record of outside holdings has and of its
+entries that are gone, and the equity segment's funds figures. A holding the
+ledger does not have is counted, and never named, counted in shares or
+valued. One the ledger has that may be the owner's is named, without the
+broker's quantity. An error is logged by its type alone: its message may
+quote Kite's answer.
 
 A holding the instrument list no longer names is followed to the one
 symbol the list has for its base symbol, on the evidence of the broker's
@@ -52,6 +57,7 @@ comparison, so that looking changes no decision.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -59,7 +65,7 @@ import logging
 import os
 import stat
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -70,7 +76,7 @@ from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import read_booked_today
 from stocks_on_the_move.settings import Settings
-from stocks_on_the_move.universe import Listing, UniverseSource, base_symbol, series_of
+from stocks_on_the_move.universe import Listing, UniverseSource, base_symbol, known_isin, series_of
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +98,11 @@ NOTHING_FILLED = frozenset({"REFUSED", "REJECTED", "CANCELLED"})
 # Never set anywhere else.
 FOLLOWS_MOVED_HOLDINGS = True
 
-Verdict = Literal["match", "fewer", "more", "absent", "traded_today"]
+Verdict = Literal["match", "fewer", "more", "absent", "traded_today", "conflict", "unresolved"]
+
+# The verdict of a holding that is on record as the owner's, or is not known not to be, by the reason no order is
+# sent for it (ADR-053). The graver first, for holdings that are counted together
+CLAIMS: dict[str, Verdict] = {"ownership_conflict": "conflict", "ownership_unresolved": "unresolved"}
 
 # Why a holding the instrument list no longer names was not followed
 Unresolved = Literal[
@@ -135,6 +145,9 @@ class Row:
     keeps its own ``ledger_qty``, and they share the broker's quantity and
     the verdict of the two sums. ``counted`` is the ledger's side of that
     sum, for the log line; the table has the six columns before it.
+    ``conflict`` and ``unresolved`` say that the shares at the broker may be
+    the owner's (ADR-053). They have no quantity of the broker's, and nor
+    does any holding that is counted with them.
     """
 
     symbol: str
@@ -158,11 +171,13 @@ class Row:
 
 @dataclass(frozen=True)
 class Comparison:
-    """The ledger's holdings, each with its verdict, and the three counts that are not in the rows."""
+    """The ledger's holdings, each with its verdict, and the counts that are not in the rows."""
 
     rows: tuple[Row, ...]
     with_t1: int  # holdings compared whose rows at the broker had shares in the T+1 quantity
-    broker_only: int  # rows of the broker's, with shares, that no holding of the ledger matched
+    broker_only: int  # rows of the broker's, with shares, that neither a holding of the ledger nor the record matched
+    outside: int = 0  # and those the record has: what the owner said is not the strategy's (ADR-053)
+    outside_gone: int | None = 0  # the entries of the record in no row; ``None`` where a row without an ISIN may be one
 
     @property
     def traded_today(self) -> list[Row]:
@@ -170,7 +185,7 @@ class Comparison:
 
     @property
     def compared(self) -> list[Row]:
-        return [row for row in self.rows if row.verdict != "traded_today"]
+        return [row for row in self.rows if row.verdict in ("match", "fewer", "more", "absent")]
 
     @property
     def differing(self) -> list[Row]:
@@ -291,6 +306,9 @@ def compare(
     holdings: Sequence[Holding],
     listings: Mapping[str, Listing],
     booked: Mapping[str, Collection[str]] | None = None,
+    *,
+    recorded: Collection[str] = (),
+    claims: Mapping[str, str] | None = None,
 ) -> Comparison:
     """Set the ledger's holdings against the broker's rows.
 
@@ -309,6 +327,13 @@ def compare(
     for, are set aside, so that they are not counted among the rows the
     ledger does not have. A purchase alone sets nothing aside: shares at
     the broker that the portfolio file does not have are counted.
+
+    ``recorded`` is the ISINs on record as not the strategy's (ADR-053): a
+    row with one of them that no holding of the ledger matched is counted as
+    ``outside`` and not as one the ledger does not have. A row without an
+    ISIN is never that. ``claims`` gives, for a holding of the ledger that
+    no order is sent for because it may be the owner's, the reason: it is
+    not compared, traded today or not, and nor is one counted with it.
 
     The result does not depend on the order of the rows or of the positions.
     """
@@ -348,7 +373,11 @@ def compare(
         ledger_qty = sum(held[symbol] for symbol in symbols)
         broker_qty = sum(row.owned for row in theirs) if theirs else None
         verdict: Verdict
-        if key in traded_keys:
+        claimed = {(claims or {}).get(symbol) for symbol in symbols}
+        claim = next((verdict for reason, verdict in CLAIMS.items() if reason in claimed), None)
+        if claim is not None:
+            verdict, broker_qty = claim, None
+        elif key in traded_keys:
             verdict = "traded_today"
         elif broker_qty is None:
             verdict = "absent"
@@ -356,7 +385,7 @@ def compare(
             verdict = "match"
         else:
             verdict = "fewer" if broker_qty < ledger_qty else "more"
-        if verdict != "traded_today" and any(row.t1_quantity > 0 for row in theirs):
+        if verdict != "traded_today" and claim is None and any(row.t1_quantity > 0 for row in theirs):
             with_t1 += len(symbols)
         exchange = "|".join(sorted({row.exchange for row in theirs if row.exchange}))
         rows.extend(
@@ -365,8 +394,36 @@ def compare(
         )
 
     # a row without a share is no holding; one with shares that nothing matched is one the ledger does not have
-    broker_only = sum(1 for i, row in enumerate(holdings) if i not in taken and row.owned > 0)
-    return Comparison(tuple(sorted(rows, key=lambda row: row.symbol)), with_t1, broker_only)
+    left = [row for i, row in enumerate(holdings) if i not in taken and row.owned > 0]
+    gone = len(set(recorded) - {row.isin for row in holdings})
+    outside = sum(1 for row in left if row.isin and row.isin in recorded)
+    return Comparison(
+        tuple(sorted(rows, key=lambda row: row.symbol)),
+        with_t1,
+        broker_only=len(left) - outside,
+        outside=outside,
+        outside_gone=None if gone and any(not row.isin for row in holdings) else gone,
+    )
+
+
+def read_holdings(ctx: RunContext) -> tuple[Holding, ...]:
+    """The broker's rows, each with its ISIN or with none: one that has not the form of an ISIN tells nothing."""
+    return tuple(replace(row, isin=known_isin(row.isin)) for row in ctx.broker.holdings())
+
+
+def read_listings(source: UniverseSource, *, fetch: bool = False) -> dict[str, Listing] | None:
+    """What NSE's list says of each symbol, with an ISIN or with none; ``None``, and an ERROR, where it is not read.
+
+    ``fetch`` asks for the list first, for a kill switch, which has read none.
+    """
+    try:
+        if fetch:
+            source.symbols()  # or its last-good copy, when NSE gives no answer
+        said = source.listings()
+        return {symbol: replace(listing, isin=known_isin(listing.isin)) for symbol, listing in said.items()}
+    except Exception as exc:
+        logger.error("NSE's list could not be read for the holdings' ISINs (%s)", type(exc).__name__)
+        return None
 
 
 def read_account(ctx: RunContext) -> Account | None:
@@ -385,7 +442,7 @@ def read_account(ctx: RunContext) -> Account | None:
     funds: Funds | None = None
     failed: list[str] = []
     try:
-        holdings = tuple(ctx.broker.holdings())
+        holdings = read_holdings(ctx)
     except Exception as exc:
         failed.append("holdings")
         logger.error("RECONCILE: the account's holdings could not be read (%s): not compared", type(exc).__name__)
@@ -489,12 +546,13 @@ def unsettled_orders(ctx: RunContext, day: date) -> int:
     return count
 
 
-def report(ctx: RunContext, account: Account | None, source: UniverseSource | None) -> tuple[str, ...]:
+def report(ctx: RunContext, account: Account | None, listings: Mapping[str, Listing] | None) -> tuple[str, ...]:
     """Compare and report: the table, the ``run.json`` entry and the log lines. Raises nothing.
 
-    ``source`` is where step 4's list came from, whose ISINs the holdings
-    take; ``None`` for a kill-switch run, which has read no list and
-    matches by trading symbol alone.
+    ``listings`` is what step 4's list said of each symbol, whose ISINs the
+    holdings take. ``None`` for a kill-switch run, which has read no list
+    and matches by trading symbol alone; for any other run it says that the
+    list could not be read, and the comparison is one that could not be made.
 
     Returns the causes that hold back this run's buys and top-ups: none
     unless the run compares under ``RECONCILE=block_buys`` and found one. A
@@ -504,18 +562,24 @@ def report(ctx: RunContext, account: Account | None, source: UniverseSource | No
         return ()
     s = ctx.settings
     try:
+        if listings is None and not s.kill_switch:
+            raise LookupError("no list to compare by")
         # a kill-switch run has no list to go by, so it follows nothing
-        follows = FOLLOWS_MOVED_HOLDINGS and source is not None
-        causes = _report(ctx, account, source.listings() if source is not None else {}, follows=follows)
+        causes = _report(ctx, account, listings or {}, follows=FOLLOWS_MOVED_HOLDINGS and listings is not None)
     except Exception as exc:
         logger.error("RECONCILE: the comparison could not be made (%s); the run goes on", type(exc).__name__)
         causes = ["read_failed"]
+        claims: dict[str, str] = {}
+        with contextlib.suppress(Exception):  # what is known without the comparison is said without it (ADR-053)
+            claims = _claims(ctx, ctx.portfolio.positions)
+            causes += _say_claims(claims)
         ctx.portfolio.unconfirmed = {symbol.upper() for symbol in ctx.portfolio.positions}
         ctx.artifacts.record(
             reconcile={
                 "mode": s.reconcile,
                 "status": "failed",
                 "failed": [*account.failed, "comparison"],
+                "holdings_claimed": len(claims),
                 "buys_held_back": blocks(s),
                 "causes": causes,
             }
@@ -528,6 +592,30 @@ def report(ctx: RunContext, account: Account | None, source: UniverseSource | No
         ", ".join(causes),
     )
     return tuple(causes)
+
+
+def _claims(ctx: RunContext, positions: Collection[str]) -> dict[str, str]:
+    """The holdings no order is sent for because they may be the owner's, each with the reason (ADR-053)."""
+    return {} if ctx.ownership is None else dict(ctx.ownership.claims(positions))
+
+
+def _say_claims(claims: Mapping[str, str]) -> list[str]:
+    """One WARNING for each such holding; the causes they are. They need no answer to the holdings read."""
+    for symbol, reason in sorted(claims.items()):
+        logger.warning(
+            "RECONCILE %s: %s: it is not compared, and no order is sent for it",
+            symbol,
+            "the ledger has it and so has the record of outside holdings"
+            if reason == "ownership_conflict"
+            else "it cannot be told whether the record of outside holdings has it",
+        )
+    return [reason for reason in CLAIMS if reason in claims.values()]
+
+
+def _claimed_rows(positions: Mapping[str, int], claims: Mapping[str, str]) -> tuple[Row, ...]:
+    """The rows of those holdings alone, for a run whose holdings read gave no answer."""
+    held = {symbol.upper(): qty for symbol, qty in positions.items()}
+    return tuple(Row(symbol, held[symbol], None, "", "", CLAIMS[reason]) for symbol, reason in sorted(claims.items()))
 
 
 def _difference(figure: float | None, ledger_cash: float) -> float | None:
@@ -622,6 +710,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     # holdings: one row for each of the ledger's, and counts for the rest
     counts: dict[str, int | None] = dict.fromkeys(
         ("holdings_compared", "holdings_with_t1", "holdings_differ", "holdings_traded_today", "broker_only")
+        + ("holdings_claimed", "outside", "outside_gone")
     )
     # "today" is the date the run started on, taken once: a run that crosses midnight keeps its day's evidence
     day = (ctx.started or ctx.now()).date()
@@ -633,25 +722,27 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     result: Comparison | None = None
     # what the trim leaves alone (ADR-043): every holding, unless the rows say more of it
     unconfirmed = {symbol.upper() for symbol in pf.positions}
+    # After the reads, both of them, and before the quantities are compared. A run whose funds could not be read has
+    # the rows and follows nothing all the same: it is a run whose read failed
+    if follows and account.holdings is not None and not account.failed:
+        moves, unresolved = follow(pf.positions, ctx.broker.instruments("NSE"), listings, account.holdings)
+        for symbol, reason in unresolved.items():
+            logger.warning(
+                "RECONCILE %s: the instrument list no longer names it, and it is not followed (%s): "
+                "it is left as it is",
+                symbol,
+                reason,
+            )
+        followed = {
+            "moved": [{"from": move.gone, "to": move.to, "quantity": move.quantity} for move in moves],
+            "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
+        }
+        warned = warned or bool(moves or unresolved)
+        positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
+    claims = _claims(ctx, positions)  # asked with the symbols the orders will go out under
     if account.holdings is not None:
-        # After the reads, both of them, and before the quantities are compared. A run whose funds could
-        # not be read has the rows and follows nothing all the same: it is a run whose read failed
-        if follows and not account.failed:
-            moves, unresolved = follow(pf.positions, ctx.broker.instruments("NSE"), listings, account.holdings)
-            for symbol, reason in unresolved.items():
-                logger.warning(
-                    "RECONCILE %s: the instrument list no longer names it, and it is not followed (%s): "
-                    "it is left as it is",
-                    symbol,
-                    reason,
-                )
-            followed = {
-                "moved": [{"from": move.gone, "to": move.to, "quantity": move.quantity} for move in moves],
-                "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
-            }
-            warned = warned or bool(moves or unresolved)
-            positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
-        result = compare(positions, account.holdings, listings, booked)
+        recorded = [entry.isin for entry in ctx.outside.entries] if ctx.outside is not None else []
+        result = compare(positions, account.holdings, listings, booked, recorded=recorded, claims=claims)
         unconfirmed = {row.symbol for row in result.rows if row.verdict not in ("match", "more")}
         # and one the instrument list no longer names, whatever its row says: not followed, or, with the funds
         # not read, never looked at. The names carried above are the list's own
@@ -662,6 +753,8 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             holdings_differ=len(result.differing),
             holdings_traded_today=len(result.traded_today),
             broker_only=result.broker_only,
+            outside=result.outside,
+            outside_gone=result.outside_gone,
         )
         not_compared = [row.symbol for row in result.traded_today]
         for row in result.differing:
@@ -682,8 +775,25 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             warned = True
             causes.append("broker_only")
             logger.warning("RECONCILE: the broker has %d holding(s) the ledger does not have", result.broker_only)
-        if followed.get("unresolved"):
-            causes.append("unresolved")
+        if result.outside:
+            logger.info("RECONCILE: %d holding(s) of the account are on record as the owner's own", result.outside)
+        if result.outside_gone is None:
+            logger.info(
+                "RECONCILE: it cannot be told whether every holding on record as the owner's own is still in the "
+                "account: a row of the broker's has no ISIN"
+            )
+        elif result.outside_gone:
+            logger.info(
+                "RECONCILE: %d holding(s) on record as the owner's own are no longer in the account: "
+                "stocks-on-the-move-outside offers to take them off it",
+                result.outside_gone,
+            )
+    # whatever became of the holdings read: a holding in conflict by the record and the list alone is one all the same
+    counts["holdings_claimed"] = len(claims)
+    warned = warned or bool(claims)
+    causes += _say_claims(claims)
+    if followed.get("unresolved"):
+        causes.append("unresolved")
 
     # the day: what an earlier run booked or sent today is not in the holdings until the next trading day
     if booked:
@@ -717,8 +827,9 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     # A comparison that fails on the way leaves no table that names a move the run did not make
     ctx.artifacts.record(reconcile=entry)
     pf.unconfirmed = unconfirmed
-    if result is not None:
-        ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
+    rows = result.rows if result is not None else _claimed_rows(positions, claims)
+    if result is not None or rows:
+        ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in rows])
     _carry(ctx, moves)
     if not warned:
         logger.info(

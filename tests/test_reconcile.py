@@ -335,6 +335,9 @@ def test_a_plan_of_a_live_run_reads_the_account_once_and_reports_that_it_agrees(
         "holdings_differ": 0,
         "holdings_traded_today": 0,
         "broker_only": 0,
+        "holdings_claimed": 0,
+        "outside": 0,  # there is no record of outside holdings, and nothing is taken for the owner's (ADR-053)
+        "outside_gone": 0,
         "moved": [],  # the lookup was made, and every holding is in the instrument list
         "unresolved": [],
         "traded_today": 0,
@@ -564,6 +567,7 @@ def test_a_comparison_that_breaks_is_an_error_and_the_kill_switch_still_sells(ma
         "mode": "warn",
         "status": "failed",
         "failed": ["comparison"],
+        "holdings_claimed": 0,
         "buys_held_back": False,
         "causes": ["read_failed"],
     }
@@ -685,7 +689,7 @@ def test_the_report_leaves_the_runs_record_of_the_days_trades_untaken(make_conte
     ctx.portfolio.positions = {"AAA": 10}
     todays_ledger(ctx, ("BUY", "AAA", 10))
 
-    reconcile.report(ctx, reconcile.read_account(ctx), None)
+    reconcile.report(ctx, reconcile.read_account(ctx), {})
 
     assert entry(ctx)["holdings_traded_today"] == 1  # it read the day's trades
     assert ctx.portfolio.booked_today is None  # and left the run's own record for the step that first asks
@@ -727,7 +731,7 @@ def test_no_name_quantity_or_isin_outside_the_ledger_reaches_a_log_or_a_file(mak
 def test_the_step_is_wired_into_the_run_before_the_kill_switch_and_after_the_list(make_context, monkeypatch):
     seen: list[tuple[str, object]] = []
     monkeypatch.setattr(pipeline, "read_account", lambda ctx: seen.append(("read", None)) or "the account")
-    monkeypatch.setattr(pipeline, "report_account", lambda ctx, account, source: seen.append((account, source)))
+    monkeypatch.setattr(pipeline, "report_account", lambda ctx, account, listings: seen.append((account, listings)))
     monkeypatch.setattr(pipeline, "liquidate_all", lambda ctx: seen.append(("liquidate", None)))
 
     killed = make_context(FakeBroker(), kill_switch=True)
@@ -738,4 +742,4 @@ def test_the_step_is_wired_into_the_run_before_the_kill_switch_and_after_the_lis
     ctx = make_context(bull_market(DRIFTS), cut_off_pct=0.5)
     ctx.universe = StaticUniverse(DRIFTS, LISTED)
     run(ctx)
-    assert seen == [("read", None), ("the account", ctx.universe)]  # once each, with the list's own source
+    assert seen == [("read", None), ("the account", LISTED)]  # once each, with what the list said

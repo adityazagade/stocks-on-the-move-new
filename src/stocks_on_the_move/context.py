@@ -26,6 +26,7 @@ from stocks_on_the_move.settings import Settings
 if TYPE_CHECKING:
     from stocks_on_the_move.execution import Executor
     from stocks_on_the_move.outside import OutsideRecord
+    from stocks_on_the_move.ownership import Ownership
     from stocks_on_the_move.rules import Unplaced
     from stocks_on_the_move.universe import PriceBands, UniverseSource
 
@@ -177,6 +178,7 @@ class RunContext:
     executor: Executor | None = None
     bands: PriceBands | None = None  # the price bands (ADR-034); None is NSE's list, resolved by the run
     outside: OutsideRecord | None = None  # what the owner said is not the strategy's; None without a record (ADR-053)
+    ownership: Ownership | None = None  # and what the run knows of whose a stock is; None where no order can leave
 
 
 def strategy_params(ctx: RunContext) -> StrategyParams:

@@ -38,6 +38,7 @@ from stocks_on_the_move.execution import (
     live_value,
     ltp_map,
     outcome_for,
+    ownership_refusal,
     price_for,
     quantity_to_raise,
     trade,
@@ -56,8 +57,9 @@ from stocks_on_the_move.ledger import (
 )
 from stocks_on_the_move.outside import beside_the_command
 from stocks_on_the_move.outside import needed as needed_record
+from stocks_on_the_move.ownership import ownership_of
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.reconcile import read_account, unsettled_orders
+from stocks_on_the_move.reconcile import read_account, read_listings, unsettled_orders
 from stocks_on_the_move.reconcile import report as report_account
 from stocks_on_the_move.reporting import (
     CANDIDATE_COLUMNS,
@@ -348,13 +350,14 @@ def prune_portfolio(ctx: RunContext, ranks: list[RankItem]) -> None:
         price: float | None = None
         if d.intent is not None:
             fill = trade(ctx, d.intent, exit=True)  # even a partial exit bars a buy-back this run
+            decision = outcome_for(ctx, d.intent, fill)
             if fill is None:  # nothing was sent, so nothing changes (ADR-017)
                 logger.warning(
-                    "%s: exit wanted (%s) but no price came back; the holding stays",
+                    "%s: exit wanted (%s) and not sent (%s); the holding stays",
                     d.symbol,
                     ";".join(d.check.reasons),
+                    decision.removeprefix("SKIP:"),
                 )
-            decision = outcome_for(ctx, d.intent, fill)
             price = fill.price if fill is not None and fill.filled > 0 else None
         rows.append(
             {
@@ -617,7 +620,8 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     Each sale is sized on the whole sale, at the price its order goes out
     at, with the DP charge counted once where the stock has no sale booked
     that date (ADR-040). A holding the sale of which would bring in nothing
-    after its charges is passed over.
+    after its charges is passed over, and so is one that may be the owner's
+    own, with a WARNING (ADR-053).
     """
     pf = ctx.portfolio
     if pf.cash >= 0:
@@ -638,6 +642,8 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
         if need <= 0:
             break
         qty = pf.positions[sym]
+        if ownership_refusal(ctx, sym, "SELL") is not None:  # asked before it is priced (ADR-053)
+            continue
         # the price the order goes out at: the best bid in a series without market orders (ADR-034, ADR-040)
         priced = price_for(ctx, sym, "SELL", qty)
         if isinstance(priced, str) or priced[0] <= 0:
@@ -815,12 +821,14 @@ def _run(ctx: RunContext) -> None:
 
     # 3.5) KILL SWITCH – liquidate everything and exit
     if s.kill_switch:
-        # no list is read on this path: by trading symbol alone. A kill switch buys nothing, so nothing is held back
+        # Whose each holding is, first (ADR-053): the one question here that may read NSE's list. The comparison
+        # reads none on this path and goes by trading symbol alone. A kill switch buys nothing, so nothing is held back
+        ctx.ownership = ownership_of(ctx, account, None)
         report_account(ctx, account, None)
         liquidate_all(ctx)
         _write_snapshot(ctx)
         logger.warning("KILL SWITCH run finished. Final cash: %.2f", pf.cash)
-        _finish(ctx, "completed", equity_after=pf.cash)
+        _finish(ctx, "completed", equity_after=pf.cash + live_value(ctx))  # what could not be sold is still held
         return
 
     # 4) The symbols the strategy may hold (NSE archives unless the context says otherwise)
@@ -828,10 +836,14 @@ def _run(ctx: RunContext) -> None:
     symbols = source.symbols()
     logger.info("Universe symbols loaded: %d", len(symbols))
     art.record(universe_size=len(symbols))
+    # Whose each stock in the account is, for every order from here on (ADR-053). What the list said of each symbol
+    # is taken once: this and the comparison go by the same
+    listings = read_listings(source)
+    ctx.ownership = ownership_of(ctx, account, listings)
     # The comparison, as soon as the list is read: its ISINs say which of the broker's rows is a holding's (ADR-042).
     # What it returns holds back this run's buys and top-ups, and nothing else: every cause is settled here,
     # before the run trades
-    held_back = report_account(ctx, account, source)
+    held_back = report_account(ctx, account, listings)
     if not symbols:
         logger.error("Empty universe – aborting run to avoid accidental actions")
         _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)
