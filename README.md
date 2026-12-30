@@ -54,6 +54,7 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 | `ALLOW_KITE_EXECUTION=0` | Paper mode: runs the whole pipeline and writes ledgers, sends no orders |
 | `KILL_SWITCH=1` | Liquidate everything and exit, ignoring the weekday guard |
 | `RESIZE_AFTER_DAYS=<days>` | Days between position-size rebalances; 0 switches the rebalance off (ADR-043) |
+| `TRIM_ABOVE_WEIGHT=<fraction>` | On every run, sell a holding above this fraction of equity down to `MAX_WEIGHT`; off by default (ADR-043) |
 | `FORCE_RESIZE=1` | Rebalance position sizes on this run, whatever `RESIZE_AFTER_DAYS` says |
 | `ENV_CASHFLOW=<amount>` | Record a deposit (+) or withdrawal (-) before trading |
 | `KITE_FORGET_SESSION=1` | Discard the cached Kite session and log in afresh |

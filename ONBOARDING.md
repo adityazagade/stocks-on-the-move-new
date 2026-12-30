@@ -17,8 +17,10 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    narrows either to its 500 most traded names by rupees (ADR-052),
 3. sells holdings that fell out of the top of the ranking, dropped below their
    100-day moving average, or hit a trailing stop,
-4. every second week (twelve or more days since the last time), resizes what
-   is left toward an ATR-based risk target,
+4. every second week (`RESIZE_AFTER_DAYS`, twelve or more days since the
+   last time; 0 switches it off), resizes what is left toward an ATR-based
+   risk target; and where `TRIM_ABOVE_WEIGHT` asks for it, on every run,
+   sells down a holding that has become too much of the account (ADR-043),
 5. if bullish and there is cash, buys down the ranking until it runs out of
    cash or slots.
 
@@ -211,7 +213,8 @@ behind each step.
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one twelve or more days ago (ADR-027), or `FORCE_RESIZE=1`; writes the date back. An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; writes the date back. With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease always goes (ADR-034). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9.5 | Trim | `trim_positions` | Only with `TRIM_ABOVE_WEIGHT` set between 0 and 1. A holding worth more than that fraction of equity is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `safe_buy` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
@@ -346,7 +349,7 @@ row in `exits.csv`: a position changes only when a trade was placed, in
 every path (ADR-017). If the ranking is empty the prune step is skipped
 entirely, as a guard against liquidating everything on a bad data day.
 
-### Sizing (steps 9 and 11)
+### Sizing (steps 9, 9.5 and 11)
 
 `target_shares` = `account_equity * RISK_FACTOR / ATR`, capped so no
 position exceeds `MAX_WEIGHT` of equity. Equity is cash plus mark-to-market
@@ -355,6 +358,29 @@ value and is recomputed after every buy. When the cash covers less than
 is passed over with `SKIP:below_min_fraction` and the next candidate is tried;
 above it, the code buys as many shares as the cash covers (ADR-026). `1` is
 the book's rule, full positions only; `0` buys any fragment.
+
+**What limits a holding after it is bought** is one of two rules (ADR-043).
+The size rebalance moves every holding back to its target when the last one
+is `RESIZE_AFTER_DAYS` old. The trim, off by default, looks on every run for
+a holding above `TRIM_ABOVE_WEIGHT` of equity and sells it down to
+`MAX_WEIGHT`. The line must be above `MAX_WEIGHT`. With the rebalance off
+and no trim the run refuses to start; `TRIM_ABOVE_WEIGHT=1` is how you say
+that you want no limit. Changing either one changes what the next run
+trades: read a `PLAN_ONLY=1` run first.
+
+The trim sells on a valuation, so it is careful with it. One batch of quotes
+gives every weight; a holding with no quote counts at its last close and is
+not sold. When a holding has neither, or the equity is not above nought,
+nothing is trimmed (`SKIP:unvalued`, `SKIP:no_equity`). Unlike the
+rebalance it has no date to keep it from going twice, so it leaves a holding
+where a sale may have gone out without being booked: an earlier live run of
+the day left an order that may have filled, of any stock
+(`SKIP:orders_today`), or the comparison with the broker did not bear out
+the ledger's count (`SKIP:unconfirmed`). Do not soften those two: a run that
+dies between a fill and its booking would sell the same shares again. A
+holding sold or tried today is left too (`SKIP:sold_today`,
+`SKIP:sale_tried`). With `RECONCILE=off` a sale never booked can still be
+repeated on a later day.
 
 ## 4. Design decisions you should not undo
 
@@ -680,12 +706,12 @@ later day** (ADR-039). Four things hold it together:
 | `runs/next_portfolio.csv` | step 12 | you | Copy over `current_portfolio.csv`, by hand or from the console's Promote page (ADR-031); it already holds the fills the broker confirmed (ADR-019) |
 | `runs/cash_ledger.csv` | you, or `ENV_CASHFLOW` | step 2 | `date,amount,note` |
 | `runs/trades_ledger.csv` | every confirmed fill | step 2 | Append-only; filled quantity and the broker's average price (ADR-019) |
-| `runs/strategy_state.json` | step 9, when a rebalance was performed | step 9 | `last_resize_date`; git-ignored like the ledgers, written by the run only, never by hand (ADR-027) |
+| `runs/strategy_state.json` | step 9, when a rebalance was performed | step 9 | `last_resize_date`; git-ignored like the ledgers, written by the run only, never by hand (ADR-043) |
 | `.cache_candles/<token>.csv` | `CandleStore` | `CandleStore` | `date,open,high,low,close,volume`, never a row for the day it was written (ADR-037); git-ignored, safe to delete |
 | `.cache_candles/checked-<date>.txt` | `CandleStore`, after each file it has checked against Kite | `CandleStore`, on the same IST date | One token a line: the files already checked that date, served without a request (ADR-037); git-ignored, safe to delete, which makes the next run download again |
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
 | `.cache_candles/price-bands.csv` | `NsePriceBands`, on every successful fetch, plan runs included | `NsePriceBands`, when NSE is unreachable | The last-good price-band list, dated with the file's own date on its first line (ADR-034); git-ignored, safe to delete |
-| `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019), and `reconcile.csv` where the run compares (ADR-042); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
+| `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019), `reconcile.csv` where the run compares (ADR-042) and `trims.csv` where it trims (ADR-043); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
 | `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A replay of a store adds `events.csv`, what a holding received or was left with at a corporate action, and `closures.csv`, the holdings written down and written off (ADR-039). A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
 | `.cache_nse/prices/`, `.cache_nse/bundles/` | `nse_history fetch` | `nse_history build` | NSE's daily price files and PR bundles, each zip kept whole as the archive served it (ADR-039). Beside them `fetch_log.csv`, what the archive answered for each file, and `symbol-changes.csv`, NSE's list of renames. `NSE_FILES_DIR`; git-ignored, about 2 GB, safe to delete at the price of fetching again |
 | `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
@@ -1173,7 +1199,8 @@ ADR-019's broker-confirmed fills.
 
 - **ATR** Average True Range, here a simple 20-day mean of the true range. Used for sizing and the trailing stop.
 - **MA** Simple moving average: the mean of the last N closes (ADR-024; EMAs until then).
-- **Resize cadence** twelve or more days since `last_resize_date` in `runs/strategy_state.json` (ADR-027).
+- **Resize cadence** `RESIZE_AFTER_DAYS`, twelve by default, or more days since `last_resize_date` in `runs/strategy_state.json`; 0 is off (ADR-043).
+- **Trim** Selling a holding above `TRIM_ABOVE_WEIGHT` of equity down to `MAX_WEIGHT` of it, on any run (ADR-043). Off by default.
 - **LTP** Last traded price, from Kite's batched `ltp()` endpoint.
 - **Series** The NSE suffix on a tradingsymbol (`-BE`, `-BZ`). `EQ` is the normal rolling-settlement series and has no suffix.
 - **tradingsymbol / instrument_token** Kite's human-readable name and numeric id for an instrument. Candles are keyed by token, orders by tradingsymbol.
