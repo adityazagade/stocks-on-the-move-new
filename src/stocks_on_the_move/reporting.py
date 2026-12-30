@@ -65,6 +65,10 @@ EXIT_COLUMNS = [
 SIZING_COLUMNS = ["symbol", "qty", "price", "atr", "risk_qty", "cap_qty", "target_qty", "delta", "action"]
 
 
+# every holding on a run that trims (ADR-043): `price` is the one the weight was taken at
+TRIM_COLUMNS = ["symbol", "qty", "price", "weight", "target_qty", "action"]
+
+
 CANDIDATE_COLUMNS = ["rank", "symbol", "pct_rank", "decision", "qty", "target_qty", "est_cost", "cash_after"]
 
 

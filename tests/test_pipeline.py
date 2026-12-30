@@ -256,7 +256,7 @@ def resize_alone(make_context, *, last: date | None, **settings):
 @pytest.mark.parametrize("last", [None, TODAY - timedelta(days=400)], ids=["no state file", "a rebalance long ago"])
 def test_an_interval_of_nought_switches_the_rebalance_off(make_context, caplog, last):
     with caplog.at_level(logging.INFO, logger=LOG):
-        ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=0)
+        ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=0, trim_above_weight=1)
 
     assert ctx.portfolio.positions == {"AAA": 1000} and ctx.portfolio.intents == [] and not changed
     assert (ctx.artifacts.path / "sizing.csv").read_text() == ",".join(SIZING_COLUMNS) + "\n"
@@ -268,11 +268,12 @@ def test_an_interval_of_nought_switches_the_rebalance_off(make_context, caplog, 
 
 @pytest.mark.parametrize("last", [None, TODAY - timedelta(days=1)], ids=["no state file", "a rebalance yesterday"])
 def test_force_resize_makes_one_with_the_rebalance_off_and_a_plan_of_it_writes_no_date(make_context, last):
-    plan, changed, meta = resize_alone(make_context, last=last, resize_after_days=0, force_resize=True, plan_only=True)
+    forced = {"resize_after_days": 0, "trim_above_weight": 1, "force_resize": True}
+    plan, changed, meta = resize_alone(make_context, last=last, plan_only=True, **forced)
     assert plan.portfolio.positions["AAA"] < 1000 and not changed  # the sale is planned, and no date written
     assert (meta["resize_performed"], meta["last_resize_date_after"]) == (True, TODAY.isoformat())
 
-    ctx, changed, meta = resize_alone(make_context, last=last, resize_after_days=0, force_resize=True)
+    ctx, changed, meta = resize_alone(make_context, last=last, **forced)
     assert ctx.portfolio.positions == plan.portfolio.positions and changed and meta["resize_performed"] is True
     assert last_resize_date(load_state(ctx.settings.state_file)) == TODAY
 

@@ -73,11 +73,11 @@ def live_value(ctx: RunContext, *, last_close: bool = False) -> float:
     if last_close:
         for sym in pf:
             if sym not in prices:
-                prices[sym] = _last_close_for(ctx, sym)
+                prices[sym] = last_close_for(ctx, sym)
     return float(sum(pf[s] * prices.get(s, 0.0) for s in pf))
 
 
-def _last_close_for(ctx: RunContext, sym: str) -> float:
+def last_close_for(ctx: RunContext, sym: str) -> float:
     """What a holding without a quote is valued at: its snapshot's last close, or nothing; said once a run."""
     snap = ctx.snapshots.get(sym)
     close = snap.last if snap is not None else math.nan

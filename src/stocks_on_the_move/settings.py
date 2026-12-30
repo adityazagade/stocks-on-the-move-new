@@ -41,6 +41,16 @@ HOLD_RANK_TOO_LOW = (
     "give that count or more, or 0 for one and a half times it"
 )
 
+# and of the limits on a holding after it is bought (ADR-043)
+TRIM_TOO_LOW = (
+    "a line at or under MAX_WEIGHT would sell what the run may buy; "
+    "give a fraction above MAX_WEIGHT, 1 to never trim, or 0 for no trim"
+)
+NOTHING_LIMITS_A_HOLDING = (
+    "RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0 leaves nothing that limits a holding after it is bought; "
+    "set TRIM_ABOVE_WEIGHT above MAX_WEIGHT, or to 1 to say that no limit is wanted"
+)
+
 
 def _state_file(name: str, description: str) -> Any:
     """A state file at the root of RUNS_DIR unless set explicitly (ADR-029); the example shows the default path."""
@@ -176,7 +186,18 @@ class Settings(BaseSettings):
         ge=0,
         description=(
             "Rebalance position sizes when the last rebalance is at least this many days old, or none is on record "
-            "(ADR-043). 0 = never, unless FORCE_RESIZE is set."
+            "(ADR-043). 0 = never, unless FORCE_RESIZE is set; TRIM_ABOVE_WEIGHT must then say what limits a holding."
+        ),
+    )
+    trim_above_weight: float = Field(
+        0,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description=(
+            "On every run, sell a holding worth more than this fraction of equity down to MAX_WEIGHT of it, after the "
+            "size rebalance and before the new buys (ADR-043). Must be above MAX_WEIGHT. 0 = no trim, which "
+            "RESIZE_AFTER_DAYS=0 does not accept; 1 = no trim and no other limit wanted."
         ),
     )
     max_positions: int = Field(25, gt=0, description="Stop opening new positions at this count.")
@@ -359,6 +380,19 @@ class Settings(BaseSettings):
             raise ValueError(HOLD_RANK_TOO_LOW)
         return value
 
+    @field_validator("trim_above_weight")
+    @classmethod
+    def _something_limits_a_holding(cls, value: float, info: ValidationInfo) -> float:
+        """Above the weight a buy is capped at, and not off with the rebalance off as well (ADR-043).
+
+        A weight or an interval that is itself refused is not in ``info.data`` and has its own message.
+        """
+        if 0 < value < 1 and value <= info.data.get("max_weight", 0):
+            raise ValueError(TRIM_TOO_LOW)
+        if value == 0 and info.data.get("resize_after_days") == 0:
+            raise ValueError(NOTHING_LIMITS_A_HOLDING)
+        return value
+
     @field_validator("kite_registered_ips")
     @classmethod
     def _canonical_addresses(cls, value: str) -> str:
@@ -473,6 +507,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "atr_period",
             "max_weight",
             "resize_after_days",
+            "trim_above_weight",
             "max_positions",
             "min_position_fraction",
             "cut_off_pct",

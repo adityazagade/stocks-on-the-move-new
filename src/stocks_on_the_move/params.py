@@ -4,9 +4,9 @@ Two kinds of number meet here. The constants the code fixes: the momentum
 lookbacks and their weights, the regression window, the two moving-average
 periods, trading days in a year, the share floor. And the knobs the operator
 sets through ``Settings`` (ADR-007): the ATR period, the risk factor, the
-weight cap, the rebalance's interval (ADR-043), the ranking cut-off, the stop
-multiple, the ATR and gap filters, the price-band floor (ADR-034), the
-most-traded universe (ADR-044, ADR-052).
+weight cap, the rebalance's interval and the trim's line (ADR-043), the
+ranking cut-off, the stop multiple, the ATR and gap filters, the price-band
+floor (ADR-034), the most-traded universe (ADR-044, ADR-052).
 A rule is a function of a snapshot and one of these, so the live run builds
 one from its settings and a backtest builds variants without touching the
 environment.
@@ -18,7 +18,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from stocks_on_the_move.settings import HOLD_RANK_TOO_LOW, Settings
+from stocks_on_the_move.settings import HOLD_RANK_TOO_LOW, NOTHING_LIMITS_A_HOLDING, TRIM_TOO_LOW, Settings
 
 
 def _setting_default(name: str) -> Any:
@@ -59,6 +59,8 @@ class StrategyParams:
     max_weight: float = _setting_default("max_weight")
     # a size rebalance is due this many days after the last; 0 switches it off (ADR-043)
     resize_after_days: int = _setting_default("resize_after_days")
+    # a holding above this fraction of equity is sold down to max_weight of it; 0 and 1 never trim (ADR-043)
+    trim_above_weight: float = _setting_default("trim_above_weight")
     cut_off_pct: float = _setting_default("cut_off_pct")
     exit_multiple: float = _setting_default("exit_multiple")
     max_atr_pct: float = _setting_default("max_atr_pct")
@@ -76,6 +78,14 @@ class StrategyParams:
             raise ValueError("turnover_lookback is a number of candles, 1 or more")
         if self.resize_after_days < 0:
             raise ValueError("resize_after_days is a number of days, 0 or more")
+        if not 0 < self.max_weight <= 1:  # refuses what is no number as well, which compares with nothing
+            raise ValueError("max_weight is a fraction of equity, above 0 and at most 1")
+        if not 0 <= self.trim_above_weight <= 1:
+            raise ValueError("trim_above_weight is a fraction of equity, from 0 to 1")
+        if 0 < self.trim_above_weight < 1 and self.trim_above_weight <= self.max_weight:
+            raise ValueError(TRIM_TOO_LOW)
+        if self.resize_after_days == 0 and self.trim_above_weight == 0:
+            raise ValueError(NOTHING_LIMITS_A_HOLDING)
         if self.universe_most_traded < 0 or self.universe_hold_rank < 0:
             raise ValueError("universe_most_traded and universe_hold_rank are 0 or more")
         if not (math.isfinite(self.universe_min_price) and self.universe_min_price >= 0):
@@ -91,6 +101,7 @@ class StrategyParams:
             risk_factor=settings.risk_factor,
             max_weight=settings.max_weight,
             resize_after_days=settings.resize_after_days,
+            trim_above_weight=settings.trim_above_weight,
             cut_off_pct=settings.cut_off_pct,
             exit_multiple=settings.exit_multiple,
             max_atr_pct=settings.max_atr_pct,
@@ -101,6 +112,11 @@ class StrategyParams:
             universe_hold_rank=settings.universe_hold_rank,
             universe_min_price=settings.universe_min_price,
         )
+
+    @property
+    def trims(self) -> bool:
+        """Whether a run looks for holdings to trim: 0 is off, and 1 says that no limit is wanted (ADR-043)."""
+        return 0 < self.trim_above_weight < 1
 
     @property
     def hold_rank(self) -> int:

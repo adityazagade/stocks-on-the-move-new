@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.kite_auth import SessionRecord
 from stocks_on_the_move.ledger import append_cashflow
-from stocks_on_the_move.reporting import EXIT_COLUMNS
+from stocks_on_the_move.reporting import EXIT_COLUMNS, TRIM_COLUMNS
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
 from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy
@@ -116,7 +116,9 @@ def runs_tree(tmp_path) -> Path:
     shutil.copy(EXPECTED / "portfolio_after.csv", root / "next_portfolio.csv")
     (root / "strategy_state.json").write_text('{"last_resize_date": "2026-09-09"}\n')
 
-    golden_tables = {f"{t}.csv": EXPECTED / f"{t}.csv" for t in runs_mod.TABLE_ORDER if t != "portfolio_before"}
+    # every table a run with the defaults writes: trims.csv is there only when a run trims (ADR-043)
+    written = [t for t in runs_mod.TABLE_ORDER if t not in ("portfolio_before", "trims")]
+    golden_tables = {f"{t}.csv": EXPECTED / f"{t}.csv" for t in written}
     golden_tables["portfolio_before.csv"] = GOLDEN / "portfolio_before.csv"
     # the newest completed booking run: every golden table and the closing numbers
     _write_run(
@@ -287,6 +289,20 @@ def test_run_summary_shows_the_rail_and_the_closing_numbers(client):
     assert "465,996.51" in html and "1,250,000.00" in html and "BULL" in html
     assert "status-completed" in html and "abc1234" in html
     assert "performed" in html and "2026-08-26" in html
+
+
+def test_a_run_that_trims_has_a_table_of_it_and_another_run_has_none(client, runs_tree, tmp_path):
+    table = tmp_path / "trims.csv"
+    table.write_text(",".join(TRIM_COLUMNS) + "\nAAA,160,100.0,0.16,100,SELL\n")
+    _write_run(
+        runs_tree / "2026-09-03" / "100000-paper",
+        _meta("paper", "2026-09-03T10:00:00+05:30", "completed"),
+        tables={"trims.csv": table},
+    )
+    page = client.get("/runs/2026-09-03/100000-paper/trims").text
+    assert "target_qty" in page and "0.16" in page and "AAA" in page
+    assert ">trims</a>" in client.get("/runs/2026-09-03/100000-paper").text
+    assert ">trims</a>" not in client.get(f"/runs/{NEWEST}").text and ">sizing</a>" in page
 
 
 @pytest.mark.parametrize(("performed", "word"), [(True, "performed"), (False, "not performed")])

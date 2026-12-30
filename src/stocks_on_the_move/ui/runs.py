@@ -24,6 +24,7 @@ from stocks_on_the_move.reporting import (
     EXIT_COLUMNS,
     RANKING_COLUMNS,
     SIZING_COLUMNS,
+    TRIM_COLUMNS,
     UNIVERSE_COLUMNS,
 )
 
@@ -38,6 +39,7 @@ TABLE_COLUMNS: dict[str, list[str]] = {
     "ranking": RANKING_COLUMNS,
     "exits": EXIT_COLUMNS,
     "sizing": SIZING_COLUMNS,
+    "trims": TRIM_COLUMNS,  # there only on a run that trims (ADR-043)
     "candidates": CANDIDATE_COLUMNS,
     "orders": ORDER_COLUMNS,
     "trades": TRADE_COLUMNS,
@@ -50,6 +52,7 @@ TABLE_ORDER = [
     "ranking",
     "exits",
     "sizing",
+    "trims",
     "candidates",
     "orders",
     "trades",

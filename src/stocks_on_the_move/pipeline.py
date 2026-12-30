@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -33,6 +33,7 @@ from stocks_on_the_move.context import (
 )
 from stocks_on_the_move.execution import (
     gross_cost_for_buy,
+    last_close_for,
     live_value,
     ltp_map,
     outcome_for,
@@ -53,13 +54,14 @@ from stocks_on_the_move.ledger import (
     write_portfolio,
 )
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.reconcile import read_account
+from stocks_on_the_move.reconcile import read_account, unsettled_orders
 from stocks_on_the_move.reconcile import report as report_account
 from stocks_on_the_move.reporting import (
     CANDIDATE_COLUMNS,
     EXIT_COLUMNS,
     RANKING_COLUMNS,
     SIZING_COLUMNS,
+    TRIM_COLUMNS,
     UNIVERSE_COLUMNS,
     ranking_rows,
 )
@@ -492,6 +494,84 @@ def resize_positions(
     ctx.artifacts.write_table("sizing", SIZING_COLUMNS, rows.values())
 
 
+# ── 9 ▸ the trim ─────────────────────────────────────────────────────────
+def trim_positions(ctx: RunContext) -> None:
+    """Sell a holding worth more than ``trim_above_weight`` of equity down to ``max_weight`` of it (ADR-043).
+
+    Off at 0 and at 1. Otherwise made on every run, after the size rebalance
+    and before the new buys, in any regime, with an empty ranking and
+    whatever holds back the buys. Every holding gets a row in trims.csv.
+
+    One batch of quotes gives every weight and the equity they are taken of,
+    read before the first sale. A holding no quote came back for is valued
+    at its last close, which counts in the equity and sells nothing. A quote
+    of nought stands: a replay's holding written down to nothing. With a
+    holding that has neither, the account looks smaller than it is and every
+    other holding larger, so nothing is trimmed; nor on an equity that is no
+    number above nought.
+
+    A holding above the line is left alone, for the next run to look at,
+    where a sale of it may have gone out already without being booked, and
+    where this run or an earlier one of the day has sold or tried to sell
+    it. A trim has no date to keep it from being made twice, as the
+    rebalance has. The first case that applies is what its row reads:
+    ``no_price``, ``orders_today``, ``unconfirmed``, ``sold_today``,
+    ``sale_tried``.
+    """
+    params = strategy_params(ctx)
+    if not params.trims:
+        return
+    pf = ctx.portfolio
+    quotes = {sym: p for sym, p in ltp_map(ctx.broker, pf.positions).items() if math.isfinite(p) and p >= 0}
+    prices = dict(quotes)
+    for sym in pf.positions:
+        if sym not in quotes and (close := last_close_for(ctx, sym)) > 0:
+            prices[sym] = close
+    rows = {sym: {"symbol": sym, "qty": qty, "price": prices.get(sym)} for sym, qty in pf.positions.items()}
+
+    unvalued = [sym for sym in pf.positions if sym not in prices]
+    equity = pf.cash + sum(qty * prices.get(sym, 0.0) for sym, qty in pf.positions.items())
+    if rows and (unvalued or not (math.isfinite(equity) and equity > 0)):
+        why = f"no price for {', '.join(unvalued)}" if unvalued else f"the equity is {equity:.2f}"
+        logger.warning("TRIM: no holding can be weighed (%s): nothing is trimmed this run", why)
+        for row in rows.values():
+            row["action"] = "SKIP:unvalued" if unvalued else "SKIP:no_equity"
+        ctx.artifacts.write_table("trims", TRIM_COLUMNS, rows.values())
+        return
+
+    weights = {sym: qty * prices[sym] / equity for sym, qty in pf.positions.items()}
+    over = [sym for sym, weight in weights.items() if weight > params.trim_above_weight]
+    earlier = unsettled_orders(ctx, (ctx.started or ctx.now()).date()) if over else 0
+    tried = {intent.symbol for intent, _ in pf.intents if intent.side == "SELL"}
+    for sym, weight in weights.items():
+        rows[sym].update(weight=weight, action="HOLD")
+    for sym in over:
+        left = "no_price"
+        if sym in quotes:
+            target = math.floor(equity * params.max_weight / prices[sym])
+            rows[sym]["target_qty"] = target
+            left = _trim_left_alone(ctx, sym, earlier_orders=earlier, tried=tried)
+        if left:
+            logger.warning("TRIM %s: %.1f%% of equity, and left alone (%s)", sym, 100 * weights[sym], left)
+            rows[sym]["action"] = f"SKIP:{left}"
+            continue
+        intent = TradeIntent(sym, "SELL", pf.positions[sym] - target, "trim", prices[sym])
+        fill = trade(ctx, intent)
+        rows[sym]["action"] = outcome_for(ctx, intent, fill)
+    ctx.artifacts.write_table("trims", TRIM_COLUMNS, rows.values())
+
+
+def _trim_left_alone(ctx: RunContext, sym: str, *, earlier_orders: int, tried: Collection[str]) -> str:
+    """Why a holding above the line is not sold this run, the first reason that applies; empty when it is (ADR-043)."""
+    if earlier_orders:  # of any stock: a live run of today left an order that may have filled
+        return "orders_today"
+    if sym.upper() in ctx.portfolio.unconfirmed:  # the broker does not bear out the ledger's count
+        return "unconfirmed"
+    if sold_today(ctx, sym):
+        return "sold_today"
+    return "sale_tried" if sym in tried else ""
+
+
 # ── 3.5 ▸ kill switch, 8 ▸ cash for withdrawals ──────────────────────────
 def liquidate_all(ctx: RunContext) -> None:
     """KILL SWITCH: sell every position in the portfolio."""
@@ -761,6 +841,8 @@ def run(ctx: RunContext) -> None:
 
     # 9) Size rebalance when the last one is old enough (ADR-043), cash-aware
     resize_positions(ctx, bull, ranks=ranks, held_back=held_back)
+    # and, where TRIM_ABOVE_WEIGHT asks for it, a holding that is too much of the account is sold down (ADR-043)
+    trim_positions(ctx)
 
     # 10) Cash left after re-sizing
     cash_left = pf.cash

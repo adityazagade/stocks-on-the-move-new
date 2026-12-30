@@ -510,6 +510,7 @@ def report(ctx: RunContext, account: Account | None, source: UniverseSource | No
     except Exception as exc:
         logger.error("RECONCILE: the comparison could not be made (%s); the run goes on", type(exc).__name__)
         causes = ["read_failed"]
+        ctx.portfolio.unconfirmed = {symbol.upper() for symbol in ctx.portfolio.positions}
         ctx.artifacts.record(
             reconcile={
                 "mode": s.reconcile,
@@ -630,6 +631,9 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     moves: list[Move] = []
     positions: Mapping[str, int] = pf.positions
     result: Comparison | None = None
+    unresolved: Mapping[str, Unresolved] = {}
+    # what the trim leaves alone (ADR-043): every holding, unless the rows say more of it
+    unconfirmed = {symbol.upper() for symbol in pf.positions}
     if account.holdings is not None:
         # After the reads, both of them, and before the quantities are compared. A run whose funds could
         # not be read has the rows and follows nothing all the same: it is a run whose read failed
@@ -649,6 +653,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             warned = warned or bool(moves or unresolved)
             positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
         result = compare(positions, account.holdings, listings, booked)
+        unconfirmed = {row.symbol for row in result.rows if row.verdict not in ("match", "more")} | set(unresolved)
         counts.update(
             holdings_compared=len(result.compared),
             holdings_with_t1=result.with_t1,
@@ -709,6 +714,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     # Written only now that every part of the comparison is made: the entry, then the table, then the moves.
     # A comparison that fails on the way leaves no table that names a move the run did not make
     ctx.artifacts.record(reconcile=entry)
+    pf.unconfirmed = unconfirmed
     if result is not None:
         ctx.artifacts.write_table("reconcile", RECONCILE_COLUMNS, [row.as_row() for row in result.rows])
     _carry(ctx, moves)

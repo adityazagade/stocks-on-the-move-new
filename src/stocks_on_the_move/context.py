@@ -106,6 +106,9 @@ class Portfolio:
     # the symbols a position was carried from this run, by the symbol it has now: a trade booked today under
     # one of them is a trade of the same stock (ADR-042)
     followed: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # the holdings whose count the comparison with the broker did not bear out, or could not look at: the trim
+    # leaves them alone (ADR-043). Empty where the run compares nothing
+    unconfirmed: set[str] = field(default_factory=set)
 
     def apply(self, fill: Fill, cash_delta: float, *, exit: bool = False) -> None:
         """The one place a position changes (ADR-022): by what filled, never by what was asked.
