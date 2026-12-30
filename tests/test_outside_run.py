@@ -516,17 +516,14 @@ def test_a_companys_bond_in_the_account_does_not_make_its_share_the_owners():
         Ownership(None, (bond,), {}).of_new("CCC") == "outside_portfolio"
     )  # and without them its symbol is all there is
     recorded = on_record(("INE000007016", ""))
-    assert Ownership(recorded, (bond, held("CCC", 5, isin=C)), LISTINGS).of_holding("CCC", ["CCC"]) is None
+    assert Ownership(recorded, (bond, held("CCC", 5, isin=C)), LISTINGS).of_holding("CCC") is None
 
 
 def test_two_rows_of_one_symbol_that_name_two_isins_leave_a_holding_unresolved():
     rows = (held("AAA", 5, isin=A), held("AAA", 5, isin=N))
-    assert Ownership(on_record((OWN, "")), rows, {}).of_holding("AAA", ["AAA"]) == "ownership_unresolved"
-    assert Ownership(on_record((OWN, "")), rows[:1], {}).of_holding("AAA", ["AAA"]) is None
-    assert (
-        Ownership(on_record((OWN, "")), (held("AAA", 5, isin=N, exchange="BSE"),), {}).of_holding("AAA", ["AAA"])
-        is not None
-    )
+    assert Ownership(on_record((OWN, "")), rows, {}).of_holding("AAA") == "ownership_unresolved"
+    assert Ownership(on_record((OWN, "")), rows[:1], {}).of_holding("AAA") is None
+    assert Ownership(on_record((OWN, "")), (held("AAA", 5, isin=N, exchange="BSE"),), {}).of_holding("AAA") is not None
 
 
 def test_a_repr_shows_nothing_of_the_account():
@@ -568,7 +565,27 @@ def test_a_holding_in_one_series_is_known_by_the_brokers_row_in_another(make_con
         run(ctx)
         assert ("XYZ-BE", "SELL") not in sent(broker), overrides
         assert read_portfolio(ctx.settings.out_file)["XYZ-BE"] == 10
-    assert Ownership(on_record((OWN, "")), (held("XYZ-N1", 1, isin=OWN),), LISTINGS).of_holding("XYZ", ["XYZ"]) is None
+    assert Ownership(on_record((OWN, "")), (held("XYZ-N1", 1, isin=OWN),), LISTINGS).of_holding("XYZ") is None
+
+
+def test_a_holding_is_known_by_every_symbol_its_isin_goes_by():
+    """The list still has XYZ, the broker has its ISIN under NEWXYZ, and that is the symbol on record."""
+    own = Ownership(on_record((OWN, "NEWXYZ")), (held("NEWXYZ-BE", 5, isin=X),), LISTINGS)
+    assert own.known_as("xyz") == ({X}, {"XYZ", "NEWXYZ"}) and own.of_holding("XYZ") == "ownership_conflict"
+    assert own.of_holding("AAA") is None
+
+
+def test_a_buy_is_refused_by_the_same_evidence_as_a_sale():
+    """NSE lists OLD and NEW under one ISIN, and the broker and the record know OLD by another."""
+    listings = LISTINGS | {"OLD": Listing(X, "EQ"), "NEW": Listing(X, "EQ")}
+    for rows, record in (((held("OLD", 5, isin=OWN),), (OWN, "")), ((), (OWN, "OLD"))):
+        own = Ownership(on_record(record), rows, listings)
+        assert own.refusal("NEW", "SELL", ["NEW"]) == "ownership_conflict"
+        assert own.refusal("NEW", "BUY", []) == "outside_portfolio"
+        assert own.refusal("AAA", "BUY", []) is None
+    # and by a row without an ISIN, under the symbol the security had
+    own = Ownership(None, (held("OLD-BE", 5),), listings)
+    assert own.refusal("NEW", "BUY", []) == "outside_portfolio" and own.refusal("AAA", "BUY", []) is None
 
 
 @pytest.mark.parametrize("mode", ["off", "warn", "block_buys"])

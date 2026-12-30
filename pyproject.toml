@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 stocks-on-the-move = "stocks_on_the_move.momentum:main"
+stocks-on-the-move-outside = "stocks_on_the_move.confirm_outside:main"  # what in the account is not the strategy's (ADR-053)
 stocks-on-the-move-ui = "stocks_on_the_move.ui.app:main"  # the operator console (ADR-031)
 
 [dependency-groups]

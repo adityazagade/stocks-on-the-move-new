@@ -71,7 +71,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from stocks_on_the_move.broker import Funds, Holding, Instrument
+from stocks_on_the_move.broker import Broker, Funds, Holding, Instrument
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.ledger import read_booked_today
@@ -406,9 +406,9 @@ def compare(
     )
 
 
-def read_holdings(ctx: RunContext) -> tuple[Holding, ...]:
+def read_holdings(broker: Broker) -> tuple[Holding, ...]:
     """The broker's rows, each with its ISIN or with none: one that has not the form of an ISIN tells nothing."""
-    return tuple(replace(row, isin=known_isin(row.isin)) for row in ctx.broker.holdings())
+    return tuple(replace(row, isin=known_isin(row.isin)) for row in broker.holdings())
 
 
 def read_listings(source: UniverseSource, *, fetch: bool = False) -> dict[str, Listing] | None:
@@ -442,7 +442,7 @@ def read_account(ctx: RunContext) -> Account | None:
     funds: Funds | None = None
     failed: list[str] = []
     try:
-        holdings = read_holdings(ctx)
+        holdings = read_holdings(ctx.broker)
     except Exception as exc:
         failed.append("holdings")
         logger.error("RECONCILE: the account's holdings could not be read (%s): not compared", type(exc).__name__)
@@ -454,7 +454,7 @@ def read_account(ctx: RunContext) -> Account | None:
     return Account(holdings, funds, tuple(failed))
 
 
-def _sent_orders(run_dir: Path) -> bool:
+def sent_orders(run_dir: Path) -> bool:
     """Whether the run that left ``run_dir`` could send an order, by the settings in its ``run.json``.
 
     A kill-switch run is named alike whether it sold in the account or on
@@ -472,7 +472,7 @@ def _sent_orders(run_dir: Path) -> bool:
     return live and not plan
 
 
-def _nothing_filled(row: Mapping[str, Any]) -> bool:
+def nothing_filled(row: Mapping[str, Any]) -> bool:
     """Whether an order's row says finally that nothing filled: a final status, and a filled quantity of nought.
 
     The quantity is read exactly, never through a float, which would make
@@ -509,7 +509,7 @@ def _may_have_filled(run_dir: Path) -> int:
         names = reader.fieldnames
         if names is None or len(set(names)) != len(names) or not {"status", "filled_qty"} <= set(names):
             return 1
-        return sum(1 for row in reader if not _nothing_filled(row))
+        return sum(1 for row in reader if not nothing_filled(row))
     except Exception:
         return 1
 
@@ -541,7 +541,7 @@ def unsettled_orders(ctx: RunContext, day: date) -> int:
         except OSError:
             count += 1
             continue
-        if _sent_orders(run_dir):
+        if sent_orders(run_dir):
             count += _may_have_filled(run_dir)
     return count
 

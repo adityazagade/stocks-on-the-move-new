@@ -116,15 +116,21 @@ def read_record(path: Path) -> OutsideRecord | None:
         raise OutsideRecordError(f"{path} cannot be read as the record of outside holdings ({why})") from None
 
 
-def write_record(path: Path, record: OutsideRecord) -> None:
-    """Replace the record whole, readable by its owner alone. The caller holds the lock.
-
-    What this module's own reader would not take is a ``ValueError``, and
-    the record that was there stays.
-    """
+def text_of(record: OutsideRecord) -> str:
+    """The record as it is written; ``ValueError`` for one this module's own reader would not take as it is."""
     text = record.to_json()
     if set(OutsideRecord.from_json(text).entries) != set(record.entries):
         raise ValueError("a record that does not read back as it is")
+    return text
+
+
+def write_record(path: Path, record: OutsideRecord) -> None:
+    """Replace the record whole, readable by its owner alone. The caller holds the lock.
+
+    One that would not be read back is a ``ValueError``, and the record that
+    was there stays.
+    """
+    text = text_of(record)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_atomically(path, text, mode=0o600)
 
