@@ -826,6 +826,12 @@ def test_a_run_after_the_command_buys_and_the_one_before_it_did_not(make_context
 
 
 # ── the command line ─────────────────────────────────────────────────────
+@pytest.fixture(autouse=True)
+def no_console_handler(monkeypatch):
+    """``main`` puts a handler on the package's logger, which would outlive its test."""
+    monkeypatch.setattr(cmd, "configure_logging", lambda level: None)
+
+
 @pytest.fixture
 def command(desk, monkeypatch):
     """``main`` with a login that gives the fake broker, and a terminal at both ends."""
@@ -874,6 +880,7 @@ def test_what_stands_for_a_terminal_elsewhere_is_none_here(command, monkeypatch,
     """The login takes PyCharm's console for one (ADR-005), by a variable that says nothing of a redirected output."""
     monkeypatch.undo()
     monkeypatch.setenv("PYCHARM_HOSTED", "1")
+    monkeypatch.setattr(cmd, "configure_logging", lambda level: None)
     monkeypatch.setattr(cmd.Settings, "from_env", classmethod(lambda cls: command.settings))
     monkeypatch.setattr(cmd, "authenticate", lambda settings: pytest.fail("logged in"))
     assert cmd.main([]) == 1 and "run it in one" in caplog.text
