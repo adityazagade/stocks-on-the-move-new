@@ -57,6 +57,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-050](ADR-050-an-error-of-kites-is-logged-by-its-type-and-code.md) | An error of Kite's is logged by its type and code | Implemented | 2026-12-29 |
 | [ADR-051](ADR-051-block-buys-and-the-moved-holding-go-live-before-the-quantity-check.md) | block_buys and the moved holding go live before the quantity check | Accepted | 2026-12-29 |
 | [ADR-052](ADR-052-the-most-traded-500-by-default-and-no-floor-in-shares.md) | The most-traded 500 by default, and no floor in shares | Implemented | 2026-12-30 |
+| [ADR-053](ADR-053-shares-in-the-account-that-are-not-the-strategys.md) | Shares in the account that are not the strategy's | Proposed | 2026-12-30 |
 
 ## Writing a new ADR
 
