@@ -56,8 +56,8 @@ exchange on each date, which is what a run ranks with
 `USE_FULL_NIFTY_UNIVERSE=1`. Without that a run ranks the NIFTY 500's
 constituents. Their past lists are not in either set of files. On today's
 list, which knows which companies did well, and on Kite's candles, 35% was
-ahead over 2016-2026 by 2.3 points at Rs 1 lakh and 1.8 at Rs 10 lakh. At
-Rs 10 lakh it was behind by 0.5 over 2022-2026. So the gain is not
+ahead over 2016-2026 by 2.3 points at Rs 1 lakh and 1.7 at Rs 10 lakh. At
+Rs 10 lakh it was behind by 0.4 over 2022-2026. So the gain is not
 established for that narrower list.
 
 **What holds up for 35%, on NSE's files:**
