@@ -59,6 +59,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-052](ADR-052-the-most-traded-500-by-default-and-no-floor-in-shares.md) | The most-traded 500 by default, and no floor in shares | Implemented | 2026-12-30 |
 | [ADR-053](ADR-053-shares-in-the-account-that-are-not-the-strategys.md) | Shares in the account that are not the strategy's | Implemented | 2026-12-30 |
 | [ADR-054](ADR-054-the-checks-of-the-quantities-and-the-cash-still-owed.md) | The checks of the quantities and the cash still owed | Accepted | 2026-12-30 |
+| [ADR-055](ADR-055-an-account-that-is-invested-by-default.md) | An account that is invested by default | Proposed | 2026-12-30 |
 
 ## Writing a new ADR
 
