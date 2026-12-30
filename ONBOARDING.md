@@ -258,10 +258,10 @@ price series.
 5. No single-day close-to-close move of `MAX_GAP_PCT` (default 15 %) or more
    in the last 90 trading days (ADR-025), `1` disables the rule — `gap`.
 6. Last close not below the trailing stop the exit reads — `trailing_stop` —
-   and there is a stop at all — `no_stop`. A name bought below it would be
-   sold at the next run, unless it had come back over it (ADR-046). Only settings that reach further back
-   than a name's candles, such as `ATR_PERIOD=70`, leave one that has a score
-   without a stop. There is no setting that switches this off.
+   and there is a stop at all — `no_stop`. On the same candles the exit
+   would sell a holding below it (ADR-046). Only settings that reach further
+   back than a name's candles, such as `ATR_PERIOD=70`, leave one that has a
+   score without a stop. There is no setting that switches this off.
 
 None of them asks how much a name trades. That is the next rule's question,
 and it asks it in rupees. Until ADR-052 a floor of 10,000 shares a day,

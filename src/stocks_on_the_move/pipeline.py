@@ -740,12 +740,12 @@ def buy_candidates(
 
 # ── the run ──────────────────────────────────────────────────────────────
 def plan_summary(intents: Sequence[tuple[TradeIntent, Fill | None]]) -> str:
-    """One line on what a plan decided: filled intents by reason, and how many had no price or cash."""
+    """One line on what a plan decided: filled intents by reason, and how many were refused; the tables say why."""
     filled = (intent.reason.split(":", 1)[0] for intent, fill in intents if filled_qty(fill) > 0)
     by_reason: Counter[str] = Counter(filled)
     unsent = sum(1 for _, fill in intents if fill is None)
     parts = ", ".join(f"{n} {reason}" for reason, n in sorted(by_reason.items())) or "nothing to do"
-    tail = f"; {unsent} could not be priced or afforded" if unsent else ""
+    tail = f"; {unsent} refused" if unsent else ""
     return f"{len(intents)} intent(s): {parts}{tail}"
 
 

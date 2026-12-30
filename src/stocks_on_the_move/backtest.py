@@ -97,7 +97,7 @@ from stocks_on_the_move.broker import (
 )
 from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
-from stocks_on_the_move.context import Fill, RunContext, TradeIntent
+from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.execution import sendable
 from stocks_on_the_move.indicators import numbers
 from stocks_on_the_move.ledger import TRADE_COLUMNS, append_cashflow, save_state, write_portfolio
@@ -740,10 +740,10 @@ class ReplayBroker:
 class ReplayExecutor:
     """Fills an intent in full at the replay's quote, or refuses it and says why (ADR-038). Sends nothing.
 
-    The live sendability checks come first, as in a plan, the trailing stop of
-    a buy among them (ADR-046). Then, in this order:
-    a name with no candle on the run date is refused as ``no_price``, since
-    its quote is only its last close; an order on a day with one price is
+    A name with no candle on the run date is refused first, as ``no_price``,
+    since its quote is only its last close and says nothing of the day. Then
+    come the live sendability checks, as in a plan, the trailing stop of a buy
+    among them (ADR-046). After those, an order on a day with one price is
     refused as ``locked`` when that price is above the previous close for a
     buy or below it for a sell, unless the conventions fill such days. Where
     that close was made from the day's own open, as a scheme's factor is, the
@@ -774,11 +774,13 @@ class ReplayExecutor:
     def execute(self, intent: TradeIntent) -> Fill | None:
         ctx = self._ctx
         pf = ctx.portfolio
-        checked = sendable(ctx, intent)
         bar = self._broker.bar(intent.symbol)
         if bar is None:  # quoted at its last close for the mark: nothing traded on the run date to fill an order
-            pf.refusals[intent] = "min_shares" if checked == "min_shares" else "no_price"
+            pf.refusals[intent] = "min_shares" if intent.quantity < strategy_params(ctx).min_shares else "no_price"
+            if pf.refusals[intent] == "no_price":
+                logger.warning("No price for %s; %s x%d skipped", intent.symbol, intent.side, intent.quantity)
             return None
+        checked = sendable(ctx, intent)
         if checked == "no_cash":  # the live test, at the flat SLIPPAGE_PCT: what the booking takes decides below
             quote = self._broker.price(intent.symbol)
             checked = (quote, "MARKET") if quote else "no_price"

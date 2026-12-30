@@ -133,7 +133,8 @@ def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, O
 
     Series without market orders (BE, BZ, ...) get a LIMIT at the top of the
     opposite side of the book. A BUY there is refused as ``empty_book`` when
-    there is no ask, and as ``spread`` when the ask sits more than
+    there is no ask, as ``no_price`` when the ask is no finite number
+    (ADR-046), and as ``spread`` when the ask sits more than
     ``MAX_ENTRY_SLIPPAGE_PCT`` above the last price — the top of a thin book
     can be the circuit. A SELL is never refused and falls back to the last
     price when the book is empty: an exit that does not go out leaves the
@@ -150,6 +151,8 @@ def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, O
         if q.best_ask is None:
             logger.info("%s: no ask in the book; BUY x%d not sent (ADR-034)", sym, qty)
             return "empty_book"
+        if not math.isfinite(q.best_ask):  # no figure to measure a spread by (ADR-046)
+            return "no_price"
         cap = ctx.settings.max_entry_slippage_pct
         if q.last_price > 0 and q.best_ask > q.last_price * (1.0 + cap):
             logger.info(

@@ -351,7 +351,8 @@ def test_without_market_orders_the_best_ask_is_the_price(make_context):
     assert answer(UNDER, TOP) == (TOP, "LIMIT")  # what it would pay, and not the last price
     assert answer(UNDER, UNDER) == answer(TOP * 1.01, UNDER) == "below_stop"
     assert answer(UNDER / 2, UNDER) == "spread" and answer(UNDER, None) == "empty_book"
-    assert answer(UNDER, math.nan) == answer(UNDER, 0.0) == "no_price"
+    for ask in (0.0, math.nan, math.inf, -math.inf):  # an ask that is no price has no spread and no stop to pass
+        assert answer(UNDER, ask) == answer(TOP * 1.01, ask) == "no_price"
 
 
 def test_a_buy_the_comparison_holds_back_keeps_that_word(make_context):
@@ -394,9 +395,14 @@ def test_a_replay_refuses_it_at_the_open_and_records_it(make_context):
         ((DIPPED[-1],) * 4, 0.0, "below_stop"),
     ],
 )
-def test_where_the_stop_stands_among_a_replays_refusals(make_context, bar, cash, refusal):
+def test_where_the_stop_stands_among_a_replays_refusals(make_context, caplog, bar, cash, refusal):
     ctx, _ = tiny_replay(make_context, {"DIPPED": day_of(DIPPED, *bar)})
     ctx.portfolio.positions, ctx.portfolio.cash = {"DIPPED": 1}, cash
     gather_snapshots(ctx, ())
     order = buying("DIPPED", reason="resize")
-    assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == refusal
+    with caplog.at_level("INFO", logger="stocks_on_the_move"):
+        assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == refusal
+    said = "No price for DIPPED" if refusal == "no_price" else "below its trailing stop"
+    assert [said in record.getMessage() for record in caplog.records] == [True]  # the one reason, and no other
+    none = buying("DIPPED", 0, "resize")
+    assert trade(ctx, none) is None and ctx.portfolio.refusals[none] == "min_shares"

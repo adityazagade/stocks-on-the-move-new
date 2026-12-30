@@ -107,7 +107,7 @@ def test_plan_summary_counts_filled_intents_by_reason():
         (TradeIntent("C", "BUY", 1, "new_position", 1.0), fill("C", "BUY", 1, 1, 1.0)),
         (TradeIntent("D", "BUY", 1, "new_position", 1.0), None),
     ]
-    assert plan_summary(intents) == "4 intent(s): 2 exit, 1 new_position; 1 could not be priced or afforded"
+    assert plan_summary(intents) == "4 intent(s): 2 exit, 1 new_position; 1 refused"
     assert plan_summary([]) == "0 intent(s): nothing to do"
 
 
