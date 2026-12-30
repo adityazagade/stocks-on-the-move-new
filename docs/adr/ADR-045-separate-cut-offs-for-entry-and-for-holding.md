@@ -41,7 +41,7 @@ of the worst weekday on daily marks:
 | NSE, 2016-2026, Rs 10 lakh | 16.4% (-42%) | 18.9% (-37%) | 17.1% (-43%) |
 | NSE, 2011-2015, Rs 1 lakh | 10.4% (-33%) | 11.2% (-30%) | 7.5% (-35%) |
 | NSE, 2011-2015, Rs 10 lakh | 12.6% (-32%) | 12.9% (-28%) | 8.5% (-36%) |
-| Kite, 2016-2026, Rs 1 lakh | 17.8% (-41%) | 20.9% (-37%) | 17.1% (-41%) |
+| Kite, 2016-2026, Rs 1 lakh | 17.8% (-41%) | 20.9% (-36%) | 17.1% (-41%) |
 | Kite, 2016-2026, Rs 10 lakh | 18.5% (-37%) | 21.2% (-36%) | 17.9% (-40%) |
 
 These are simulations of the research engine outside this repository. It has
@@ -51,6 +51,15 @@ not beside the package's. The reviewer wrote the moving rule and the table of
 single positions below in code of their own, on the same engine and the same
 files. Every figure the two have in common agrees.
 
+**The names it was measured on** are the 500 most traded of the whole
+exchange on each date, which is what a run ranks with
+`USE_FULL_NIFTY_UNIVERSE=1`. Without that a run ranks the NIFTY 500's
+constituents. Their past lists are not in either set of files. On today's
+list, which knows which companies did well, and on Kite's candles, 35% was
+ahead over 2016-2026 by 2.3 points at Rs 1 lakh and 1.8 at Rs 10 lakh. At
+Rs 10 lakh it was behind by 0.5 over 2022-2026. So the gain is not
+established for that narrower list.
+
 **What holds up for 35%, on NSE's files:**
 
 - Over 2016-2026 it is ahead of 20% on all five weekdays, at both capitals.
@@ -59,7 +68,9 @@ files. Every figure the two have in common agrees.
   30% 18.7%, at 40% 19.2%, at 50% 18.1%, and no sale on rank at all 16.9%.
 - Leaving out a random fifth of the companies, a hundred times over, it is
   ahead in all hundred, by 1.8 to 4.1 points in the middle eighty. The
-  moving rule is ahead of 20% in fifty and of 35% in none.
+  moving rule is ahead of 20% in fifty and of 35% in none. The draws share
+  the files they test: they say that the result does not hang on which
+  companies happen to be in them, and nothing about the years to come.
 - It trades less: 164 trades a year where there were 193, and 1.6% of a
   Rs 1 lakh account in costs where it was 2.0%.
 
@@ -67,13 +78,12 @@ files. Every figure the two have in common agrees.
 
 - **2011-2015 adds little**: 0.9 and 0.3 points, on four and three weekdays
   of five. 35% was first picked on 2016-2026, and these five years are the
-  only ones it was not picked on. The hundred draws share the files they
-  test, so they say that no few companies make the result, and nothing
-  about the years to come.
+  only ones it was not picked on.
 - **Most of the difference is a few stocks.** At Rs 1 lakh, ten companies
-  are most of what 35% makes above 20%. Without the ten that earned either
-  rule the most, the lead is 1.5 points where it was 3.5, and at Rs 10 lakh
-  1.7 where it was 2.5.
+  are most of what 35% makes above 20%. Both rules were run again on each
+  weekday without the ten companies that had earned either of them the most
+  that weekday, 11 to 15 names together. The lead is then 1.5 points where
+  it was 3.5, and at Rs 10 lakh 1.7 where it was 2.5.
 - **It is not ahead every year.** Before tax it was behind in 4 of the 16
   calendar years: 2015, 2016, 2018 and 2025.
 - **It needs this score.** On an earlier configuration, ranked by
@@ -81,10 +91,20 @@ files. Every figure the two have in common agrees.
   score, 1.1.
 
 **Does a leader give back more before it is sold?** That is the plain
-objection: a stock bought at place 1 now stays until place 174. Every
-purchase of the 20% rule was followed on its own until each rule would have
-sold it, all other exits as they are. The mean result of a position against
-today's rule, in points:
+objection: a stock bought at place 1 now stays until place 174. It does.
+Every purchase of the 20% rule at Rs 1 lakh was followed on its own until
+each rule would have sold it, all other exits as they are. From the highest
+close while it was held to the sale, one bought at places 1 to 5 fell:
+
+| Period | 20% | 35% | Moving |
+| --- | --- | --- | --- |
+| 2016-2026 | 15.5% | 16.9% | 12.8% |
+| 2011-2015 | 12.2% | 14.3% | 10.3% |
+
+**What it earns is another question**, since a holding kept longer also
+rises for longer. The mean result of a position against today's rule, in
+points, net of trading costs and before income tax, with what was still held
+on the last day taken at its close:
 
 | Place at purchase | Share of purchases, 2016-2026 | 35%, 2016-2026 | 35%, 2011-2015 | Moving, 2016-2026 | Moving, 2011-2015 |
 | --- | --- | --- | --- | --- | --- |
@@ -93,8 +113,9 @@ today's rule, in points:
 | 26 to 50 | 23% | +1.7 | +1.7 | -1.2 | -1.6 |
 | 51 to 100 | 2% | +2.8 | +0.1 | +0.6 | -0.7 |
 
-So it does for the first five places in one period and not in the other. A
-position kept longer ended lower more often than higher, 54 times in 100,
+So 35% earns less on the first five places in one period and more in the
+other, and more on every other place in both. Over 2016-2026 a
+position it kept longer ended lower more often than higher, 54 times in 100,
 and by less: 6.6 points where the others gained 15.1. The other exits do not
 wait for the rank. The 100-day average, the gap and the trailing stop sell a
 falling stock under all three rules.
@@ -124,8 +145,8 @@ The note both rows go with:
 > broker's charges as read on 2026-12-25, on every date.
 
 **What to expect.** The lower cost, about 0.4 points a year at Rs 1 lakh and
-0.3 at Rs 10 lakh, is the part that does not depend on which stocks run. The
-rest may come smaller than it did, or not at all.
+0.3 at Rs 10 lakh in these replays, is the most credible part, and no
+promise. The rest may come smaller than it did, or not at all.
 
 ## Decision
 
@@ -137,11 +158,11 @@ Two cut-offs, read from one place, and 35% for a holding by default.
    on rank.
 2. **`CUT_OFF_PCT` keeps its name and its 0.20** and is the entry threshold:
    nothing is bought beyond it.
-3. **A hold cut-off tighter than the entry cut-off is refused**, in the
-   settings and wherever a parameter set is built, `--set` included. It
-   would sell what the run may buy. The message names both variables. A
-   parameter set also refuses a `cut_off_pct` outside what the setting
-   accepts, above 0 and at most 1.
+3. **What is accepted is the same in the settings and wherever a parameter
+   set is built**, `--set` included: a finite `CUT_OFF_PCT` above 0 and at
+   most 1, a finite `HOLD_CUT_OFF_PCT` from 0 to 1, and one above 0 only
+   from `CUT_OFF_PCT` up. A tighter one would sell what the run may buy, and
+   the message that refuses it names both variables.
 4. **The exit reads the hold cut-off.** `StrategyParams` gains
    `hold_cut_off_pct` with the same meaning of 0, and `exit_check` compares
    a holding's percentile with it. The reason in `exits.csv` stays
@@ -150,10 +171,13 @@ Two cut-offs, read from one place, and 35% for a holding by default.
    every other rule does, and no longer from the settings.
 6. **A rebalance adds nothing beyond the entry cut-off.** Until now a holding
    beyond it was one the run tried to sell, so ADR-047 kept a rebalance from
-   adding to it. Now it may be a holding the run keeps. Its increase is not
-   made and `sizing.csv` reads `SKIP:beyond_cutoff`. Its reduction is made
-   as before. This matters only with `RESIZE_AFTER_DAYS` above 0 or
-   `FORCE_RESIZE=1`.
+   adding to it. Now it may be a holding the run keeps. The increase of a
+   ranked holding beyond `CUT_OFF_PCT` is not made and `sizing.csv` reads
+   `SKIP:beyond_cutoff`. Every refusal there is today is asked first, the
+   stop's included, and keeps its word; only `SKIP:reconcile` comes after.
+   A holding the ranking does not hold is treated as ADR-052 has it. A
+   reduction is made as before. This matters only with `RESIZE_AFTER_DAYS`
+   above 0 or `FORCE_RESIZE=1`.
 
 **What an `.env` or a `--set` says goes before a default**, and meets another
 one from here:
@@ -169,10 +193,11 @@ one from here:
 The environment is read before a replay's `--set`, so what the environment
 gets wrong is refused whatever `--set` says.
 
-**The first run after this lands** sells nothing it would not have sold
-before. It keeps what the tighter rule would have sold. Setting
-`HOLD_CUT_OFF_PCT=0` later asks, in one run, for the sale of every holding
-between the two lines.
+**The first run after this lands** has no sale on rank that the tighter rule
+would not have had, and keeps some that it would have sold. The other exits
+are as they were. Setting `HOLD_CUT_OFF_PCT=0` later asks, on the next run
+whose ranking is not empty, for the sale of every holding between the two
+lines. The owner reads a plan before the first live run, as after ADR-055.
 
 **It is the default, and not a trial first.** The reviewer advised equal
 cut-offs by default and a year on paper beside the live run. The owner
@@ -186,8 +211,8 @@ behind in 4 years of 16 in which it was ahead by the end.
 
 - Fewer trades and less cost, and a holding that slips a few places for a
   week is not sold and bought again.
-- In every row above, more return and a smaller worst fall than today's
-  rule.
+- In every row of the first table, more return and a smaller worst fall than
+  today's rule.
 - `--set cut_off_pct` and `--set hold_cut_off_pct` each do what they say.
 
 ### Negative
@@ -195,8 +220,7 @@ behind in 4 years of 16 in which it was ahead by the end.
 - **The case for more return rests on one decade and a small number of long
   holds.** The five years before it add little.
 - A stock that falls through the ranking slowly, above its average and its
-  stop, is kept for longer. For the five best places at purchase that cost
-  0.4 points a position over 2016-2026.
+  stop, is kept for longer and gives back more of what it had made.
 - A slot is freed later, so fewer new names are bought.
 - An `.env` with `CUT_OFF_PCT` above 0.35 and nothing else refuses to start.
 - An existing backtest command with `--set cut_off_pct=` gives another
@@ -206,9 +230,11 @@ behind in 4 years of 16 in which it was ahead by the end.
 
 ### Neutral
 
-- With `HOLD_CUT_OFF_PCT=0` a run decides what it did, to the byte.
-- In `candidates.csv` a holding between the two lines reads
-  `SKIP:beyond_cutoff`, as a name that ranks there does, and not `SKIP:held`.
+- With `HOLD_CUT_OFF_PCT=0` a run decides what it did, to the byte. So does a
+  replay, but for one whose `--set cut_off_pct` differed from the setting.
+- Where the walk down `candidates.csv` reaches a holding between the two
+  lines, it reads `SKIP:beyond_cutoff`, as a name that ranks there does, and
+  not `SKIP:held`.
 - A holding kept outside the most-traded names (ADR-052) is placed by its
   score and judged against the hold cut-off like any other.
 - `MAX_POSITIONS` is read from the settings in the buy step and is not a
@@ -302,15 +328,20 @@ the buy step.
      each row of the table in the Decision, from the environment and from
      `--set`; the refusals, and that their message names both variables;
    - a holding at the hold line is kept and one place beyond it is sold; one
-     between the two lines is kept, is not bought when it is not held, and
-     gets no increase from a rebalance; its reduction is made;
+     between the two lines is kept, and is not bought when it is not held;
+   - a rebalance: the increase of a holding between the lines that nothing
+     else refuses reads `SKIP:beyond_cutoff`, and its reduction is made; one
+     whose exit on rank failed reads `SKIP:exit_wanted` and a disqualified
+     one its own reason, as before;
    - with the hold at 0 the same holding is sold, as before;
-   - in a replay `--set cut_off_pct` moves the buys as well as the exits, and
-     `--set hold_cut_off_pct` moves the exits alone;
+   - a parameter set moves the end of the ranking it names, whatever the
+     settings say: `cut_off_pct` the buys, and the exits with them only when
+     the hold is 0, and `hold_cut_off_pct` the exits alone;
    - the golden files keep their three configs. The two weeks and the pinned
-     replay name the hold of before and do not move. `as_shipped` names a
-     hold wider than its entry cut-off, which the fixture has at 0.40 for
-     its few names, and its diff is read;
+     replay name the hold of before and do not move. `as_shipped` leaves both
+     cut-offs to the settings, where it had the fixture's 0.40 for a buy: a
+     holding of its at place 8 of 30 is between the two lines and is kept.
+     Its `candidates.csv` moves with the entry cut-off, and the diff is read;
    - the suite's shared settings name the hold of before, so that a test
      written for one cut-off still tests it.
 2. **Docs**, one commit: `ONBOARDING.md` sections 1, 3, 6 and 8, `README.md`.
