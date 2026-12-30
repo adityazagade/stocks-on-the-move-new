@@ -468,11 +468,10 @@ def resize_positions(
         ctx.artifacts.write_table("sizing", SIZING_COLUMNS, rows.values())
         return
 
-    snaps = ctx.snapshots
-    ranked = {r.symbol for r in ranks}
     disqualified = {r.symbol: r.reason for r in ranks if not r.qualified}
     if params.universe_most_traded:  # no new money into a holding the ranking does not hold, whatever keeps it out
-        for sym in pf.positions.keys() - ranked:
+        placed = {r.symbol for r in ranks}
+        for sym in pf.positions.keys() - placed:
             disqualified[sym] = ctx.unplaced[sym].reason if sym in ctx.unplaced else "not_in_universe"
     exit_wanted = {i.symbol for i, _ in pf.intents if i.reason.startswith("exit:")}  # step 7's intents, filled or not
     prices = ltp_map(ctx.broker, [i.symbol for i in buys]) if buys else {}
@@ -491,8 +490,8 @@ def resize_positions(
         if sold_today(ctx, intent.symbol):  # no buy of a name with a sale booked today (ADR-048)
             rows[intent.symbol]["action"] = "SKIP:sold_today"
             continue
-        # a ranked name was asked this with the entry filters; one the ranking does not hold is asked here (ADR-046)
-        if intent.symbol not in ranked and (reason := stop_disqualification(snaps.get(intent.symbol), params)):
+        # a ranked name has passed this with the entry filters; one the ranking does not hold is asked here (ADR-046)
+        if (reason := stop_disqualification(ctx.snapshots.get(intent.symbol), params)) is not None:
             rows[intent.symbol]["action"] = f"SKIP:disqualified:{reason}"
             continue
         if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)

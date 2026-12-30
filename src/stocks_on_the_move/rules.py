@@ -401,6 +401,18 @@ def stop_level(snap: Snapshot | None, params: StrategyParams) -> float | None:
     return level if math.isfinite(level) else None
 
 
+def price_refusal(snap: Snapshot | None, price: float, params: StrategyParams) -> str | None:
+    """Why a buy at ``price`` is not made: ``below_stop``, ``no_stop``, or ``None`` when it may be (ADR-046).
+
+    The level is the stop at the last close. ``price`` is what the order goes
+    out at, of a day the candles do not reach yet.
+    """
+    level = stop_level(snap, params)
+    if level is None:
+        return "no_stop"
+    return "below_stop" if price < level else None
+
+
 def trailing_stop(snap: Snapshot | None, params: StrategyParams) -> tuple[bool, float | None]:
     """(hit, stop level) for the n×ATR trailing stop under the rolling high close."""
     if snap is None or snap.error is not None or snap.rows < params.atr_period + 1:

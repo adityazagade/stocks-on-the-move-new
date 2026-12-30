@@ -1,6 +1,7 @@
 """Tests for the trailing stop at entry: the run buys nothing its own stop would sell (ADR-046).
 
-On the last close, among the entry filters and in the rebalance.
+On the last close, among the entry filters and in the rebalance; and at the
+price an order would go out at, in every kind of run and in a replay.
 """
 
 from __future__ import annotations
@@ -15,20 +16,24 @@ import pandas as pd
 import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY, LAST_SESSION, FakeBroker, make_candles, trending_closes
+from stocks_on_the_move.broker import Quote
 from stocks_on_the_move.context import TradeIntent, build_token_cache
+from stocks_on_the_move.execution import safe_buy, safe_sell, sendable, trade
 from stocks_on_the_move.indicators import Snapshot
-from stocks_on_the_move.ledger import init_cash_balance, record_trade
+from stocks_on_the_move.ledger import init_cash_balance, record_trade, write_portfolio
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.pipeline import rank_step, resize_positions, run
+from stocks_on_the_move.pipeline import buy_candidates, gather_snapshots, rank_step, resize_positions, run
 from stocks_on_the_move.rules import (
     disqualification,
     evaluate,
     exit_check,
+    price_refusal,
     stop_disqualification,
     stop_level,
     trailing_stop,
 )
 from stocks_on_the_move.universe import StaticUniverse
+from test_backtest import RUN_DAY, tiny_replay
 from test_reconcile import bull_market
 from test_rules import banded
 
@@ -227,3 +232,171 @@ def test_a_decrease_of_a_holding_below_its_stop_goes(make_context):
     ctx = ready(make_context, market(DIPPED=DIPPED), {"DIPPED": 100_000}, universe_most_traded=0)
     resize_positions(ctx, bull=True, ranks=[])
     assert rows(ctx, "sizing")["DIPPED"]["action"] == "SELL"
+
+
+# ── the price the order would go out at ──────────────────────────────────
+TOP = level_of(snapshot("TOP", RISING))  # the stop of a name that has only risen, about a tenth under its last close
+UNDER = math.nextafter(TOP, 0)
+MODES: dict[str, dict[str, Any]] = {
+    "a paper run": {},
+    "a plan": {"plan_only": True},
+    "a live run": {"allow_kite_execution": True, "reconcile": "off"},
+}
+ALL_MODES = pytest.mark.parametrize("settings", MODES.values(), ids=MODES.keys())
+
+
+def two_names(price: float) -> FakeBroker:
+    """TOP is ranked first and has fallen to ``price`` since its last close; NEXT comes after it."""
+    broker = market(TOP=RISING, NEXT=trending_closes(260, daily=0.002))
+    broker.ltps["NSE:TOP"] = price
+    return broker
+
+
+def asked(ctx, symbol: str) -> int:
+    """How often the broker was asked for the price of this one name alone."""
+    return sum(1 for name, keys in ctx.broker.calls if name in ("ltp", "quote") and keys == [f"NSE:{symbol}"])
+
+
+def test_the_rule_is_below_the_level_and_not_at_it():
+    snap = snapshot("TOP", RISING)
+    assert [price_refusal(snap, price, P) for price in (UNDER, TOP, RISING[-1])] == ["below_stop", None, None]
+    assert price_refusal(None, 100.0, P) == "no_stop"
+
+
+@ALL_MODES
+def test_a_new_position_at_a_price_below_the_stop_is_not_sent_and_the_next_name_is(make_context, caplog, settings):
+    ctx = ready(make_context, two_names(UNDER), **settings)
+    with caplog.at_level("INFO", logger="stocks_on_the_move"):
+        run(ctx)
+    decisions = {sym: row["decision"] for sym, row in rows(ctx, "candidates").items()}
+    assert decisions["TOP"] == "SKIP:below_stop" and decisions["NEXT"] == "BUY"
+    assert rows(ctx, "ranking")["TOP"]["qualified"] == "true"  # nothing was wrong with it at its last close
+    assert list(ctx.portfolio.positions) == ["NEXT"] and "TOP" not in {o.symbol for o in ctx.broker.orders}
+    assert "TOP" not in rows(ctx, "orders")
+    assert f"below its trailing stop, {TOP:.2f}; BUY" in caplog.text
+    assert asked(ctx, "TOP") == 1  # the price it would have paid, read once
+
+
+@ALL_MODES
+def test_a_new_position_at_its_stop_is_bought(make_context, settings):
+    ctx = ready(make_context, two_names(TOP), **settings)
+    run(ctx)
+    assert list(ctx.portfolio.positions) == ["TOP"]
+
+
+@ALL_MODES
+def test_an_increase_below_the_stop_is_not_sent_and_the_holding_stays(make_context, settings):
+    ctx = ready(make_context, two_names(UNDER), max_positions=2, **settings)
+    write_portfolio(ctx.settings.portfolio_file, {"TOP": 1, "NEXT": 1})
+    run(ctx)
+    assert {sym: row["action"] for sym, row in rows(ctx, "sizing").items()} == {"TOP": "SKIP:below_stop", "NEXT": "BUY"}
+    assert rows(ctx, "exits")["TOP"]["decision"] == "HOLD" and ctx.portfolio.positions["TOP"] == 1
+
+
+def test_a_price_below_the_stop_holds_back_no_sale(make_context):
+    """The decrease, the trim, the exit on another rule and the sale outside any step, all of a collapsed name."""
+
+    def sold(positions: dict[str, int], **settings) -> list[str]:
+        ctx = ready(make_context, two_names(UNDER / 2), max_positions=2, **settings)
+        write_portfolio(ctx.settings.portfolio_file, positions)
+        run(ctx)
+        Path(ctx.settings.state_file).unlink(missing_ok=True)
+        Path(ctx.settings.trades_ledger_file).unlink()
+        return [i.reason for i, fill in ctx.portfolio.intents if i.symbol == "TOP" and fill is not None]
+
+    assert sold({"TOP": 10_000}) == ["resize"]
+    assert sold({"TOP": 10_000}, resize_after_days=0, trim_above_weight=0.15) == ["trim"]
+    assert sold({"TOP": 10}, cut_off_pct=0.1) == ["exit:rank_cutoff"]
+    ctx = ready(make_context, two_names(UNDER), {"TOP": 5})
+    assert safe_sell(ctx, "TOP", 5) is not None
+
+
+def test_a_buy_outside_any_step_is_not_tested(make_context):
+    ctx = ready(make_context, two_names(UNDER))
+    assert ctx.snapshots == {} and safe_buy(ctx, "TOP", 1) is not None
+
+
+# ── the order of the reasons ─────────────────────────────────────────────
+
+
+def buying(symbol: str, qty: int = 1, reason: str = "new_position") -> TradeIntent:
+    return TradeIntent(symbol, "BUY", qty, reason, 100.0)
+
+
+def test_what_comes_before_the_stop_and_what_after_it(make_context):
+    ctx = ready(make_context, two_names(UNDER))
+    ranking(ctx)
+    assert sendable(ctx, buying("TOP", 0)) == "min_shares"
+    assert sendable(ctx, buying("TOP", 10**9)) == "below_stop"  # and not no_cash
+    assert sendable(ctx, buying("NEXT", 10**9)) == "no_cash"
+    for price in (0.0, math.nan, math.inf):
+        ctx.broker.ltps["NSE:TOP"] = price
+        assert sendable(ctx, buying("TOP")) == "no_price"
+    assert sendable(ctx, TradeIntent("TOP", "SELL", 1, "exit:gap", 100.0)) == (math.inf, "MARKET")  # a sale: as ever
+    del ctx.broker.ltps["NSE:TOP"]
+    assert sendable(ctx, buying("TOP")) == "no_price"
+    ctx.snapshots.pop("NEXT")
+    assert sendable(ctx, buying("NEXT")) == "no_stop" == sendable(ctx, buying("NEXT", reason="resize"))
+
+
+def test_without_market_orders_the_best_ask_is_the_price(make_context):
+    broker = market(**{"TOP-BE": RISING})
+    ctx = ready(make_context, broker)
+    ranking(ctx)
+
+    def answer(last: float, ask: float | None) -> object:
+        broker.quotes["NSE:TOP-BE"] = Quote(last_price=last, best_bid=last, best_ask=ask)
+        return sendable(ctx, buying("TOP-BE"))
+
+    assert answer(UNDER, TOP) == (TOP, "LIMIT")  # what it would pay, and not the last price
+    assert answer(UNDER, UNDER) == answer(TOP * 1.01, UNDER) == "below_stop"
+    assert answer(UNDER / 2, UNDER) == "spread" and answer(UNDER, None) == "empty_book"
+    assert answer(UNDER, math.nan) == answer(UNDER, 0.0) == "no_price"
+
+
+def test_a_buy_the_comparison_holds_back_keeps_that_word(make_context):
+    ctx = ready(make_context, two_names(UNDER))
+    buy_candidates(ctx, ranking(ctx), True, 100_000.0, held_back=("quantity_differs",))
+    assert rows(ctx, "candidates")["TOP"]["decision"] == "SKIP:reconcile" and asked(ctx, "TOP") == 0
+
+
+# ── in a replay ──────────────────────────────────────────────────────────
+
+
+def day_of(closes: list[float], *bar: float) -> pd.DataFrame:
+    """The candles of a name up to the run date, whose own bar is open, high, low and close; without one it has none."""
+    if not bar:
+        return pd.DataFrame(make_candles(closes, end=LAST_SESSION))
+    frame = pd.DataFrame(make_candles([*closes, closes[-1]], end=RUN_DAY))
+    frame.loc[len(closes), ["open", "high", "low", "close"]] = list(bar)
+    return frame
+
+
+def test_a_replay_refuses_it_at_the_open_and_records_it(make_context):
+    level = level_of(snapshot("TOP", RISING))
+    frames = {
+        "TOP": day_of(RISING, level - 1, level + 5, level - 5, level + 5),
+        "NEXT": day_of(trending_closes(260, daily=0.002), 168.0, 169.0, 167.0, 168.0),
+        "NIFTY 50": pd.DataFrame(make_candles(trending_closes(261, start=20_000.0, daily=0.001), end=RUN_DAY)),
+    }
+    ctx, _ = tiny_replay(make_context, frames, cut_off_pct=1.0, max_positions=1)
+    ctx.universe = StaticUniverse(["TOP", "NEXT"])
+    run(ctx)
+    assert [(i.symbol, reason) for i, reason in ctx.portfolio.refusals.items()] == [("TOP", "below_stop")]
+    assert list(ctx.portfolio.positions) == ["NEXT"]
+
+
+@pytest.mark.parametrize(
+    ("bar", "cash", "refusal"),
+    [
+        ((), 1e6, "no_price"),  # no candle on the run date: its quote is its last close, below its stop
+        ((DIPPED[-1] * 1.01,) * 4, 1e6, "below_stop"),  # one price all day, above the last close: locked, but for that
+        ((DIPPED[-1],) * 4, 0.0, "below_stop"),
+    ],
+)
+def test_where_the_stop_stands_among_a_replays_refusals(make_context, bar, cash, refusal):
+    ctx, _ = tiny_replay(make_context, {"DIPPED": day_of(DIPPED, *bar)})
+    ctx.portfolio.positions, ctx.portfolio.cash = {"DIPPED": 1}, cash
+    gather_snapshots(ctx, ())
+    order = buying("DIPPED", reason="resize")
+    assert trade(ctx, order) is None and ctx.portfolio.refusals[order] == refusal

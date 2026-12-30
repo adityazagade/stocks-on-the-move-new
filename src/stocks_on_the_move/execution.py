@@ -21,10 +21,13 @@ from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Sid
 from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.ledger import record_trade
+from stocks_on_the_move.rules import price_refusal, stop_level
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import NO_MARKET_SERIES, series_of
 
 logger = logging.getLogger(__name__)
+
+DIRECT = "direct"  # the reason of a trade made outside any step: ``safe_buy`` and ``safe_sell``
 
 
 class OrderNotRecorded(RuntimeError):
@@ -166,7 +169,14 @@ def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, O
 
 
 def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | str:
-    """The price and order type the intent would go out at, or the reason it is not sent, logged."""
+    """The price and order type the intent would go out at, or the reason it is not sent, logged.
+
+    A strategy's buy is not sent at a price below the name's trailing stop,
+    ``below_stop``, nor for a name that has none, ``no_stop`` (ADR-046): the
+    candles end the day before the run, and this price is the one thing read
+    here that knows of a fall since. No sale is held back by it, and neither
+    is ``safe_buy``, which no step calls.
+    """
     sym, side, qty = intent.symbol, intent.side, intent.quantity
     if qty < strategy_params(ctx).min_shares:
         return "min_shares"
@@ -176,9 +186,16 @@ def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | 
             logger.warning("No price for %s; %s x%d skipped", sym, side, qty)
         return priced
     price_used, order_type = priced
-    if price_used <= 0:
+    if price_used <= 0 or (side == "BUY" and not math.isfinite(price_used)):
         logger.warning("No price for %s; %s x%d skipped", sym, side, qty)
         return "no_price"
+    if side == "BUY" and intent.reason != DIRECT:
+        snap, params = ctx.snapshots.get(sym), strategy_params(ctx)
+        if (reason := price_refusal(snap, price_used, params)) is not None:
+            level = stop_level(snap, params)
+            stop = "it has no trailing stop" if level is None else f"below its trailing stop, {level:.2f}"
+            logger.info("%s: %.2f, %s; BUY x%d not sent (ADR-046)", sym, price_used, stop, qty)
+            return reason
     if side == "BUY":
         need = gross_cost_for_buy(ctx.settings, price_used, qty)
         if need > ctx.portfolio.cash + 1e-6:
@@ -479,7 +496,8 @@ def outcome_for(ctx: RunContext, intent: TradeIntent, fill: Fill | None) -> str:
     """``outcome``, naming the executor's own reason when nothing was sent (ADR-034).
 
     ``SKIP:no_price``, ``SKIP:no_cash``, ``SKIP:min_shares``, ``SKIP:spread``,
-    ``SKIP:empty_book``; ``SKIP:not_placed`` only when no reason was recorded.
+    ``SKIP:empty_book``, ``SKIP:below_stop``, ``SKIP:no_stop``; ``SKIP:not_placed``
+    only when no reason was recorded.
     """
     if fill is None:
         reason = ctx.portfolio.refusals.get(intent)
@@ -489,9 +507,9 @@ def outcome_for(ctx: RunContext, intent: TradeIntent, fill: Fill | None) -> str:
 
 def safe_buy(ctx: RunContext, sym: str, qty: int) -> Fill | None:
     """Buy ``qty`` now, outside any step: one intent, executed and booked. ``None`` when nothing was sent."""
-    return trade(ctx, TradeIntent(sym, "BUY", qty, "direct", math.nan))
+    return trade(ctx, TradeIntent(sym, "BUY", qty, DIRECT, math.nan))
 
 
 def safe_sell(ctx: RunContext, sym: str, qty: int) -> Fill | None:
     """Sell ``qty`` now, outside any step: one intent, executed and booked. ``None`` when nothing was sent."""
-    return trade(ctx, TradeIntent(sym, "SELL", qty, "direct", math.nan))
+    return trade(ctx, TradeIntent(sym, "SELL", qty, DIRECT, math.nan))
