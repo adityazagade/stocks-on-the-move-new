@@ -1,6 +1,6 @@
 # ADR-053: Shares in the account that are not the strategy's
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -362,3 +362,21 @@ A holding the strategy never ordered is the owner's.
 - Kite Connect: [orders and their tags](https://kite.trade/docs/connect/v3/orders/),
   [holdings](https://kite.trade/docs/connect/v3/portfolio/)
 - Zerodha on [a second demat account](https://support.zerodha.com/category/your-zerodha-account/your-profile/general-profile-questions/articles/secondary-demat-faqs)
+
+## Implementation Status
+
+Accepted on 2026-12-30. The owner asked for a solution agreed with the
+reviewer, had asked for no list to be kept by hand, and left the
+acceptance to the reviewer. The reviewer read three drafts and had these
+changed before the last:
+
+- a record belongs to an account, and a lost one is not a first one;
+- a sale needs proof that a holding is not the owner's, where the first
+  draft needed proof that it is;
+- the command and a run hold one lock;
+- an order without a verdict is settled one by one;
+- ADR-051 is superseded, and the checks it owed are ADR-054's.
+
+Its word on the last: "I accept ADR-053 as it stands, including the
+ownership safeguards, recovery procedure and shared locking." ADR-051 is
+marked Superseded by this ADR from the same commit.

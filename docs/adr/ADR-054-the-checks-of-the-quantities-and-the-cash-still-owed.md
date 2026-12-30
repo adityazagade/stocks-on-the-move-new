@@ -1,6 +1,6 @@
 # ADR-054: The checks of the quantities and the cash still owed
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -110,3 +110,11 @@ ADR-053 changes neither how a quantity is read nor how it is compared.
   [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md)
   plan steps 5 and 9,
   [ADR-053](ADR-053-shares-in-the-account-that-are-not-the-strategys.md)
+
+## Implementation Status
+
+Accepted on 2026-12-30 on the reviewer's word, as ADR-053 records: "I
+accept ADR-054 as it stands, with both outstanding validation checks and
+their failure outcomes preserved."
+
+Neither check has been made.

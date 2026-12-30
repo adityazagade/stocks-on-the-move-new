@@ -1,8 +1,8 @@
 # ADR-051: block_buys and the moved holding go live before the quantity check
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-053](ADR-053-shares-in-the-account-that-are-not-the-strategys.md)
 - **Date**: 2026-12-29
-- **Last Updated**: 2026-12-29
+- **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
 
 ## Context
