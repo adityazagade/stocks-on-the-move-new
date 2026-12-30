@@ -445,8 +445,10 @@ def exit_check(
     """Every exit rule, evaluated: ``unranked``, ``rank_cutoff``, ``below_ma100``, ``gap``, ``trailing_stop``.
 
     All rules are checked so the artifact shows every reason; the decision is the
-    OR of them. An unranked holding needs no snapshot; when the caller knows why
-    it was excluded, the reason reads ``unranked:<cause>`` (ADR-025).
+    OR of them. The percentile is held against the hold cut-off, which is wider
+    than the one a buy needs unless it is set otherwise (ADR-045). An unranked
+    holding needs no snapshot; when the caller knows why it was excluded, the
+    reason reads ``unranked:<cause>`` (ADR-025).
 
     The gap rule is stated here rather than inherited from the ranking, so that
     a gapped name that now takes its place in the ranking still exits on it
@@ -457,7 +459,7 @@ def exit_check(
     if rank is None:
         return ExitCheck((f"unranked:{unranked_cause}" if unranked_cause else "unranked",))
     reasons = []
-    if pct_rank > params.cut_off_pct:
+    if pct_rank > params.hold_cut_off:
         reasons.append("rank_cutoff")
     if rank.close <= rank.ma100:
         reasons.append("below_ma100")

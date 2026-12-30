@@ -397,12 +397,14 @@ def resize_positions(
     holding the ranking does not hold, under the reason ``universe.csv``
     gives it (ADR-044). With it off, a holding outside the ranking is still
     not increased below its trailing stop or without one: an empty ranking
-    says nothing of it (ADR-046). Nor is a holding this run
-    tried to exit increased, whatever became of the exit's order: refused,
-    unfilled or filled in part, the run wanted it closed (ADR-047). Nor one
-    with a sale booked on the run's date, by this run or an earlier one of
-    the day: the withdrawal sale of step 8 is the case, and buying it back
-    pays two sets of charges and intraday brokerage (ADR-048).
+    says nothing of it (ADR-046). Nor is a holding this run tried to exit
+    increased, whatever became of the exit's order: refused, unfilled or
+    filled in part, the run wanted it closed (ADR-047). Nor one with a sale
+    booked on the run's date, by this run or an earlier one of the day: the
+    withdrawal sale of step 8 is the case, and buying it back pays two sets
+    of charges and intraday brokerage (ADR-048). Nor one the run keeps but
+    would not buy, ranked beyond the entry cut-off and within the wider one
+    for a holding: it reads ``SKIP:beyond_cutoff`` (ADR-045).
 
     ``held_back`` is what the comparison with the broker found that holds
     back this run's buys (ADR-042). With a cause in it an increase that
@@ -481,6 +483,7 @@ def resize_positions(
         for sym in pf.positions.keys() - placed:
             disqualified[sym] = ctx.unplaced[sym].reason if sym in ctx.unplaced else "not_in_universe"
     exit_wanted = {i.symbol for i, _ in pf.intents if i.reason.startswith("exit:")}  # step 7's intents, filled or not
+    beyond = {r.symbol for place, r in enumerate(ranks, start=1) if place / len(ranks) > params.cut_off_pct}
     prices = ltp_map(ctx.broker, [i.symbol for i in buys]) if buys else {}
     for intent in buys:
         if intent.symbol in disqualified:  # new money into a name the entry filters refuse (ADR-034)
@@ -500,6 +503,9 @@ def resize_positions(
         # a ranked name has passed this with the entry filters; one the ranking does not hold is asked here (ADR-046)
         if (reason := stop_disqualification(ctx.snapshots.get(intent.symbol), params)) is not None:
             rows[intent.symbol]["action"] = f"SKIP:disqualified:{reason}"
+            continue
+        if intent.symbol in beyond:  # kept by the wider hold cut-off, and not a name the run would buy (ADR-045)
+            rows[intent.symbol]["action"] = "SKIP:beyond_cutoff"
             continue
         if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)
             rows[intent.symbol]["action"] = "SKIP:reconcile"
@@ -689,7 +695,7 @@ def buy_candidates(
             pct_rank = (idx + 1) / total
             row: dict[str, Any] = {"rank": idx + 1, "symbol": r.symbol, "pct_rank": pct_rank}
             candidates.append(row)
-            if pct_rank > s.cut_off_pct:
+            if pct_rank > params.cut_off_pct:
                 row["decision"] = "SKIP:beyond_cutoff"
                 continue
             if len(pf.positions) >= s.max_positions:

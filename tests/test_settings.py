@@ -55,7 +55,8 @@ def test_defaults_match_the_former_module_constants():
     assert (s.index_symbol, s.index_exchange, s.use_full_nifty_universe) == ("NIFTY 50", "NSE", False)
     assert (s.risk_factor, s.atr_period, s.max_weight, s.max_positions) == (0.002, 20, 0.10, 25)
     assert (s.resize_after_days, s.trim_above_weight) == (0, 0.15)  # and the risk above: ADR-055
-    assert (s.cut_off_pct, s.exit_multiple, s.max_atr_pct) == (0.20, 5.0, 0.10)
+    assert (s.cut_off_pct, s.hold_cut_off_pct) == (0.20, 0.35)  # to buy, and to hold: ADR-045
+    assert (s.exit_multiple, s.max_atr_pct) == (5.0, 0.10)
     assert (s.universe_most_traded, s.universe_hold_rank, s.universe_min_price) == (500, 0, 10.0)  # ADR-052
     assert (s.trading_weekday, s.env_cashflow, s.cashflow_note) == (2, 0.0, "env-cashflow")
     assert (s.fees_pct, s.slippage_pct) == (0.0015, 0.0005)
@@ -159,6 +160,9 @@ def test_junk_boolean_refuses_to_start(raw):
         ("max_weight", 1.5),
         ("cut_off_pct", 0),
         ("cut_off_pct", 1.01),
+        ("hold_cut_off_pct", -0.01),
+        ("hold_cut_off_pct", 1.01),
+        ("hold_cut_off_pct", float("nan")),
         ("risk_factor", -0.001),
         ("kite_rps", -1),
         ("kite_historical_rps", 0),
@@ -187,7 +191,10 @@ def test_out_of_range_values_are_rejected(field, value):
         ("trading_weekday", 0),
         ("trading_weekday", 6),
         ("max_weight", 0.1499),  # up to the line of the trim, and to 1 without one (test_trim.py)
-        ("cut_off_pct", 1),
+        ("cut_off_pct", 0.35),  # up to the hold's default, and to 1 with a hold that is named (test_cut_offs.py)
+        ("hold_cut_off_pct", 0),
+        ("hold_cut_off_pct", 0.2),
+        ("hold_cut_off_pct", 1),
         ("kite_rps", 0),
         ("kite_historical_rps", 3),
         ("kite_quote_rps", 2),

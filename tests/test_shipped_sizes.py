@@ -100,7 +100,7 @@ def by_hand(broker, symbol: str, equity: float) -> int:
 @pytest.mark.parametrize("last", ["2026-01-07", None], ids=["a rebalance long ago", "none on record"])
 def test_a_run_makes_no_rebalance_trims_what_is_too_much_and_buys_at_the_new_size(make_context, last):
     broker = market(wide="CCC")
-    ctx = make_context(broker, artifacts=True, shipped=True, cut_off_pct=0.6)
+    ctx = make_context(broker, artifacts=True, shipped=True, cut_off_pct=0.6, hold_cut_off_pct=0)
     ctx.universe = StaticUniverse(DRIFTS)
     if last:
         save_state(ctx.settings.state_file, {"last_resize_date": last})
@@ -128,7 +128,7 @@ def test_a_run_makes_no_rebalance_trims_what_is_too_much_and_buys_at_the_new_siz
 
 def test_a_forced_rebalance_brings_a_small_holding_to_the_new_size(make_context):
     broker = market(wide="CCC")
-    ctx = make_context(broker, artifacts=True, shipped=True, cut_off_pct=0.6, force_resize=True)
+    ctx = make_context(broker, artifacts=True, shipped=True, cut_off_pct=0.6, hold_cut_off_pct=0, force_resize=True)
     ctx.universe = StaticUniverse(DRIFTS)
     write_portfolio(ctx.settings.portfolio_file, {"BBB": 1})
     run(ctx)
@@ -140,7 +140,9 @@ def test_a_forced_rebalance_brings_a_small_holding_to_the_new_size(make_context)
 def test_an_account_with_nothing_of_the_strategys_and_a_share_of_the_owners_buys_beside_it(make_context):
     broker = market(wide="AAA")
     broker.set_account([held("BBB", 4_321, isin=B)], Funds(None, None, None, 100_000.0))  # worth far more than the cash
-    ctx = make_context(broker, artifacts=True, shipped=True, cut_off_pct=0.6, allow_kite_execution=True)
+    ctx = make_context(
+        broker, artifacts=True, shipped=True, cut_off_pct=0.6, hold_cut_off_pct=0, allow_kite_execution=True
+    )
     ctx.universe = StaticUniverse(MEMBERS, LISTINGS)
     write_record(Path(ctx.settings.outside_holdings_file), on_record((B, "BBB")))
 

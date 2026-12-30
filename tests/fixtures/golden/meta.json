@@ -29,6 +29,7 @@
     "max_weight": 0.1,
     "max_positions": 6,
     "cut_off_pct": 0.4,
+    "hold_cut_off_pct": 0,
     "max_atr_pct": 0.1,
     "exit_multiple": 5.0,
     "allow_kite_execution": false

@@ -36,7 +36,8 @@ TABLES = ["universe.csv", "ranking.csv", "exits.csv", "sizing.csv", "candidates.
 HEADERLESS = ["portfolio_after.csv"]
 # what a config has beside those: the table of the trim, which is on unless it is set to 0 (ADR-055)
 MORE_TABLES = {"as_shipped": ["trims.csv"]}
-SIZES = {"risk_factor", "resize_after_days", "trim_above_weight"}
+# what `as_shipped` leaves to the settings: the three sizes, and the two ends of the ranking (ADR-045)
+LEFT = {"risk_factor", "resize_after_days", "trim_above_weight", "cut_off_pct", "hold_cut_off_pct"}
 
 
 def load_meta() -> dict:
@@ -86,11 +87,15 @@ def read_table(path: Path, headerless: bool) -> pd.DataFrame:
 
 @pytest.mark.parametrize("config", ["even_week", "odd_week", "as_shipped"])
 def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, update_golden):
-    """Two weeks with the sizes named, a rebalance due in one, and one that leaves them to the settings (ADR-055)."""
+    """Two weeks on the values the suite was written against, a rebalance due in one, and one on what ships (ADR-055).
+
+    In that one the holding at place 8 of 30 is kept: it is beyond the cut-off for a buy, 0.20, and within the
+    one for a holding, 0.35 (ADR-045).
+    """
     meta = load_meta()
     shipped = config == "as_shipped"
-    named = {k: v for k, v in meta["settings"].items() if not (shipped and k in SIZES)}
-    assert shipped or named.keys() >= SIZES
+    named = {k: v for k, v in meta["settings"].items() if not (shipped and k in LEFT)}
+    assert shipped or named.keys() >= LEFT
     tables = TABLES + MORE_TABLES.get(config, [])
     as_of = datetime.fromisoformat(meta["configs"][config]["as_of"])
     account = tmp_path / "account"

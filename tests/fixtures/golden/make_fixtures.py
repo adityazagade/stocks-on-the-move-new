@@ -125,12 +125,14 @@ SPECS: list[Spec] = [
 PORTFOLIO_BEFORE = {"HOLDFAST": 50, "ANCHOR": 2000, "DRIFTER": 150, "CLIFF": 100, "IDEAX-BE": 500}
 SETTINGS = {
     "starting_cash": 500_000,
-    "risk_factor": 0.002,  # this and the next two are left to the settings in the config `as_shipped` (ADR-055)
+    # the three sizes and the two cut-offs are left to the settings in the config `as_shipped` (ADR-055, ADR-045)
+    "risk_factor": 0.002,
     "resize_after_days": 12,
     "trim_above_weight": 0,
     "max_weight": 0.10,
     "max_positions": 6,  # two survivors plus four buys, so the fifth candidate hits the ceiling
     "cut_off_pct": 0.40,
+    "hold_cut_off_pct": 0,
     "max_atr_pct": 0.10,
     "exit_multiple": 5.0,
     "allow_kite_execution": False,

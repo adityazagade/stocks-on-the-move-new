@@ -432,7 +432,7 @@ def test_a_shorter_lookback_still_reads_the_candles_the_turnover_needs(ready):
     assert bt.parse_overrides(["universe_most_traded=4"], base).history_days == base.history_days == 127
 
     ctx = ready(SET, universe_most_traded=0)
-    ctx.params = dataclasses.replace(on, cut_off_pct=0.5)
+    ctx.params = dataclasses.replace(on, cut_off_pct=0.5, hold_cut_off_pct=0)
     run(ctx)
     assert ranked(ctx) == ["AAA", "BBB", "CCC", "DDD"] and set(ctx.portfolio.positions) == {"AAA", "BBB"}
 

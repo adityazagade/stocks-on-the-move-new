@@ -46,8 +46,8 @@ def make_settings(tmp_path) -> Callable[..., Settings]:
     def make(*, state_files: bool = True, shipped: bool = False, **overrides) -> Settings:
         """``state_files=False`` leaves the six state paths at their production defaults under ``runs_dir``.
 
-        ``shipped=True`` leaves out the three sizes the suite was written against (ADR-055), so that what a
-        run does by default is what a test sees.
+        ``shipped=True`` leaves out what the suite was written against, the three sizes of before ADR-055 and
+        the one cut-off of before ADR-045, so that what a run does by default is what a test sees.
         """
         values = {
             "kite_api_key": "test-key",
@@ -62,6 +62,7 @@ def make_settings(tmp_path) -> Callable[..., Settings]:
         }
         if not shipped:  # the defaults before ADR-055: what a test of the size rebalance needs
             values.update(risk_factor=0.001, resize_after_days=12, trim_above_weight=0)
+            values.update(hold_cut_off_pct=0)  # and before ADR-045: a holding is judged by CUT_OFF_PCT
         if state_files:  # explicit paths at the tmp root, so tests can assert what a run did and did not write
             values.update(
                 portfolio_file=str(tmp_path / "current_portfolio.csv"),

@@ -154,7 +154,7 @@ def test_a_share_dearer_than_the_cap_is_closed_and_not_bought_back(make_context)
         broker = bull_market(DRIFTS)
         broker.ltps["NSE:AAA"] = 20_000.0  # one share is 17% of the account; the run would like to own AAA
         ctx = make_context(broker, artifacts=True, cut_off_pct=0.6, plan_only=plan, allow_kite_execution=False)
-        ctx.params = StrategyParams(cut_off_pct=0.6, **TRIMMING)
+        ctx.params = StrategyParams(cut_off_pct=0.6, hold_cut_off_pct=0, **TRIMMING)
         ctx.universe = StaticUniverse(DRIFTS, LISTED)
         Path(ctx.settings.portfolio_file).write_text("AAA,1\n")
 

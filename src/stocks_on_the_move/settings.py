@@ -41,6 +41,12 @@ HOLD_RANK_TOO_LOW = (
     "give that count or more, or 0 for one and a half times it"
 )
 
+# and of the two ends of the ranking a holding is judged by (ADR-045)
+HOLD_CUT_OFF_TOO_LOW = (
+    "HOLD_CUT_OFF_PCT below CUT_OFF_PCT would sell what the run may buy; "
+    "give CUT_OFF_PCT or more, or 0 for the same as CUT_OFF_PCT"
+)
+
 # and of the limits on a holding after it is bought (ADR-043)
 TRIM_TOO_LOW = (
     "TRIM_ABOVE_WEIGHT at or under MAX_WEIGHT would sell what the run may buy; "
@@ -230,9 +236,18 @@ class Settings(BaseSettings):
         gt=0,
         le=1,
         description=(
-            "Hold and buy only names ranked in this top fraction of the ranking. Since ADR-033 the ranking is "
-            "every scoreable name in the universe, not only those that pass the entry filters, so this fraction "
-            "covers more names than it did."
+            "Buy only names ranked in this top fraction of the ranking. Since ADR-033 the ranking is every "
+            "scoreable name in the universe, not only those that pass the entry filters, so this fraction covers "
+            "more names than it did. What is held is judged by HOLD_CUT_OFF_PCT (ADR-045)."
+        ),
+    )
+    hold_cut_off_pct: float = Field(
+        0.35,
+        ge=0,
+        le=1,
+        description=(
+            "Sell a holding once it ranks outside this top fraction of the ranking (ADR-045). At least CUT_OFF_PCT: "
+            "a holding between the two is kept and not added to. 0 = the same as CUT_OFF_PCT; 1 = never sell on rank."
         ),
     )
     exit_multiple: float = Field(
@@ -400,6 +415,14 @@ class Settings(BaseSettings):
             raise ValueError(HOLD_RANK_TOO_LOW)
         return value
 
+    @field_validator("hold_cut_off_pct")
+    @classmethod
+    def _hold_what_may_be_bought(cls, value: float, info: ValidationInfo) -> float:
+        """Not between nothing and the entry cut-off; one that is itself refused has its own message (ADR-045)."""
+        if 0 < value < info.data.get("cut_off_pct", 0):
+            raise ValueError(HOLD_CUT_OFF_TOO_LOW)
+        return value
+
     @field_validator("trim_above_weight")
     @classmethod
     def _something_limits_a_holding(cls, value: float, info: ValidationInfo) -> float:
@@ -531,6 +554,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "max_positions",
             "min_position_fraction",
             "cut_off_pct",
+            "hold_cut_off_pct",
             "exit_multiple",
             "max_atr_pct",
             "max_gap_pct",
