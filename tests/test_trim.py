@@ -30,7 +30,7 @@ from stocks_on_the_move.universe import Listing, StaticUniverse
 from test_backtest import RUN_DAY, candles_frame, tiny_replay
 from test_block_buys import CASH, agreeing, earlier_run, live_run, order_row
 from test_moved_holding import MEMBERS, X, live, market
-from test_reconcile import DRIFTS, LISTED, LOG, NIFTY, bull_market, entry, held, read_table, todays_ledger
+from test_reconcile import DRIFTS, LISTED, LOG, NIFTY, A, bull_market, entry, held, read_table, todays_ledger
 
 TRIMMING: dict[str, Any] = {
     "resize_after_days": 0,
@@ -83,6 +83,46 @@ def test_a_holding_above_the_line_is_sold_down_to_the_cap_and_one_at_it_is_left(
         "UNDER": ("", "HOLD"),
         "AT": ("", "HOLD"),
     }
+
+
+@pytest.mark.parametrize(
+    ("price", "qty", "others", "sells"),
+    [
+        (506.6, 237, 680_363.8, False),  # exactly fifteen hundredths of the equity, and a hair more to a float
+        (506.6, 237, 680_363.79, True),  # a paisa less of cash, and it is above the line
+        (1139.45, 219, 1_414_057.45, False),
+        (1139.45, 219, 1_414_057.44, True),
+        (2545.05, 634, 9_143_516.3, False),
+        (2545.05, 634, 9_143_516.29, True),
+    ],
+)
+def test_at_the_line_is_not_above_it_whatever_a_float_makes_of_the_price(make_context, price, qty, others, sells):
+    ctx = step(make_context, {"AAA": price}, {"AAA": qty}, others)
+    trim_positions(ctx)
+    assert (sold(ctx) != {}) is sells and actions(ctx)["AAA"] == ("SELL" if sells else "HOLD")
+
+
+@pytest.mark.parametrize(
+    ("price", "kept", "cash"),
+    [
+        (10.05, 222, 15_617.7),
+        (177.05, 222, 275_135.7),
+        (2050.55, 60, 861_231.0),
+        (2232.3, 225, 3_515_872.5),
+        (100.0, 100, 70_000.0),
+    ],
+)
+def test_a_target_that_is_a_whole_number_of_shares_is_kept_whole(make_context, price, kept, cash):
+    # a tenth of the equity is the kept shares to the paisa, and a hair under them to a float, all but the last
+    ctx = step(make_context, {"AAA": price}, {"AAA": 3 * kept}, cash)
+    trim_positions(ctx)
+    assert trims(ctx)["AAA"]["target_qty"] == str(kept) and ctx.portfolio.positions == {"AAA": kept}
+
+
+def test_cash_that_a_run_added_up_in_floats_counts_to_the_paisa(make_context):
+    ctx = step(make_context, {"AAA": 100.0}, {"AAA": 150}, math.nextafter(85_000.0, 0))  # a hair under
+    trim_positions(ctx)
+    assert actions(ctx) == {"AAA": "HOLD"}
 
 
 class DriftingBroker(FakeBroker):
@@ -316,7 +356,7 @@ def test_an_equity_that_is_not_above_nought_trims_nothing(make_context, caplog, 
         trim_positions(ctx)
     row = trims(ctx)["AAA"]
     assert sold(ctx) == {} and (row["weight"], row["target_qty"], row["action"]) == ("", "", "SKIP:no_equity")
-    assert len(trim_lines(caplog)) == 1 and "the equity is" in trim_lines(caplog)[0]
+    assert len(trim_lines(caplog)) == 1 and "the equity is not above nought" in trim_lines(caplog)[0]
 
 
 def test_the_first_reason_that_applies_is_the_one_named(make_context, caplog):
@@ -468,7 +508,26 @@ def test_a_run_that_compares_nothing_has_no_count_to_wait_for(make_context, sett
     assert ctx.portfolio.unconfirmed == set() and actions(ctx) == {"AAA": "SELL"}
 
 
-def test_a_moved_holding_nobody_could_follow_is_left_alone(make_context):
+@pytest.mark.parametrize("mode", ["block_buys", "warn"])
+def test_a_holding_the_list_no_longer_names_is_left_alone_when_the_funds_could_not_be_read(
+    make_context, monkeypatch, mode
+):
+    broker = market("XYZ-BE")
+    broker.ltps["NSE:XYZ"] = 100.0  # a quote still comes back for the old symbol, and the broker's count agrees
+    monkeypatch.setattr(broker, "funds", failing)
+    monkeypatch.setattr(pipeline, "rank_step", lambda ctx_, universe: [])  # so that no exit is tried
+    ctx = live(make_context, broker, {"XYZ": 400, "AAA": 300}, [held("XYZ", 400), held("AAA", 300, isin=A)])
+    ctx.settings = ctx.settings.model_copy(update={"reconcile": mode, **TRIMMING})
+    ctx.universe = StaticUniverse(MEMBERS, {"AAA": Listing(A, "EQ")})
+
+    run(ctx)
+
+    assert ctx.portfolio.followed == {} and ctx.portfolio.unconfirmed == {"XYZ"}  # AAA is borne out as ever
+    assert actions(ctx)["XYZ"] == "SKIP:unconfirmed" and "XYZ" not in sold(ctx)
+
+
+def test_a_moved_holding_nobody_could_follow_is_left_alone(make_context, monkeypatch):
+    monkeypatch.setattr(pipeline, "rank_step", lambda ctx_, universe: [])  # so that no exit is tried
     broker = market("XYZ-BE")
     broker.ltps["NSE:XYZ"] = 100.0  # a quote still comes back for the old symbol
     ctx = live(make_context, broker, {"XYZ": 400}, [held("XYZ", 400)], reconcile="warn", **TRIMMING)
@@ -478,6 +537,7 @@ def test_a_moved_holding_nobody_could_follow_is_left_alone(make_context):
 
     assert entry(ctx)["unresolved"] == [{"symbol": "XYZ", "reason": "no_isin"}]
     assert ctx.portfolio.unconfirmed == {"XYZ"}  # though a row of the broker's bears out the count
+    assert actions(ctx)["XYZ"] == "SKIP:unconfirmed"
 
 
 # ── the sale that filled and was never booked ────────────────────────────
@@ -583,8 +643,19 @@ NAMED = {
 def test_what_does_not_go_together_is_refused_by_the_settings_and_by_set(monkeypatch, values, message):
     with pytest.raises(SettingsError, match=message):
         from_environment(monkeypatch, **values)
-    with pytest.raises(ValueError, match=f"(?i){next(iter(values))}|MAX_WEIGHT|TRIM_ABOVE_WEIGHT"):
+    with pytest.raises(ValueError) as refused:
         bt.parse_overrides([f"{name.lower()}={value}" for name, value in values.items()], StrategyParams())
+    said = str(refused.value).upper()
+    together = [{"TRIM_ABOVE_WEIGHT", "MAX_WEIGHT"}] * ("MAX_WEIGHT:" not in message and "under" in message)
+    together += [{"TRIM_ABOVE_WEIGHT", "RESIZE_AFTER_DAYS"}] * ("RESIZE" in message)
+    for names in together or [set(values)]:
+        assert all(name in said for name in names), said
+
+
+@pytest.mark.parametrize("days", [0.5, 12.0, True, False, math.nan, math.inf, "12", None, -1])
+def test_an_interval_that_is_no_whole_number_is_refused_whoever_builds_the_parameters(days):
+    with pytest.raises(ValueError, match="resize_after_days"):
+        StrategyParams(resize_after_days=days, trim_above_weight=0.15)
 
 
 @pytest.mark.parametrize(

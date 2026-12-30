@@ -43,7 +43,7 @@ HOLD_RANK_TOO_LOW = (
 
 # and of the limits on a holding after it is bought (ADR-043)
 TRIM_TOO_LOW = (
-    "a line at or under MAX_WEIGHT would sell what the run may buy; "
+    "TRIM_ABOVE_WEIGHT at or under MAX_WEIGHT would sell what the run may buy; "
     "give a fraction above MAX_WEIGHT, 1 to never trim, or 0 for no trim"
 )
 NOTHING_LIMITS_A_HOLDING = (

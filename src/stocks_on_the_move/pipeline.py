@@ -17,6 +17,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from fractions import Fraction
 from typing import Any
 
 from stocks_on_the_move.broker import Instrument, describe
@@ -529,18 +530,23 @@ def trim_positions(ctx: RunContext) -> None:
             prices[sym] = close
     rows = {sym: {"symbol": sym, "qty": qty, "price": prices.get(sym)} for sym, qty in pf.positions.items()}
 
+    # worked out in whole paise and exact fractions: a float puts a holding at the line a hair above it, and a
+    # target of 100 shares a hair under 100
     unvalued = [sym for sym in pf.positions if sym not in prices]
-    equity = pf.cash + sum(qty * prices.get(sym, 0.0) for sym, qty in pf.positions.items())
-    if rows and (unvalued or not (math.isfinite(equity) and equity > 0)):
-        why = f"no price for {', '.join(unvalued)}" if unvalued else f"the equity is {equity:.2f}"
+    values = {sym: qty * _exact(prices[sym]) for sym, qty in pf.positions.items() if sym in prices}
+    equity = _exact(round(pf.cash, 2)) + sum(values.values()) if math.isfinite(pf.cash) else Fraction(0)
+    if rows and (unvalued or equity <= 0):
+        why = f"no price for {', '.join(unvalued)}" if unvalued else "the equity is not above nought"
         logger.warning("TRIM: no holding can be weighed (%s): nothing is trimmed this run", why)
         for row in rows.values():
             row["action"] = "SKIP:unvalued" if unvalued else "SKIP:no_equity"
         ctx.artifacts.write_table("trims", TRIM_COLUMNS, rows.values())
         return
 
-    weights = {sym: qty * prices[sym] / equity for sym, qty in pf.positions.items()}
-    over = [sym for sym, weight in weights.items() if weight > params.trim_above_weight]
+    line = _exact(params.trim_above_weight) * equity
+    cap = _exact(params.max_weight) * equity
+    weights = {sym: float(value / equity) for sym, value in values.items()}
+    over = [sym for sym, value in values.items() if value > line]
     earlier = unsettled_orders(ctx, (ctx.started or ctx.now()).date()) if over else 0
     tried = {intent.symbol for intent, _ in pf.intents if intent.side == "SELL"}
     for sym, weight in weights.items():
@@ -548,7 +554,7 @@ def trim_positions(ctx: RunContext) -> None:
     for sym in over:
         left = "no_price"
         if sym in quotes:
-            target = math.floor(equity * params.max_weight / prices[sym])
+            target = math.floor(cap / _exact(prices[sym]))
             rows[sym]["target_qty"] = target
             left = _trim_left_alone(ctx, sym, earlier_orders=earlier, tried=tried)
         if left:
@@ -559,6 +565,11 @@ def trim_positions(ctx: RunContext) -> None:
         fill = trade(ctx, intent)
         rows[sym]["action"] = outcome_for(ctx, intent, fill)
     ctx.artifacts.write_table("trims", TRIM_COLUMNS, rows.values())
+
+
+def _exact(figure: float) -> Fraction:
+    """A finite figure as the decimal number it is written as: 0.15 is fifteen hundredths, which no float is."""
+    return Fraction(repr(float(figure)))
 
 
 def _trim_left_alone(ctx: RunContext, sym: str, *, earlier_orders: int, tried: Collection[str]) -> str:

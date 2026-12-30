@@ -76,6 +76,9 @@ class StrategyParams:
         """What a rule cannot be asked with, however the value came: ``--set`` passes no setting (ADR-044)."""
         if self.turnover_lookback < 1:
             raise ValueError("turnover_lookback is a number of candles, 1 or more")
+        # a whole number, whoever builds this: half a day would be due on every run, and True is an int
+        if not isinstance(self.resize_after_days, int) or isinstance(self.resize_after_days, bool):
+            raise ValueError("resize_after_days is a whole number of days")
         if self.resize_after_days < 0:
             raise ValueError("resize_after_days is a number of days, 0 or more")
         if not 0 < self.max_weight <= 1:  # refuses what is no number as well, which compares with nothing

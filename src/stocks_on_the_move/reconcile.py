@@ -631,7 +631,6 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     moves: list[Move] = []
     positions: Mapping[str, int] = pf.positions
     result: Comparison | None = None
-    unresolved: Mapping[str, Unresolved] = {}
     # what the trim leaves alone (ADR-043): every holding, unless the rows say more of it
     unconfirmed = {symbol.upper() for symbol in pf.positions}
     if account.holdings is not None:
@@ -653,7 +652,10 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             warned = warned or bool(moves or unresolved)
             positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
         result = compare(positions, account.holdings, listings, booked)
-        unconfirmed = {row.symbol for row in result.rows if row.verdict not in ("match", "more")} | set(unresolved)
+        unconfirmed = {row.symbol for row in result.rows if row.verdict not in ("match", "more")}
+        # and one the instrument list no longer names, whatever its row says: not followed, or, with the funds
+        # not read, never looked at. The names carried above are the list's own
+        unconfirmed.update(row.symbol for row in result.rows if f"NSE:{row.symbol}" not in ctx.tokens)
         counts.update(
             holdings_compared=len(result.compared),
             holdings_with_t1=result.with_t1,
