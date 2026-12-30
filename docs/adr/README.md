@@ -50,7 +50,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Implemented | 2026-12-24 |
 | [ADR-044](ADR-044-a-most-traded-universe-mode.md) | A most-traded universe mode | Superseded | 2026-12-24 |
 | [ADR-045](ADR-045-separate-cut-offs-for-entry-and-for-holding.md) | Separate cut-offs for entry and for holding | Proposed | 2026-12-24 |
-| [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Accepted | 2026-12-24 |
+| [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Implemented | 2026-12-24 |
 | [ADR-047](ADR-047-no-size-increase-in-a-holding-the-run-tried-to-exit.md) | No size increase in a holding the run tried to exit | Implemented | 2026-12-25 |
 | [ADR-048](ADR-048-no-buy-of-a-name-sold-the-same-day.md) | No buy of a name sold the same day | Implemented | 2026-12-25 |
 | [ADR-049](ADR-049-a-send-is-tried-again-only-on-a-429-by-its-status.md) | A send is tried again only on a 429 by its status | Implemented | 2026-12-29 |

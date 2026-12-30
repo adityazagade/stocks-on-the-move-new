@@ -1,6 +1,6 @@
 # ADR-046: No entry below the trailing stop
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -341,6 +341,68 @@ or under the 100-day average: what a close at that price would sell on.
   revised to test the live price as well, agreed with the reviewer, built
   and pushed, on the terms of ADR-043: it is accepted when the reviewer
   says so. The reviewer accepted the fourth draft as it stood.
+- 2026-12-30: Built, reviewed and Implemented, as the plan has it: the last
+  close, the price and the documents, one commit each, and a fourth with
+  the reviewer's four corrections. None of the four changed what is bought.
+  An infinite best ask read `spread` and now reads `no_price`. A replay's
+  log could name the stop for a buy its table refused as `no_price`. The
+  line a plan ends on said that a refused buy could not be priced or
+  afforded. And `ONBOARDING.md` said more of the next run than is known.
+  The reviewer then approved the code, and agreed to this status once the
+  replays below did.
+
+**The validation of step 4**, on the corrected code. The suite of 2,069
+tests passes on Python 3.13 and 3.12, with `uv run ty check` and the
+hooks. Of 25 small wrong changes tried against the new code a test notices
+every one. In the golden files only CLIFF moves, in both weeks: it is
+ranked first, closed below its stop, and now reads `trailing_stop` in
+`ranking.csv` and `universe.csv`. It was held and is sold as before.
+
+Beside the outside engine, in five one-year replays on Kite's candles with
+flat charges and slippage, the package made the same trades in the same
+order, the same refusals and the same equity to the paisa:
+
+| Run dates | Trades | Passed over on the close | New positions refused | Top-ups refused |
+|---|---|---|---|---|
+| Wednesdays, July 2016 to June 2017 | 654 | 6 | 0 | 3 |
+| Wednesdays, July 2019 to June 2020 | 401 | 2 | 0 | 1 |
+| Thursdays, July 2021 to June 2022 | 478 | 16 | 1 | 1 |
+| Thursdays, July 2023 to June 2024 | 630 | 11 | 1 | 2 |
+| Wednesdays, July 2025 to June 2026 | 444 | 9 | 0 | 1 |
+
+"Passed over on the close" counts a name not held, inside the cut-off and
+ranked above a name bought new on that date, once for every date. The last
+two columns are `below_stop`. RENUKA is an example of both: passed over on
+2021-07-22, and refused at the price on 2021-07-29. The engine without the
+two tests made other trades in all five.
+
+Beside the code before it, at the defaults:
+
+| Pair | Run dates | Ranked rows | Now `trailing_stop` | Trades before | Trades after |
+|---|---|---|---|---|---|
+| NSE's files, 2016-01-06 to 2026-12-23 | 573 | 284,302 | 1,794 | 5,610 | 5,551 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | 53 | 26,459 | 160 | 223 | 220 |
+
+Every ranked name, place, percentile and score is the same, and so is every
+field of `universe.csv` that was kept: the name, the verdict and its reason,
+the last close, the turnover and its place. The exception is the names in
+the fourth column, which were qualified before. The five columns of
+indicators were not kept; the code that works them out has not changed.
+None reads `no_stop`. The first decision that differs was traced in each
+pair, with the stop worked out by hand from the candles:
+
+- On NSE's files, the price test. On 2016-08-03 CASTEXTECH opened at 12.00
+  under a stop of 12.48, after a close of 12.60, and MFSL was bought.
+- On Kite's candles, the last close. On 2025-12-24 CHENNPETRO had closed at
+  825.80 under a stop of 881.70, and VEDL was bought.
+
+Over the 573 dates the code before opened 48 positions in a name that had
+closed below its stop, and the new code none. The price test refused 13
+buys there, two new positions and 11 top-ups, and none on Kite's 53 dates.
+These counts say what the rule does and claim no return.
+
+**Follow-up, by hand:** the owner's `PLAN_ONLY=1` run before the next live
+run.
 
 ## References
 
