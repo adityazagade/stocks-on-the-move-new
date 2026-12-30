@@ -1,6 +1,6 @@
 # ADR-055: An account that is invested by default
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -296,6 +296,39 @@ acceptance was the reviewer's to give: "I accept ADR-055 as written at
 `fb88121`, with ADR-043 marked Superseded and its remaining decisions
 carried forward." It had six corrections to the first draft and none to the
 second. ADR-043 is marked Superseded from the same commit.
+
+**Implemented on 2026-12-30**, in the steps of the plan. The reviewer
+approved the code as it was and had two corrections beside it: the tests of
+the defaults now read an environment that says nothing else, and
+`ONBOARDING.md` has the rebalance before the trim, as the run has.
+
+**The validation of step 3.** The suite of 2,499 tests passes on Python
+3.13 and 3.12, with `uv run ty check` and the hooks. No golden file that was
+there moved, nor the pinned replay. Of 11 small wrong changes to the
+defaults, to what the parameters take from them and to the message, the
+tests notice every one, the check of `.env.example` left aside.
+
+Each pair below is the code before at the three values and the new code at
+the same, once by its defaults and once by the environment. Every file, and
+every row of the four tables kept by date, is the same to the byte, but for
+the scratch paths in `params.json`. The code before is `fe26603`, and in the
+second pair the replay kept from ADR-053's validation, whose code differs
+from it on a replay's path in the words of messages, help and comments
+alone:
+
+| Pair | New code | Run dates | Trades | Ranking rows |
+|---|---|---|---|---|
+| NSE's files, 2016-01-06 to 2026-12-23 | nothing set | 573 | 2,148 | 359,901 |
+| NSE's files, 2016-01-06 to 2026-12-23 | the three of before | 573 | 5,551 | 359,924 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | nothing set | 53 | 88 | 51,005 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | the three of before | 53 | 220 | 51,007 |
+
+The reviewer agreed to this status once the two corrections were in, both
+suites passed and the four pairs came out the same.
+
+**Still by hand, before the next live run, and no condition of the status:**
+the owner's plan, whose `run.json` shows that no line in `.env` holds one of
+the three back.
 
 ## References
 
