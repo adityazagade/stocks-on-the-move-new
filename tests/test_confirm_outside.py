@@ -171,15 +171,18 @@ def test_an_entry_has_the_nse_symbol_of_a_share_and_none_for_what_is_no_share(de
         held("CCC-N1", 1, isin="INE999000066"),  # a bond of the company whose share the strategy may buy
         held("543210", 1, isin="INE999000058", exchange="BSE"),
         held("SHARE", 1, isin="INE999000025", exchange="BSE"),  # the same security again: one entry, by NSE's symbol
+        held("598765", 1, isin="INE999000074", exchange="BSE"),  # the list has two symbols for it, so it names none
         OTHER,
     ]
     d = desk(rows, {})
+    listings |= {symbol: Listing("INE999000074", "EQ") for symbol in ("ONE", "TWO")}
     d.source = StaticUniverse(MEMBERS, listings)
     d.use("yes")
     assert {(e.symbol, e.nse_symbol) for e in d.record.entries} == {
         ("SHARE-BE", "SHARE"),
         ("CCC-N1", ""),
         ("543210", "LISTED"),
+        ("598765", ""),
         ("540000", ""),
     }
 
@@ -352,6 +355,10 @@ def no_list(d: Desk) -> None:
     d.source = StaticUniverse(MEMBERS)
 
 
+def a_list_without_isins(d: Desk) -> None:
+    d.source = StaticUniverse(MEMBERS, dict.fromkeys(LISTINGS, Listing("", "EQ")))
+
+
 def a_list_that_fails(d: Desk) -> None:
     class Failing(StaticUniverse):
         def symbols(self):
@@ -382,6 +389,7 @@ def unanswered_today(d: Desk) -> None:
         (broken_state, "strategy_state.json cannot be read exactly"),
         (holdings_fail, "holdings could not be read"),
         (no_list, "NSE's list could not be read, or has no ISINs"),
+        (a_list_without_isins, "NSE's list could not be read, or has no ISINs"),
         (a_list_that_fails, "NSE's list could not be read, or has no ISINs"),
         (traded_today, "a trade was booked today"),
         (filled_today, "an order of a live run today may have filled"),
@@ -463,6 +471,8 @@ def test_a_live_runs_orders_that_are_not_wholly_readable_are_not_read(desk, text
     d.refused("orders.csv cannot be read exactly")
     path.unlink()  # a live run sends no order without its row, so no table is no order
     path.symlink_to("elsewhere.csv")
+    d.refused("orders.csv cannot be read exactly")
+    (path.parent / "elsewhere.csv").write_text(HEAD + "\n")  # nor is one followed: it is not the table the run left
     d.refused("orders.csv cannot be read exactly")
     path.unlink()
     d.use("yes")
@@ -574,6 +584,14 @@ def test_a_purchase_is_known_by_whatever_row_the_account_has_of_it(desk):
     [
         ([held("OLD", 4_321, isin=N, exchange="BSE")], "OLD"),
         ([held("NEW", 4_321, isin=N), held("OLD", 0, isin=N, exchange="BSE")], "NEW"),
+        (  # by way of a third row: MID has two ISINs, and OLD the second of them
+            [
+                held("MID", 4_321, isin=N, exchange="BSE"),
+                held("MID", 0, isin="INE999000041", exchange="BSE"),
+                held("OLD", 0, isin="INE999000041", exchange="BSE"),
+            ],
+            "MID",
+        ),
     ],
 )
 def test_a_purchase_is_known_by_the_symbol_bse_has_for_it(desk, rows, offered):
@@ -586,7 +604,9 @@ def test_a_purchase_is_known_by_the_symbol_bse_has_for_it(desk, rows, offered):
 def test_a_purchase_the_list_gives_no_isin_for_is_pointed_out(desk):
     d = desk([OWNED], {})
     d.traded(("OLDNAME", "BUY", YESTERDAY))
+    d.live_run(order("NEVERHELD", status="REJECTED", filled="0"))
     assert "gives no ISIN for" in d.use("yes").said and "OLDNAME" in d.terminal.said
+    assert "NEVERHELD" not in d.terminal.said
 
 
 def test_a_sale_and_an_order_that_filled_nothing_are_no_purchase(desk):
@@ -658,8 +678,10 @@ def test_a_record_put_back_needs_no_answer(desk):
 def test_a_record_without_the_mark_gets_it_with_the_next_write(desk):
     d = desk([OWNED, OTHER], {})
     recorded(d, (OWN, "OWNED"), mark=False)
+    save_state(d.settings.state_file, {"last_resize_date": "2026-01-07"})  # which it keeps
     d.use("yes")
-    assert read_state(d.settings.state_file) == {OUTSIDE_MARK: True} and set(d.on_record) == {OWN, N}
+    assert read_state(d.settings.state_file) == {OUTSIDE_MARK: True, "last_resize_date": "2026-01-07"}
+    assert set(d.on_record) == {OWN, N}
 
 
 # ── the command and a run ────────────────────────────────────────────────

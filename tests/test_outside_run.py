@@ -588,6 +588,18 @@ def test_a_buy_is_refused_by_the_same_evidence_as_a_sale():
     assert own.refusal("NEW", "BUY", []) == "outside_portfolio" and own.refusal("AAA", "BUY", []) is None
 
 
+def test_a_sale_is_asked_about_as_a_holding_and_a_buy_by_whether_the_ledger_has_the_stock():
+    own = Ownership(on_record((OWN, "")), (held("AAA", 5, isin=A),), LISTINGS)
+    assert own.refusal("AAA", "SELL", []) is None and own.refusal("AAA", "BUY", ["AAA"]) is None
+    assert own.refusal("AAA", "BUY", []) == "outside_portfolio"
+
+
+def test_a_holding_in_a_series_nses_list_is_not_asked_for_is_known_by_its_own_row():
+    for isin, refusal in ((X, None), (OWN, "ownership_conflict"), ("", "ownership_unresolved")):
+        own = Ownership(on_record((OWN, "")), (held("XYZ-SM", 5, isin=isin),), LISTINGS)
+        assert own.of_holding("XYZ-SM") == refusal
+
+
 @pytest.mark.parametrize("mode", ["off", "warn", "block_buys"])
 def test_what_speaks_against_one_holding_speaks_against_every_one_of_the_same_security(make_context, mode):
     """The list gives BBB and EEE one ISIN, and the broker's row of EEE has the one on record."""

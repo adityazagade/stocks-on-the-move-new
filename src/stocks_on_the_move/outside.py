@@ -117,10 +117,9 @@ def read_record(path: Path) -> OutsideRecord | None:
 
 
 def text_of(record: OutsideRecord) -> str:
-    """The record as it is written; ``ValueError`` for one this module's own reader would not take as it is."""
+    """The record as it is written; ``ValueError`` for one this module's own reader would not take."""
     text = record.to_json()
-    if set(OutsideRecord.from_json(text).entries) != set(record.entries):
-        raise ValueError("a record that does not read back as it is")
+    OutsideRecord.from_json(text)
     return text
 
 

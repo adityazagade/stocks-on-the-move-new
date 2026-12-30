@@ -448,8 +448,8 @@ def _bought(inputs: Inputs) -> set[str]:
 
 def _purchases_of(inputs: Inputs, own: Ownership, entry: Entry) -> Withheld | None:
     """The purchases of this stock in the strategy's own records, under any symbol of its; ``None`` for none."""
-    isins, symbols = _may_be(own, [entry.isin], [entry.symbol, entry.nse_symbol])
-    same = {s for s in _bought(inputs) if _forms(s) & symbols or _may_be(own, (), [s])[0] & isins}
+    _, symbols = _may_be(own, [entry.isin], [entry.symbol, entry.nse_symbol])
+    same = {symbol for symbol in _bought(inputs) if _forms(symbol) & symbols}
 
     where: list[str] = []
     if any(trade.side == "BUY" and trade.symbol in same for trade in inputs.trades):
