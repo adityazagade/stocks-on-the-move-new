@@ -17,10 +17,10 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    narrows either to its 500 most traded names by rupees (ADR-052),
 3. sells holdings that fell out of the top of the ranking, dropped below their
    100-day moving average, or hit a trailing stop,
-4. every second week (`RESIZE_AFTER_DAYS`, twelve or more days since the
-   last time; 0 switches it off), resizes what is left toward an ATR-based
-   risk target; and where `TRIM_ABOVE_WEIGHT` asks for it, on every run,
-   sells down a holding that has become too much of the account (ADR-043),
+4. sells down a holding that has become too much of the account
+   (`TRIM_ABOVE_WEIGHT`, above 15% by default); and only where
+   `RESIZE_AFTER_DAYS` asks for it, every so many days, resizes what is left
+   toward an ATR-based risk target (ADR-043, ADR-055),
 5. if bullish and there is cash, buys down the ranking until it runs out of
    cash or slots, and buys nothing that is below its own trailing stop
    (ADR-046).
@@ -61,6 +61,9 @@ the code:
   regression multiplied by its R², the default since `4d5c7ab`. A backtest
   with `--set score=blend` uses the sum of the 21, 63 and 126-day returns
   at equal weights, without R², since `e5fe55e`.
+- The book brings every position back to its target size every second week.
+  Here none is by default, and a trim limits what one holding may become
+  (ADR-055).
 - The ADRs have not caught up with that default: ADR-028, which proposed
   it, is Rejected, and ADR-030 is Proposed. Changing the score or a
   lookback again is a strategy ADR with the golden test as its evidence
@@ -217,8 +220,8 @@ behind each step.
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; saves the date first, and makes none it cannot save (ADR-053). With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
-| 9.5 | Trim | `trim_positions` | Only with `TRIM_ABOVE_WEIGHT` set between 0 and 1. A holding worth more than that fraction of equity is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
+| 9 | Resize | `resize_positions`, `size` | Off by default: with `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes a rebalance (ADR-043, ADR-055). Above 0, when `strategy_state.json` records none or one that many days ago or more. It saves the date first, and makes none it cannot save (ADR-053). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9.5 | Trim | `trim_positions` | On every run that gets here, unless `TRIM_ABOVE_WEIGHT` is 0 or 1. A holding worth more than that fraction of equity, 0.15 by default (ADR-055), is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `trade` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034), and neither is any BUY at a price below the name's trailing stop: `SKIP:below_stop` (ADR-046). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
@@ -373,13 +376,22 @@ above it, the code buys as many shares as the cash covers (ADR-026). `1` is
 the book's rule, full positions only; `0` buys any fragment.
 
 **What limits a holding after it is bought** is one of two rules (ADR-043).
-The size rebalance moves every holding back to its target when the last one
-is `RESIZE_AFTER_DAYS` old. The trim, off by default, looks on every run for
-a holding above `TRIM_ABOVE_WEIGHT` of equity and sells it down to
-`MAX_WEIGHT`. The line must be above `MAX_WEIGHT`. With the rebalance off
-and no trim the run refuses to start; `TRIM_ABOVE_WEIGHT=1` is how you say
-that you want no limit. Changing either one changes what the next run
-trades: read a `PLAN_ONLY=1` run first.
+The trim looks on every run for a holding above `TRIM_ABOVE_WEIGHT` of
+equity, 0.15 by default, and sells it down to `MAX_WEIGHT`. The line must be
+above `MAX_WEIGHT`. The size rebalance, off by default, moves every holding
+back to its target when the last one is `RESIZE_AFTER_DAYS` old. With the
+rebalance off and no trim the run refuses to start; `TRIM_ABOVE_WEIGHT=1` is
+how you say that you want no limit. Changing either one changes what the
+next run trades: read a `PLAN_ONLY=1` run first.
+
+**The three defaults go together** (ADR-055). At `RISK_FACTOR` 0.002 the
+account was about four fifths invested over the ten years replayed, where
+the 0.001 of before left about half in cash, and its falls were deeper.
+Without a rebalance a holding keeps the shares it was bought with: a new
+`RISK_FACTOR` sizes new positions alone, and `FORCE_RESIZE=1` on one run
+asks for the old ones to be brought to it. The strategy of before ADR-055 is
+`RISK_FACTOR=0.001`, `RESIZE_AFTER_DAYS=12` and `TRIM_ABOVE_WEIGHT=0`, all
+three.
 
 The trim sells on a valuation, so it is careful with it. One batch of quotes
 gives every weight; a holding with no quote counts at its last close and is
@@ -1244,16 +1256,19 @@ tree assembled from the golden tables; `tests/test_outside.py`,
 `tests/test_outside_run.py` and `tests/test_confirm_outside.py` the record of
 outside holdings, what a run does with it and the command that writes it
 (ADR-053). To test a strategy function, take the `ctx` fixture
-(a `RunContext` over `fakes.FakeBroker` with the clock frozen on a Wednesday
-and no rebalance on record, so one is due), add instruments with `broker.add_equity(...)` and
+(a `RunContext` over `fakes.FakeBroker` with the clock frozen on a Wednesday,
+the three sizes of before ADR-055 and no rebalance on record, so one is due;
+`make_context(shipped=True)` has the defaults), add instruments with `broker.add_equity(...)` and
 prices with `broker.ltps[...]`, then assert on `broker.orders` and
 `ctx.portfolio`.
 
 **The golden test.** `tests/test_golden.py` (ADR-009) runs the whole pipeline
-against the frozen, synthetic inputs in `tests/fixtures/golden/` twice, once
-with the last rebalance fourteen days back and once seven, and compares the ADR-006 tables (`universe`,
-`ranking`, `exits`, `sizing`, `candidates`, `trades`, `portfolio_after`) with
-the committed files under `expected/`. It is the answer to "did the ranking,
+against the frozen, synthetic inputs in `tests/fixtures/golden/` three times:
+with a rebalance every twelve days, the last one fourteen days back and then
+seven, and as it ships, with no rebalance and the trim (ADR-055). It
+compares the ADR-006 tables (`universe`, `ranking`, `exits`, `sizing`,
+`candidates`, `trades`, `portfolio_after`, and `trims` in the third) with the
+committed files under `expected/`. It is the answer to "did the ranking,
 the exits or the sizes change" for a strategy edit, a pandas upgrade (ADR-003)
 or a Python bump. When a change is meant to alter them, run
 `uv run pytest --update-golden`, read the diff of `expected/`, and explain it
@@ -1312,8 +1327,8 @@ ADR-019's broker-confirmed fills.
 - **ATR** Average True Range, here a simple 20-day mean of the true range. Used for sizing and the trailing stop.
 - **Trailing stop** `EXIT_MULTIPLE` (5) ATRs below the highest close of 40 days, both read through the last close. A holding that closes below it is sold; nothing is bought below it (ADR-046).
 - **MA** Simple moving average: the mean of the last N closes (ADR-024; EMAs until then).
-- **Resize cadence** `RESIZE_AFTER_DAYS`, twelve by default, or more days since `last_resize_date` in `runs/strategy_state.json`; 0 is off (ADR-043).
-- **Trim** Selling a holding above `TRIM_ABOVE_WEIGHT` of equity down to `MAX_WEIGHT` of it, on any run (ADR-043). Off by default.
+- **Resize cadence** `RESIZE_AFTER_DAYS` or more days since `last_resize_date` in `runs/strategy_state.json`; 0, the default, is off (ADR-043, ADR-055).
+- **Trim** Selling a holding above `TRIM_ABOVE_WEIGHT` of equity, 0.15 by default, down to `MAX_WEIGHT` of it, on any run (ADR-043, ADR-055).
 - **LTP** Last traded price, from Kite's batched `ltp()` endpoint.
 - **Series** The NSE suffix on a tradingsymbol (`-BE`, `-BZ`). `EQ` is the normal rolling-settlement series and has no suffix.
 - **tradingsymbol / instrument_token** Kite's human-readable name and numeric id for an instrument. Candles are keyed by token, orders by tradingsymbol.

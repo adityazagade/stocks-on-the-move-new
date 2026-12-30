@@ -67,8 +67,9 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 | --- | --- |
 | `ALLOW_KITE_EXECUTION=0` | Paper mode: runs the whole pipeline and writes ledgers, sends no orders |
 | `KILL_SWITCH=1` | Ignore the weekday guard and try to sell every holding of the strategy's, then exit. One that may be your own is left (ADR-053): look at what remains |
-| `RESIZE_AFTER_DAYS=<days>` | Days between position-size rebalances; 0 switches the rebalance off (ADR-043) |
-| `TRIM_ABOVE_WEIGHT=<fraction>` | On every run, sell a holding above this fraction of equity down to `MAX_WEIGHT`; off by default (ADR-043) |
+| `RISK_FACTOR=<fraction>` | Equity risked per ATR in sizing a new position, 0.002 by default. In ten-year replays it kept about four fifths of the account invested, and 0.001 about half, with smaller falls (ADR-055) |
+| `RESIZE_AFTER_DAYS=<days>` | Days between position-size rebalances; 0, the default, makes none (ADR-043, ADR-055) |
+| `TRIM_ABOVE_WEIGHT=<fraction>` | On every run, sell a holding above this fraction of equity down to `MAX_WEIGHT`; 0.15 by default (ADR-043, ADR-055) |
 | `FORCE_RESIZE=1` | Rebalance position sizes on this run, whatever `RESIZE_AFTER_DAYS` says |
 | `ENV_CASHFLOW=<amount>` | Record a deposit (+) or withdrawal (-) before trading |
 | `KITE_FORGET_SESSION=1` | Discard the cached Kite session and log in afresh |
