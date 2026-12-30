@@ -125,7 +125,9 @@ SPECS: list[Spec] = [
 PORTFOLIO_BEFORE = {"HOLDFAST": 50, "ANCHOR": 2000, "DRIFTER": 150, "CLIFF": 100, "IDEAX-BE": 500}
 SETTINGS = {
     "starting_cash": 500_000,
-    "risk_factor": 0.002,
+    "risk_factor": 0.002,  # this and the next two are left to the settings in the config `as_shipped` (ADR-055)
+    "resize_after_days": 12,
+    "trim_above_weight": 0,
     "max_weight": 0.10,
     "max_positions": 6,  # two survivors plus four buys, so the fifth candidate hits the ceiling
     "cut_off_pct": 0.40,
@@ -235,16 +237,21 @@ def main() -> None:
     write_csv(HERE / "portfolio_before.csv", None, sorted(PORTFOLIO_BEFORE.items()))
     write_csv(HERE / "cash_ledger.csv", ["date", "amount", "note"], CASH_LEDGER)
     write_csv(HERE / "trades_ledger.csv", TRADE_COLUMNS, TRADES_LEDGER)
+    configs = {
+        name: {
+            "as_of": datetime.combine(d, time(10, 0), tzinfo=IST).isoformat(),
+            "iso_week": d.isocalendar().week,
+            "last_resize_date": (d - timedelta(days=14 if name == "even_week" else 7)).isoformat(),
+        }
+        for name, d in AS_OF.items()
+    }
     meta = {
         "description": "Synthetic golden fixtures (ADR-009). Seeded random walks; no market data.",
         "generated_on": date.today().isoformat(),
         "generator": "tests/fixtures/golden/make_fixtures.py",
         "seed": SEED,
         "candles_end": END.isoformat(),
-        "configs": {
-            name: {"as_of": datetime.combine(d, time(10, 0), tzinfo=IST).isoformat(), "iso_week": d.isocalendar().week}
-            for name, d in AS_OF.items()
-        },
+        "configs": configs | {"as_shipped": configs["even_week"]},
         "settings": SETTINGS,
         "portfolio_before": PORTFOLIO_BEFORE,
         "instruments": [s.as_meta() for s in SPECS],

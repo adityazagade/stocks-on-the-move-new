@@ -887,7 +887,7 @@ def _run(ctx: RunContext) -> None:
 
     # 9) Size rebalance when the last one is old enough (ADR-043), cash-aware
     resize_positions(ctx, bull, ranks=ranks, held_back=held_back)
-    # and, where TRIM_ABOVE_WEIGHT asks for it, a holding that is too much of the account is sold down (ADR-043)
+    # and, unless TRIM_ABOVE_WEIGHT is 0 or 1, a holding that is too much of the account is sold down (ADR-043)
     trim_positions(ctx)
 
     # 10) Cash left after re-sizing

@@ -34,6 +34,9 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 EXPECTED = GOLDEN / "expected"
 TABLES = ["universe.csv", "ranking.csv", "exits.csv", "sizing.csv", "candidates.csv", "trades.csv", "orders.csv"]
 HEADERLESS = ["portfolio_after.csv"]
+# what a config has beside those: the table of the trim, which is on unless it is set to 0 (ADR-055)
+MORE_TABLES = {"as_shipped": ["trims.csv"]}
+SIZES = {"risk_factor", "resize_after_days", "trim_above_weight"}
 
 
 def load_meta() -> dict:
@@ -81,9 +84,14 @@ def read_table(path: Path, headerless: bool) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
-@pytest.mark.parametrize("config", ["even_week", "odd_week"])
+@pytest.mark.parametrize("config", ["even_week", "odd_week", "as_shipped"])
 def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, update_golden):
+    """Two weeks with the sizes named, a rebalance due in one, and one that leaves them to the settings (ADR-055)."""
     meta = load_meta()
+    shipped = config == "as_shipped"
+    named = {k: v for k, v in meta["settings"].items() if not (shipped and k in SIZES)}
+    assert shipped or named.keys() >= SIZES
+    tables = TABLES + MORE_TABLES.get(config, [])
     as_of = datetime.fromisoformat(meta["configs"][config]["as_of"])
     account = tmp_path / "account"
     account.mkdir()
@@ -95,7 +103,8 @@ def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, upda
     )
 
     settings = make_settings(
-        **meta["settings"],
+        shipped=shipped,
+        **named,
         portfolio_file=str(account / "portfolio_before.csv"),
         out_file=str(account / "next_portfolio.csv"),
         cash_ledger_file=str(account / "cash_ledger.csv"),
@@ -123,12 +132,12 @@ def test_pipeline_matches_the_golden_files(config, tmp_path, make_settings, upda
     expected_dir = EXPECTED / config
     if update_golden:
         expected_dir.mkdir(parents=True, exist_ok=True)
-        for name in TABLES + HEADERLESS:
+        for name in tables + HEADERLESS:
             shutil.copy(actual_dir / name, expected_dir / name)
         pytest.skip(f"golden files rewritten in {expected_dir}; review the diff, then run without --update-golden")
 
     assert expected_dir.is_dir(), "no expected files yet: run `uv run pytest --update-golden` once and review them"
-    for name in TABLES + HEADERLESS:
+    for name in tables + HEADERLESS:
         actual = read_table(actual_dir / name, name in HEADERLESS)
         expected = read_table(expected_dir / name, name in HEADERLESS)
         pd.testing.assert_frame_equal(actual, expected, check_exact=False, rtol=1e-9, check_dtype=False, obj=name)

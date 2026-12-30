@@ -624,7 +624,8 @@ NAMED = {
         {"TRIM_ABOVE_WEIGHT": "0.15", "MAX_WEIGHT": "0.15"},
         "TRIM_ABOVE_WEIGHT: .*under MAX_WEIGHT",
     ),
-    "both off": ({"RESIZE_AFTER_DAYS": "0"}, "TRIM_ABOVE_WEIGHT: .*RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0"),
+    "a cap raised past the default line": ({"MAX_WEIGHT": "0.2"}, "TRIM_ABOVE_WEIGHT: .*under MAX_WEIGHT"),
+    "both off": ({"TRIM_ABOVE_WEIGHT": "0"}, "TRIM_ABOVE_WEIGHT: .*RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0"),
     "both off, said": (
         {"RESIZE_AFTER_DAYS": "0", "TRIM_ABOVE_WEIGHT": "0"},
         "TRIM_ABOVE_WEIGHT: .*RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0",
@@ -666,7 +667,7 @@ def test_an_interval_that_is_no_whole_number_is_refused_whoever_builds_the_param
         {"RESIZE_AFTER_DAYS": "0", "TRIM_ABOVE_WEIGHT": "1"},
         {"RESIZE_AFTER_DAYS": "91", "TRIM_ABOVE_WEIGHT": "0.101"},
         {"RESIZE_AFTER_DAYS": "0", "TRIM_ABOVE_WEIGHT": "1", "MAX_WEIGHT": "1"},
-        {"MAX_WEIGHT": "1"},
+        {"RESIZE_AFTER_DAYS": "12", "TRIM_ABOVE_WEIGHT": "0", "MAX_WEIGHT": "1"},
     ],
     ids=["the defaults", "the pair tried", "no limit wanted", "both", "a cap of one, no limit", "a cap of one"],
 )
@@ -686,7 +687,7 @@ def test_set_is_held_to_the_values_as_they_end_up_together(make_settings):
     assert (params.max_weight, params.trim_above_weight, params.resize_after_days) == (0.2, 0.3, 0)
 
 
-def test_with_the_defaults_a_run_has_no_such_table(make_context):
+def test_without_a_trim_a_run_has_no_such_table(make_context):
     broker = bull_market(DRIFTS)
     ctx = make_context(broker, artifacts=True)
     ctx.universe = StaticUniverse(DRIFTS, LISTED)

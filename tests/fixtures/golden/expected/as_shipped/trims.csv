@@ -1,0 +1,3 @@
+symbol,qty,price,weight,target_qty,action
+ANCHOR,2000,309.400000,0.486636,410,SELL
+HOLDFAST,50,1196.000000,0.047028,,HOLD

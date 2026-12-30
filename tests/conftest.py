@@ -43,8 +43,12 @@ def update_golden(request: pytest.FixtureRequest) -> bool:
 def make_settings(tmp_path) -> Callable[..., Settings]:
     """``make_settings(**overrides)`` -> a Settings that ignores the environment; paper mode, tmp paths."""
 
-    def make(*, state_files: bool = True, **overrides) -> Settings:
-        """``state_files=False`` leaves the six state paths at their production defaults under ``runs_dir``."""
+    def make(*, state_files: bool = True, shipped: bool = False, **overrides) -> Settings:
+        """``state_files=False`` leaves the six state paths at their production defaults under ``runs_dir``.
+
+        ``shipped=True`` leaves out the three sizes the suite was written against (ADR-055), so that what a
+        run does by default is what a test sees.
+        """
         values = {
             "kite_api_key": "test-key",
             "kite_api_secret": "test-secret",
@@ -56,6 +60,8 @@ def make_settings(tmp_path) -> Callable[..., Settings]:
             "kite_open_browser": False,
             "runs_dir": tmp_path / "runs",
         }
+        if not shipped:  # the defaults before ADR-055: what a test of the size rebalance needs
+            values.update(risk_factor=0.001, resize_after_days=12, trim_above_weight=0)
         if state_files:  # explicit paths at the tmp root, so tests can assert what a run did and did not write
             values.update(
                 portfolio_file=str(tmp_path / "current_portfolio.csv"),

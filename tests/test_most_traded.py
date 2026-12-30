@@ -438,7 +438,7 @@ def test_a_shorter_lookback_still_reads_the_candles_the_turnover_needs(ready):
 
 
 def test_the_parameters_carry_the_settings_and_the_hold_rank_follows_the_count(make_settings):
-    params = StrategyParams.from_settings(make_settings())
+    params = StrategyParams.from_settings(make_settings(shipped=True))
     assert (params.universe_most_traded, params.universe_hold_rank, params.universe_min_price) == (500, 0, 10)
     assert params.hold_rank == 750 and params == StrategyParams()  # the default (ADR-052)
     assert bt.parse_overrides(["universe_most_traded=301"], params).hold_rank == 451  # half a place is dropped

@@ -44,7 +44,7 @@ HOLD_RANK_TOO_LOW = (
 # and of the limits on a holding after it is bought (ADR-043)
 TRIM_TOO_LOW = (
     "TRIM_ABOVE_WEIGHT at or under MAX_WEIGHT would sell what the run may buy; "
-    "give a fraction above MAX_WEIGHT, 1 to never trim, or 0 for no trim"
+    "give a fraction above MAX_WEIGHT, 1 to never trim, or 0 for no trim, which needs RESIZE_AFTER_DAYS above 0"
 )
 NOTHING_LIMITS_A_HOLDING = (
     "RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0 leaves nothing that limits a holding after it is bought; "
@@ -185,19 +185,27 @@ class Settings(BaseSettings):
         description="Cash before any ledger row. Changing it changes the meaning of every historical row.",
         json_schema_extra={"example_default": "<same as ACCOUNT_VALUE>"},
     )
-    risk_factor: float = Field(0.001, ge=0, description="Fraction of equity risked per ATR when sizing a position.")
+    risk_factor: float = Field(
+        0.002,
+        ge=0,
+        description=(
+            "Fraction of equity risked per ATR when sizing a position. In the replays of ADR-055 0.002 kept about "
+            "four fifths of the account invested and 0.001 about half, with smaller falls."
+        ),
+    )
     atr_period: int = Field(20, gt=0, description="Days in the ATR used for sizing and the trailing stop.")
     max_weight: float = Field(0.10, gt=0, le=1, description="Cap on one position as a fraction of equity.")
     resize_after_days: int = Field(
-        12,
+        0,
         ge=0,
         description=(
             "Rebalance position sizes when the last rebalance is at least this many days old, or none is on record "
-            "(ADR-043). 0 = never, unless FORCE_RESIZE is set; TRIM_ABOVE_WEIGHT must then say what limits a holding."
+            "(ADR-043). 0 = never (ADR-055), unless FORCE_RESIZE is set; TRIM_ABOVE_WEIGHT must then say what limits "
+            "a holding."
         ),
     )
     trim_above_weight: float = Field(
-        0,
+        0.15,
         ge=0,
         le=1,
         allow_inf_nan=False,
