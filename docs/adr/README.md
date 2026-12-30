@@ -31,7 +31,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-024](ADR-024-simple-moving-averages-for-regime-and-trend.md) | Simple moving averages for the regime and trend filters | Implemented | 2026-09-12 |
 | [ADR-025](ADR-025-the-gap-filter.md) | Exclude names with a daily move above 15 percent in the last 90 days | Implemented | 2026-09-12 |
 | [ADR-026](ADR-026-a-minimum-size-for-a-new-position.md) | A minimum size for a new position | Implemented | 2026-09-12 |
-| [ADR-027](ADR-027-resize-on-elapsed-time-not-iso-week-parity.md) | Resize on elapsed time since the last resize, not ISO-week parity | Implemented | 2026-09-12 |
+| [ADR-027](ADR-027-resize-on-elapsed-time-not-iso-week-parity.md) | Resize on elapsed time since the last resize, not ISO-week parity | Superseded | 2026-09-12 |
 | [ADR-028](ADR-028-rank-by-the-regression-slope.md) | Rank by the book's regression slope, on backtest evidence | Rejected | 2026-09-12 |
 | [ADR-029](ADR-029-keep-the-account-state-in-runs-outside-git.md) | Keep the account state at the root of `runs/`, outside git | Implemented | 2026-09-13 |
 | [ADR-030](ADR-030-two-strategies-clenow-and-adm-for-stocks.md) | Two strategies, Clenow's and an ADM adapted to stocks, and no hybrid | Proposed | 2026-09-13 |
@@ -47,7 +47,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-040](ADR-040-book-the-broker-charge-schedule.md) | Book the broker's charge schedule, not a flat fee | Accepted | 2026-12-24 |
 | [ADR-041](ADR-041-a-regime-read-that-cannot-stop-the-exits.md) | A regime read that survives holidays and refuses stale or incomplete data | Implemented | 2026-12-24 |
 | [ADR-042](ADR-042-compare-the-ledger-with-the-broker-before-deciding.md) | Compare the ledger with the broker before deciding, and keep hold of a holding the exchange moved | Superseded | 2026-12-24 |
-| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Proposed | 2026-12-24 |
+| [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md) | A resize interval that can be switched off, and a trim above a hard cap | Accepted | 2026-12-24 |
 | [ADR-044](ADR-044-a-most-traded-universe-mode.md) | A most-traded universe mode | Superseded | 2026-12-24 |
 | [ADR-045](ADR-045-separate-cut-offs-for-entry-and-for-holding.md) | Separate cut-offs for entry and for holding | Proposed | 2026-12-24 |
 | [ADR-046](ADR-046-no-entry-below-the-trailing-stop.md) | No entry below the trailing stop | Proposed | 2026-12-24 |

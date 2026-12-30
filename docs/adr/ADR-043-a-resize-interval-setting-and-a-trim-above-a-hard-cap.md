@@ -1,6 +1,6 @@
 # ADR-043: A resize interval that can be switched off, and a trim above a hard cap
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -369,3 +369,10 @@ A tolerance band: act when a holding is 25% or 50% off.
   `pipeline.py` (`resize_positions`), `reconcile.py`
   (`unsettled_orders`), `rules.py` (`size`), `settings.py`
   (`force_resize`, `max_weight`)
+
+## Implementation Status
+
+- 2026-12-30: Accepted. The owner asked that day for the reviewer to
+  review this ADR, for the two of us to agree on it, and for it to be
+  accepted once the reviewer said so. The reviewer accepted the third
+  revision as it stood. ADR-027 is marked Superseded in the same commit.

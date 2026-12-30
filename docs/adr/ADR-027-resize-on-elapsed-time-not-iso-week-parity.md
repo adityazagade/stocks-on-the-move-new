@@ -1,8 +1,8 @@
 # ADR-027: Resize on elapsed time since the last resize, not ISO-week parity
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-043](ADR-043-a-resize-interval-setting-and-a-trim-above-a-hard-cap.md)
 - **Date**: 2026-09-12
-- **Last Updated**: 2026-09-13
+- **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
 
 ## Context
