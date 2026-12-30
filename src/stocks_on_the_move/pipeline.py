@@ -83,6 +83,7 @@ from stocks_on_the_move.rules import (
     rank,
     regime,
     size,
+    stop_disqualification,
     unplaced,
     unrankable,
 )
@@ -389,7 +390,9 @@ def resize_positions(
     at new risk is what those filters decide — and a decrease always goes
     (ADR-034). With the most-traded universe on, so is an increase of any
     holding the ranking does not hold, under the reason ``universe.csv``
-    gives it (ADR-044). Nor is a holding this run
+    gives it (ADR-044). With it off, a holding outside the ranking is still
+    not increased below its trailing stop or without one: an empty ranking
+    says nothing of it (ADR-046). Nor is a holding this run
     tried to exit increased, whatever became of the exit's order: refused,
     unfilled or filled in part, the run wanted it closed (ADR-047). Nor one
     with a sale booked on the run's date, by this run or an earlier one of
@@ -465,10 +468,11 @@ def resize_positions(
         ctx.artifacts.write_table("sizing", SIZING_COLUMNS, rows.values())
         return
 
+    snaps = ctx.snapshots
+    ranked = {r.symbol for r in ranks}
     disqualified = {r.symbol: r.reason for r in ranks if not r.qualified}
     if params.universe_most_traded:  # no new money into a holding the ranking does not hold, whatever keeps it out
-        placed = {r.symbol for r in ranks}
-        for sym in pf.positions.keys() - placed:
+        for sym in pf.positions.keys() - ranked:
             disqualified[sym] = ctx.unplaced[sym].reason if sym in ctx.unplaced else "not_in_universe"
     exit_wanted = {i.symbol for i, _ in pf.intents if i.reason.startswith("exit:")}  # step 7's intents, filled or not
     prices = ltp_map(ctx.broker, [i.symbol for i in buys]) if buys else {}
@@ -486,6 +490,10 @@ def resize_positions(
             continue
         if sold_today(ctx, intent.symbol):  # no buy of a name with a sale booked today (ADR-048)
             rows[intent.symbol]["action"] = "SKIP:sold_today"
+            continue
+        # a ranked name was asked this with the entry filters; one the ranking does not hold is asked here (ADR-046)
+        if intent.symbol not in ranked and (reason := stop_disqualification(snaps.get(intent.symbol), params)):
+            rows[intent.symbol]["action"] = f"SKIP:disqualified:{reason}"
             continue
         if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)
             rows[intent.symbol]["action"] = "SKIP:reconcile"

@@ -171,10 +171,11 @@ def disqualification(snap: Snapshot, params: StrategyParams, bands: PriceBands =
 
     In order: the issuer's series and the price band, which say whether the
     exchange will trade the name at all (ADR-034); then close above the trend
-    average (ADR-024), ATR as a fraction of price, the gap filter (ADR-025).
-    These say whether a name is worth opening a position in;
-    only the trend average and the gap rule also say anything about closing
-    one (ADR-033).
+    average (ADR-024), ATR as a fraction of price, the gap filter (ADR-025),
+    and the trailing stop (ADR-046). These say whether a name is worth opening
+    a position in. The trend average, the gap rule and the stop also say
+    something about closing one (ADR-033), and the run does not buy on a close
+    its own stop would sell on.
     """
     if series_of(snap.symbol) in NON_COMPLIANT_SERIES:
         return "non_compliant"
@@ -186,7 +187,20 @@ def disqualification(snap: Snapshot, params: StrategyParams, bands: PriceBands =
         return "atr_pct"
     if not math.isnan(snap.max_gap) and snap.max_gap >= params.max_gap_pct:
         return "gap"
-    return None
+    return stop_disqualification(snap, params)
+
+
+def stop_disqualification(snap: Snapshot | None, params: StrategyParams) -> str | None:
+    """Why the trailing stop keeps new money out of a name, on its last close; ``None`` when it does not (ADR-046).
+
+    ``trailing_stop`` when the last close is below the level, as the exit has
+    it, and ``no_stop`` when there is no level: what the run could not stop
+    out of, it does not buy.
+    """
+    level = stop_level(snap, params)
+    if snap is None or level is None:
+        return "no_stop"
+    return "trailing_stop" if snap.last < level else None
 
 
 def evaluate(snap: Snapshot, params: StrategyParams, bands: PriceBands = NO_BANDS) -> Evaluation:
@@ -375,15 +389,25 @@ def size(snap: Snapshot, account_equity: float, params: StrategyParams) -> Sizin
 
 
 # ── 4 ▸ exit rules ───────────────────────────────────────────────────────
+def stop_level(snap: Snapshot | None, params: StrategyParams) -> float | None:
+    """The trailing stop at the last close: the rolling high close less n ATRs, or ``None`` when there is none.
+
+    There is none without a snapshot, with too few candles for the ATR or for
+    the high, and without an ATR. A level below nought is one like any other.
+    """
+    if snap is None or snap.error is not None or snap.rows < params.atr_period + 1:
+        return None
+    level = snap.rolling_high - params.exit_multiple * snap.atr
+    return level if math.isfinite(level) else None
+
+
 def trailing_stop(snap: Snapshot | None, params: StrategyParams) -> tuple[bool, float | None]:
     """(hit, stop level) for the n×ATR trailing stop under the rolling high close."""
     if snap is None or snap.error is not None or snap.rows < params.atr_period + 1:
         logger.warning("Not enough candles for trailing stop")
         return False, None
-    if math.isnan(snap.atr):
-        return False, None
-    stop_level = snap.rolling_high - params.exit_multiple * snap.atr
-    return snap.last < stop_level, stop_level
+    level = stop_level(snap, params)
+    return level is not None and snap.last < level, level
 
 
 @dataclass(frozen=True)
@@ -427,7 +451,7 @@ def exit_check(
         reasons.append("below_ma100")
     if snap is not None and snap.error is None and not math.isnan(snap.max_gap) and snap.max_gap >= params.max_gap_pct:
         reasons.append("gap")
-    hit, stop_level = trailing_stop(snap, params)
+    hit, level = trailing_stop(snap, params)
     if hit:
         reasons.append("trailing_stop")
-    return ExitCheck(tuple(reasons), stop_level)
+    return ExitCheck(tuple(reasons), level)
