@@ -133,12 +133,12 @@ class Settings(BaseSettings):
         False, description="1 = rank every NSE equity instead of the NIFTY 500 constituents."
     )
     universe_most_traded: int = Field(
-        0,
+        500,
         ge=0,
         description=(
             "Rank, and open positions in, only this many names of the list above: the ones with the highest median "
-            "rupee turnover over their last 126 candles (ADR-044). 500 with USE_FULL_NIFTY_UNIVERSE=1 is the most "
-            "traded 500 of the exchange. 0 = the whole list, as if the rule were not there."
+            "rupee turnover over their last 126 candles (ADR-052). 500 with USE_FULL_NIFTY_UNIVERSE=1 is the most "
+            "traded 500 of the exchange. 0 = the whole list, and then no entry filter looks at how much a name trades."
         ),
     )
     universe_hold_rank: int = Field(
@@ -194,7 +194,6 @@ class Settings(BaseSettings):
     exit_multiple: float = Field(
         5.0, gt=0, description="Trailing stop: sell when the close is this many ATRs below the 40-day high close."
     )
-    min_volume: int = Field(10_000, ge=0, description="Minimum 20-day average volume for a name to be ranked.")
     max_atr_pct: float = Field(0.10, gt=0, description="Skip names whose ATR exceeds this fraction of their price.")
     max_gap_pct: float = Field(
         0.15,
@@ -469,7 +468,6 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "min_position_fraction",
             "cut_off_pct",
             "exit_multiple",
-            "min_volume",
             "max_atr_pct",
             "max_gap_pct",
             "min_price_band_pct",

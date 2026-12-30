@@ -171,8 +171,8 @@ def disqualification(snap: Snapshot, params: StrategyParams, bands: PriceBands =
 
     In order: the issuer's series and the price band, which say whether the
     exchange will trade the name at all (ADR-034); then close above the trend
-    average (ADR-024), 20-day volume, ATR as a fraction of price, the gap
-    filter (ADR-025). These say whether a name is worth opening a position in;
+    average (ADR-024), ATR as a fraction of price, the gap filter (ADR-025).
+    These say whether a name is worth opening a position in;
     only the trend average and the gap rule also say anything about closing
     one (ADR-033).
     """
@@ -182,8 +182,6 @@ def disqualification(snap: Snapshot, params: StrategyParams, bands: PriceBands =
         return reason
     if snap.last <= snap.ma100:
         return "below_ma100"
-    if snap.avg_vol_20 < params.min_volume:
-        return "volume"
     if math.isnan(snap.atr) or (snap.last > 0 and snap.atr / snap.last > params.max_atr_pct):
         return "atr_pct"
     if not math.isnan(snap.max_gap) and snap.max_gap >= params.max_gap_pct:
@@ -416,9 +414,9 @@ def exit_check(
 
     The gap rule is stated here rather than inherited from the ranking, so that
     a gapped name that now takes its place in the ranking still exits on it
-    (ADR-025's Option 4 stays rejected; ADR-033). The volume floor and the ATR
-    ceiling are not here: both were chosen to keep a name out of a new position,
-    neither as a reason to close a working one.
+    (ADR-025's Option 4 stays rejected; ADR-033). The ATR ceiling is not here:
+    it was chosen to keep a name out of a new position, not as a reason to close
+    a working one.
     """
     if rank is None:
         return ExitCheck((f"unranked:{unranked_cause}" if unranked_cause else "unranked",))

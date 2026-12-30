@@ -64,7 +64,7 @@ class Candle(TypedDict):
     high: float
     low: float
     close: float
-    volume: int
+    volume: int | None  # None when the broker gave none, or one that is not a finite number (ADR-052)
 
 
 @dataclass(frozen=True)
@@ -371,7 +371,7 @@ def _holding_from(row: Mapping[str, Any]) -> Holding:
 
 
 def _figure(value: Any) -> float | None:
-    """A cash figure as a float; ``None`` when the answer had none, or one that is not a finite number."""
+    """A figure as a float; ``None`` when the answer had none, or one that is not a finite number."""
     if value is None or isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
     try:
@@ -379,6 +379,17 @@ def _figure(value: Any) -> float | None:
     except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
+
+
+def _volume(value: Any) -> int | None:
+    """The shares traded in a candle; ``None`` when the answer had none, or one that is not a finite number.
+
+    A volume that raised here lost the name all its candles, and a name without candles is sold (ADR-052).
+    """
+    number = _figure(value)
+    if number is None:
+        return None
+    return value if isinstance(value, int) else int(number)
 
 
 class KiteBroker:
@@ -569,7 +580,7 @@ class KiteBroker:
                 high=float(row["high"]),
                 low=float(row["low"]),
                 close=float(row["close"]),
-                volume=int(row.get("volume", 0)),
+                volume=_volume(row.get("volume")),
             )
             for row in raw
         ]

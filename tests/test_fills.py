@@ -338,7 +338,8 @@ def test_resize_moves_the_quantity_by_what_filled(make_context):
     broker = FakeBroker()
     broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
-    ctx = make_context(broker, artifacts=True, fill_poll_seconds=1.0, fill_timeout_seconds=1)
+    waits = {"fill_poll_seconds": 1.0, "fill_timeout_seconds": 1}
+    ctx = make_context(broker, artifacts=True, universe_most_traded=0, **waits)  # the step alone, with no ranking
     funded(ctx, cash=100_000.0)
     build_token_cache(ctx)
     ctx.portfolio.positions = {"FAT": 1000, "THIN": 1}

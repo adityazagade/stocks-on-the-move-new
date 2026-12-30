@@ -111,8 +111,8 @@ SPECS: list[Spec] = [
     Spec("NEWBIE", 1041, "history", 0.0030, 0.005, 200, days=60, notes="60 rows, below MIN_HISTORY"),
     Spec("ROOKIE", 1042, "history", 0.0020, 0.005, 150, days=90),
     Spec("GHOSTLY", 1043, "history", days=0, notes="listed, no candles at all"),
-    Spec("THINLY", 1051, "volume", 0.0020, 0.005, 800, volume=2_000),
-    Spec("QUIETLY", 1052, "volume", 0.0025, 0.005, 95, volume=5_000),
+    Spec("THINLY", 1051, "few_shares", 0.0020, 0.005, 800, volume=2_000, notes="ranks below the cut-off"),
+    Spec("QUIETLY", 1052, "few_shares", 0.0025, 0.005, 95, volume=5_000, notes="bought: no floor in shares, ADR-052"),
     Spec("JUMPY", 1061, "atr_pct", 0.0030, 0.060, 40, spread=0.12),
     Spec("WILDCAT", 1062, "atr_pct", 0.0020, 0.080, 15, spread=0.15),
     # Never reaches the ranking
@@ -129,7 +129,6 @@ SETTINGS = {
     "max_weight": 0.10,
     "max_positions": 6,  # two survivors plus four buys, so the fifth candidate hits the ceiling
     "cut_off_pct": 0.40,
-    "min_volume": 10_000,
     "max_atr_pct": 0.10,
     "exit_multiple": 5.0,
     "allow_kite_execution": False,

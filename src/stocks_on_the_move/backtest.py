@@ -99,6 +99,7 @@ from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent
 from stocks_on_the_move.execution import sendable
+from stocks_on_the_move.indicators import numbers
 from stocks_on_the_move.ledger import TRADE_COLUMNS, append_cashflow, save_state, write_portfolio
 from stocks_on_the_move.logging_setup import configure_logging
 from stocks_on_the_move.momentum import authenticate
@@ -175,7 +176,7 @@ OLD_CONVENTIONS = Conventions(fill="close", locked="fill", slippage="flat")  # w
 
 def slippage_rate(turnover: float | None) -> float:
     """The tier's slippage a side for a mean rupee turnover a day; the thin rate when it is unknown."""
-    if turnover is None or math.isnan(turnover):
+    if turnover is None or not math.isfinite(turnover):
         return SLIPPAGE_THIN
     for floor, rate in SLIPPAGE_TIERS:
         if turnover >= floor:
@@ -357,7 +358,7 @@ class ReplayCandles:
             self._closes[token] = dict(zip(days, frame["close"].astype(float), strict=True))
             self._day_list[token] = days.tolist()
             self._ohlc[token] = frame[["open", "high", "low", "close"]].to_numpy(dtype=float, copy=True)
-            self._turnover[token] = (frame["close"].astype(float) * frame["volume"].astype(float)).to_numpy()
+            self._turnover[token] = numbers(frame["close"]) * numbers(frame["volume"])  # nan where one is no number
         self.as_of: date | None = None
 
     @classmethod

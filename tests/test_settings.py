@@ -54,7 +54,8 @@ def test_defaults_match_the_former_module_constants():
     assert (s.allow_kite_execution, s.kill_switch, s.force_resize) == (True, False, False)
     assert (s.index_symbol, s.index_exchange, s.use_full_nifty_universe) == ("NIFTY 50", "NSE", False)
     assert (s.risk_factor, s.atr_period, s.max_weight, s.max_positions) == (0.001, 20, 0.10, 25)
-    assert (s.cut_off_pct, s.exit_multiple, s.min_volume, s.max_atr_pct) == (0.20, 5.0, 10_000, 0.10)
+    assert (s.cut_off_pct, s.exit_multiple, s.max_atr_pct) == (0.20, 5.0, 0.10)
+    assert (s.universe_most_traded, s.universe_hold_rank, s.universe_min_price) == (500, 0, 10.0)  # ADR-052
     assert (s.trading_weekday, s.env_cashflow, s.cashflow_note) == (2, 0.0, "env-cashflow")
     assert (s.fees_pct, s.slippage_pct) == (0.0015, 0.0005)
     assert (s.kite_rps, s.kite_historical_rps, s.kite_quote_rps, s.kite_max_retries) == (2.0, 2.75, 1.0, 6)

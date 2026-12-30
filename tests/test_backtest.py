@@ -415,6 +415,7 @@ def test_each_edge_of_the_slippage_table():
         0.0100,
     ]
     assert bt.slippage_rate(None) == bt.slippage_rate(math.nan) == bt.slippage_rate(0.0) == 0.0100  # unknown is thin
+    assert bt.slippage_rate(math.inf) == 0.0100  # no figure either, and not the busiest name of all
 
 
 def test_turnover_is_the_mean_of_the_last_twenty_candles_before_the_run_date():
@@ -426,6 +427,16 @@ def test_turnover_is_the_mean_of_the_last_twenty_candles_before_the_run_date():
     assert candles.close_before(1, RUN_DAY) == 100.0 and candles.mark_price(1, RUN_DAY) == 1.0
     assert candles.bar_on(1, RUN_DAY) == (1.0, 1.0, 1.0, 1.0) and candles.bar_on(1, RUN_DAY + timedelta(days=1)) is None
     assert candles.mark_price(1, RUN_DAY + timedelta(days=1)) == 1.0  # no candle that day: its last close
+
+
+@pytest.mark.parametrize("bad", ["n/a", None, math.nan, math.inf])
+def test_a_volume_that_is_not_a_number_stops_no_replay_and_is_charged_as_unknown(bad):
+    deep = [(100.0, 100.0, 100.0, 100.0, 10_000_000)] * 30
+    frame = candles_frame(deep, end=RUN_DAY)
+    frame["volume"] = [bad if n == 5 else v for n, v in enumerate(frame["volume"])]
+    candles = bt.ReplayCandles({1: frame})
+    assert bt.slippage_rate(candles.turnover_before(1, RUN_DAY)) == 0.0005  # the 24th back: not one of the twenty
+    assert bt.slippage_rate(candles.turnover_before(1, business_days(RUN_DAY, 5)[0])) == 0.0100
 
 
 def test_a_fill_names_its_turnovers_rate_and_the_booking_takes_it_once(make_context):

@@ -246,7 +246,7 @@ def test_resize_sells_down_and_buys_up_toward_atr_targets(make_context):
     broker = FakeBroker()
     broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     broker.add_equity("THIN", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
-    ctx = make_context(broker)
+    ctx = make_context(broker, universe_most_traded=0)  # the step alone, with no ranking
     init_cash_balance(ctx)
     build_token_cache(ctx)
     ctx.portfolio.positions = {"FAT": 1000, "THIN": 1}
@@ -677,7 +677,7 @@ def test_a_bad_volume_of_months_ago_does_not_sell_the_holding(make_context):
     broker.add_equity("OTHER", 2, trending_closes(FULL_HISTORY), end=LAST_SESSION)
     bad: Any = "n/a"
     broker.candles[1][60]["volume"] = bad
-    ctx = make_context(broker, cut_off_pct=1.0, artifacts=True)
+    ctx = make_context(broker, cut_off_pct=1.0, universe_most_traded=0, artifacts=True)
     init_cash_balance(ctx)
     build_token_cache(ctx)
     ctx.portfolio.positions = {"HELD": 5}
@@ -1183,7 +1183,7 @@ def withdrawal_account(make_context, **overrides):
     broker = FakeBroker()
     broker.add_equity("FAT", 1, trending_closes(120, start=100.0), end=LAST_SESSION)
     broker.add_equity("LOW", 2, trending_closes(120, start=100.0), end=LAST_SESSION)
-    ctx = make_context(broker, artifacts=True, **overrides)
+    ctx = make_context(broker, artifacts=True, universe_most_traded=0, **overrides)  # the steps alone, no ranking
     init_cash_balance(ctx)
     build_token_cache(ctx)
     ctx.portfolio.positions = {"FAT": 1000, "LOW": 40}

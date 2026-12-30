@@ -210,6 +210,10 @@ def rank_step(ctx: RunContext, universe: list[Instrument]) -> list[RankItem]:
     logger.info("Ranked universe: %d symbols, %d of them buyable", len(ranks), buyable)
     if params.universe_most_traded:
         _log_most_traded(ctx, evaluations, params)
+    elif ctx.settings.use_full_nifty_universe and ctx.settings.allow_kite_execution:  # a live run or a plan of one
+        logger.warning(
+            "UNIVERSE_MOST_TRADED is 0 on the whole exchange: no entry filter looks at how much a name trades (ADR-052)"
+        )
     return ranks
 
 

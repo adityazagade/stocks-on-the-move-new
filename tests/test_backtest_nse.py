@@ -528,6 +528,7 @@ SHORT = {
     "trend_ma_period": 5,
     "regime_ma_period": 5,
     "atr_period": 3,
+    "turnover_lookback": 5,
 }
 FIRST_RUN = 6  # the first session with six candles of a share before it, which is the history a ranking asks for
 
@@ -3411,7 +3412,7 @@ def test_check_reads_the_index_of_a_cache_that_warm_wrote(trends, make_settings,
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 SAME_TABLES = ("trades", "refusals", "weekly", "equity", "equity_daily")
-LOCKED = ("2026-09-16", "BUY", "HOLDFAST", "locked")  # the one order the fixture has both replays refuse
+LOCKED = ("2026-09-16", "BUY", "DELTA", "locked")  # the one order the fixture has both replays refuse
 
 
 def candles_of(cache: Path, token: int) -> dict[str, dict[str, str]]:
@@ -3466,7 +3467,7 @@ def same_candles(tmp_path_factory) -> tuple[Path, nh.Store, list[Instrument], In
     shutil.copytree(GOLDEN / "candles", cache)
     # two shares at one price all day, above the close before it, on the run date the replay would buy the
     # one and sell the other: the purchase is refused as locked, and the sale fills
-    for token, price in ((1021, "1195.0"), (1023, "2010.0")):
+    for token, price in ((1004, "171.0"), (1023, "2010.0")):
         one_price = cache / f"{token}.csv"
         lines = one_price.read_text().splitlines()
         at = next(n for n, line in enumerate(lines) if line.startswith(LOCKED[0]))

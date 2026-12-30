@@ -22,7 +22,6 @@
     "max_weight": 0.1,
     "max_positions": 6,
     "cut_off_pct": 0.4,
-    "min_volume": 10000,
     "max_atr_pct": 0.1,
     "exit_multiple": 5.0,
     "allow_kite_execution": false
@@ -218,14 +217,14 @@
     {
       "symbol": "THINLY",
       "token": 1051,
-      "role": "volume",
-      "notes": ""
+      "role": "few_shares",
+      "notes": "ranks below the cut-off"
     },
     {
       "symbol": "QUIETLY",
       "token": 1052,
-      "role": "volume",
-      "notes": ""
+      "role": "few_shares",
+      "notes": "bought: no floor in shares, ADR-052"
     },
     {
       "symbol": "JUMPY",

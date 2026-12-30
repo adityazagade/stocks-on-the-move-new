@@ -10,7 +10,14 @@ import pandas as pd
 import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY, make_candles, trending_closes
-from stocks_on_the_move.indicators import Snapshot, SnapshotError, annualise, composite_momentum, median_turnover
+from stocks_on_the_move.indicators import (
+    Snapshot,
+    SnapshotError,
+    annualise,
+    composite_momentum,
+    median_turnover,
+    numbers,
+)
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.rules import (
     ExitCheck,
@@ -90,6 +97,29 @@ def test_snapshot_marks_a_short_frame_and_leaves_the_windows_it_cannot_fill_nan(
     assert not math.isnan(snap.last) and not math.isnan(snap.atr)
     assert math.isnan(snap.rolling_high)  # fewer than 40 closes
     assert math.isnan(snap.score) and math.isnan(snap.r2)  # fewer than 91 closes
+
+
+def average_of(volumes) -> float:
+    frame = pd.DataFrame(make_candles([100.0] * len(volumes), end=TODAY))
+    frame["volume"] = volumes
+    return Snapshot.from_candles("AAA", 1, frame, P).avg_vol_20
+
+
+def test_the_average_volume_is_of_the_last_20_candles_and_blank_with_a_bad_one_among_them():
+    assert average_of([*range(1_000, 1_005), *range(1, 21)]) == 10.5
+    assert average_of([3, 4, 8]) == 5  # fewer than twenty: of those there are
+    assert average_of(["n/a"] + [5] * 20) == 5  # one before the twenty is read by nothing here
+    assert average_of([5] * 19 + ["5"]) == 5  # a number written as text is one
+
+
+@pytest.mark.parametrize("bad", ["n/a", "", None, math.nan, math.inf, -math.inf, True])
+def test_no_volume_can_fail_a_snapshot_whatever_it_is(bad):
+    for made in (average_of, lambda volumes: turnover_of([100.0] * len(volumes), volumes)):
+        assert math.isnan(made([5] * 110 + [bad] + [5] * 19))
+    # pandas makes no column of a number this large, unless it is told not to look
+    assert [math.isnan(n) for n in numbers(pd.Series([10**450, math.inf, 5], dtype=object))] == [True, True, False]
+    # each a number, and their sum or their value in rupees too large to be one
+    assert math.isnan(average_of([1e308] * 20)) and math.isnan(turnover_of([100.0] * 126, [1e308] * 126))
 
 
 def turnover_of(closes, volumes) -> float:
@@ -254,7 +284,7 @@ def test_evaluate_names_the_entry_rule_that_disqualified():
     assert falling.reason == "below_ma100"
     assert falling.last is not None and falling.ma100 is not None and falling.last < falling.ma100
     thin = evaluate(snapshot("THIN", trending_closes(150), volume=100), P)
-    assert thin.reason == "volume" and thin.avg_vol_20 == 100
+    assert thin.status == "ranked" and thin.avg_vol_20 == 100  # a figure to read: no filter counts shares (ADR-052)
     wild = evaluate(snapshot("WILD", trending_closes(150), spread=0.25), P)
     assert wild.reason == "atr_pct" and wild.atr_pct is not None and wild.atr_pct > P.max_atr_pct
     steady = trending_closes(150, daily=0.002)
@@ -262,7 +292,7 @@ def test_evaluate_names_the_entry_rule_that_disqualified():
     assert gapped.reason == "gap" and gapped.max_gap is not None and gapped.max_gap >= P.max_gap_pct
 
     # every one of them is scored, ranked and flagged, not dropped
-    for verdict in (falling, thin, wild, gapped):
+    for verdict in (falling, wild, gapped):
         assert verdict.rank is not None, verdict.symbol
         assert verdict.rank.qualified is False and verdict.rank.reason == verdict.reason
         assert verdict.status == "disqualified" and verdict.row()["status"] == "disqualified"
@@ -408,14 +438,12 @@ def test_the_gap_rule_exits_a_ranked_holding():
     assert exit_check(gapped, item, 0.1, off).reasons == ()
 
 
-def test_volume_and_atr_do_not_exit_a_ranked_holding():
-    """Both were chosen to keep a name out of a new position, neither to close a working one (ADR-033)."""
-    thin = snapshot("THIN", trending_closes(150, daily=0.002), volume=100)
+def test_the_atr_cap_does_not_exit_a_ranked_holding():
+    """It was chosen to keep a name out of a new position, not to close a working one (ADR-033)."""
     wild = snapshot("WILD", trending_closes(150, daily=0.002), spread=0.25)
-    assert evaluate(thin, P).reason == "volume" and evaluate(wild, P).reason == "atr_pct"
-    for snap in (thin, wild):
-        item = rank_item(snap.symbol, close=snap.last, ma100=snap.ma100)
-        assert exit_check(snap, item, 0.1, P).reasons == ()
+    assert evaluate(wild, P).reason == "atr_pct"
+    item = rank_item(wild.symbol, close=wild.last, ma100=wild.ma100)
+    assert exit_check(wild, item, 0.1, P).reasons == ()
 
 
 # ── sizing ───────────────────────────────────────────────────────────────

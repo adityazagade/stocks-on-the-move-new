@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -81,6 +82,36 @@ def _max_gap(closes: pd.Series, lookback: int) -> float:
     return float(tail.pct_change().abs().iloc[1:].max())
 
 
+def _number(value: Any) -> float:
+    if isinstance(value, bool | np.bool_):
+        return math.nan
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return math.nan
+
+
+def numbers(values: pd.Series) -> np.ndarray:
+    """The values as floats, ``nan`` for each that is no finite number: nothing, text, a flag, one too large (ADR-052).
+
+    It never raises. A column that is all numbers, as nearly every one is, is converted in one go.
+    """
+    plain = isinstance(values.dtype, np.dtype) and values.dtype.kind in "iuf"
+    out = values.to_numpy(dtype=float) if plain else np.array([_number(v) for v in values], dtype=float)
+    return np.where(np.isfinite(out), out, math.nan)
+
+
+def average_volume(frame: pd.DataFrame, candles: int = 20) -> float:
+    """The mean shares traded a day over the frame's last ``candles`` candles, a figure to read (ADR-052).
+
+    No rule decides on it, so it costs a name nothing: with a volume among them that is not a finite number it is
+    ``nan``, which is no figure, and the snapshot stands.
+    """
+    with np.errstate(over="ignore"):
+        figure = float(numbers(frame["volume"].iloc[-candles:]).mean())
+    return figure if math.isfinite(figure) else math.nan
+
+
 def median_turnover(frame: pd.DataFrame, lookback: int) -> float:
     """The median rupees traded a day, close times volume, over the frame's last ``lookback`` candles (ADR-044).
 
@@ -92,11 +123,11 @@ def median_turnover(frame: pd.DataFrame, lookback: int) -> float:
     if len(frame) < lookback:
         return math.nan
     tail = frame.iloc[-lookback:]
-    close, volume = (pd.to_numeric(tail[name], errors="coerce").astype(float) for name in ("close", "volume"))
-    traded = close * volume
-    if not np.isfinite(traded.to_numpy()).all():
-        return math.nan
-    figure = float(traded.median())
+    with np.errstate(over="ignore"):
+        traded = numbers(tail["close"]) * numbers(tail["volume"])
+        if not np.isfinite(traded).all():
+            return math.nan
+        figure = float(np.median(traded))
     return figure if math.isfinite(figure) and figure > 0 else math.nan
 
 
@@ -151,7 +182,7 @@ class Snapshot:
             ma100=_sma(closes, params.trend_ma_period),
             ma200=_sma(closes, params.regime_ma_period),
             atr=atr(frame, params.atr_period),
-            avg_vol_20=float(frame["volume"].iloc[-20:].mean()),
+            avg_vol_20=average_volume(frame),
             median_turnover=median_turnover(frame, params.turnover_lookback),
             rolling_high=float(closes.rolling(params.stop_window).max().iloc[-1]),
             max_gap=_max_gap(closes, params.gap_lookback),

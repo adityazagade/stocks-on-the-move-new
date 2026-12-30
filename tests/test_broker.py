@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import traceback
 from dataclasses import fields as dataclass_fields
 from datetime import date
@@ -571,6 +572,17 @@ def test_historical_data_passes_kite_flags_and_types_the_rows():
     rows = b.historical_data(1, date(2026, 9, 1), date(2026, 9, 15))
     assert kite.calls[-1] == ("historical_data", 1, date(2026, 9, 1), date(2026, 9, 15), "day", False, False)
     assert rows == [{"date": "2026-09-15", "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10}]
+
+
+def test_a_volume_that_is_not_a_number_is_none_and_loses_no_candle():
+    """One that raised lost the name all its candles, and a name without candles is sold (ADR-052)."""
+    prices = {"open": 1, "high": 2, "low": 0.5, "close": 1.5}
+    given = [7, 7.0, "7", 0, None, "bad", "", math.nan, math.inf, 10**400, True]
+    rows = [{"date": DAY, **prices, "volume": v} for v in given] + [{"date": DAY, **prices}]
+    kite: Any = FakeKite()
+    kite.historical_data = lambda *_, **__: rows
+    b, _ = broker(kite)
+    assert [row["volume"] for row in b.historical_data(1, DAY, DAY)] == [7, 7, 7, 0] + [None] * 8
 
 
 def test_place_order_speaks_kite_vocabulary_only_in_the_adapter():

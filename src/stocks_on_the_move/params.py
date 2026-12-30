@@ -4,10 +4,11 @@ Two kinds of number meet here. The constants the code fixes: the momentum
 lookbacks and their weights, the regression window, the two moving-average
 periods, trading days in a year, the share floor. And the knobs the operator
 sets through ``Settings`` (ADR-007): the ATR period, the risk factor, the
-weight cap, the ranking cut-off, the stop multiple, the volume and ATR
-filters, the price-band floor (ADR-034), the most-traded universe (ADR-044). A rule is a function of a snapshot
-and one of these, so the live run builds one from its settings and a backtest
-builds variants without touching the environment.
+weight cap, the ranking cut-off, the stop multiple, the ATR and gap filters,
+the price-band floor (ADR-034), the most-traded universe (ADR-044, ADR-052).
+A rule is a function of a snapshot and one of these, so the live run builds
+one from its settings and a backtest builds variants without touching the
+environment.
 """
 
 from __future__ import annotations
@@ -58,12 +59,11 @@ class StrategyParams:
     max_weight: float = _setting_default("max_weight")
     cut_off_pct: float = _setting_default("cut_off_pct")
     exit_multiple: float = _setting_default("exit_multiple")
-    min_volume: int = _setting_default("min_volume")
     max_atr_pct: float = _setting_default("max_atr_pct")
     max_gap_pct: float = _setting_default("max_gap_pct")
     min_position_fraction: float = _setting_default("min_position_fraction")
     min_price_band_pct: float = _setting_default("min_price_band_pct")
-    # The most-traded universe (ADR-044): off while the count is 0, and the other two then do nothing
+    # The most-traded universe (ADR-052): with a count of 0 it is off, and the other two then do nothing
     universe_most_traded: int = _setting_default("universe_most_traded")
     universe_hold_rank: int = _setting_default("universe_hold_rank")
     universe_min_price: float = _setting_default("universe_min_price")
@@ -88,7 +88,6 @@ class StrategyParams:
             max_weight=settings.max_weight,
             cut_off_pct=settings.cut_off_pct,
             exit_multiple=settings.exit_multiple,
-            min_volume=settings.min_volume,
             max_atr_pct=settings.max_atr_pct,
             max_gap_pct=settings.max_gap_pct,
             min_position_fraction=settings.min_position_fraction,

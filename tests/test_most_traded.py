@@ -1,4 +1,4 @@
-"""The most-traded universe (ADR-044), each rule through a run or the step it is about."""
+"""The most-traded universe (ADR-044, ADR-052), each rule through a run or the step it is about."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from fakes import LAST_SESSION, FakeBroker, make_candles, trending_closes
 from stocks_on_the_move import backtest as bt
-from stocks_on_the_move.broker import Instrument
+from stocks_on_the_move.broker import Instrument, KiteBroker
 from stocks_on_the_move.context import RunContext, build_token_cache
 from stocks_on_the_move.ledger import init_cash_balance, write_portfolio
 from stocks_on_the_move.params import StrategyParams
@@ -62,7 +62,7 @@ def ready(make_context, tmp_path):
 
     def make(names: dict[str, Name], held: dict[str, int] | None = None, **settings) -> RunContext:
         own = tmp_path / f"account-{next(made)}"
-        values = {"universe_most_traded": 4, "min_volume": 0, "cut_off_pct": 0.5, "force_resize": True} | settings
+        values = {"universe_most_traded": 4, "cut_off_pct": 0.5, "force_resize": True} | settings
         ctx = make_context(
             exchange(names),
             artifacts=True,
@@ -425,22 +425,22 @@ def test_a_withdrawal_sells_the_worst_percentile_first_and_a_kept_holding_before
 
 
 def test_a_shorter_lookback_still_reads_the_candles_the_turnover_needs(ready):
-    base = StrategyParams()
+    base = StrategyParams(universe_most_traded=0)
     assert bt.parse_overrides(["lookback_long=90"], base).history_days == 100  # as it was
     on = bt.parse_overrides(["lookback_long=90", "universe_most_traded=4"], base)
     assert on.history_days == 126
     assert bt.parse_overrides(["universe_most_traded=4"], base).history_days == base.history_days == 127
 
     ctx = ready(SET, universe_most_traded=0)
-    ctx.params = dataclasses.replace(on, cut_off_pct=0.5, min_volume=0)
+    ctx.params = dataclasses.replace(on, cut_off_pct=0.5)
     run(ctx)
     assert ranked(ctx) == ["AAA", "BBB", "CCC", "DDD"] and set(ctx.portfolio.positions) == {"AAA", "BBB"}
 
 
 def test_the_parameters_carry_the_settings_and_the_hold_rank_follows_the_count(make_settings):
-    params = StrategyParams.from_settings(make_settings(universe_most_traded=500))
+    params = StrategyParams.from_settings(make_settings())
     assert (params.universe_most_traded, params.universe_hold_rank, params.universe_min_price) == (500, 0, 10)
-    assert params.hold_rank == 750
+    assert params.hold_rank == 750 and params == StrategyParams()  # the default (ADR-052)
     assert bt.parse_overrides(["universe_most_traded=301"], params).hold_rank == 451  # half a place is dropped
     given = StrategyParams.from_settings(
         make_settings(universe_most_traded=500, universe_hold_rank=500, universe_min_price=0)
@@ -451,19 +451,22 @@ def test_the_parameters_carry_the_settings_and_the_hold_rank_follows_the_count(m
 def test_a_hold_rank_below_the_count_is_refused_wherever_it_comes_from(make_settings, monkeypatch):
     monkeypatch.setenv("KITE_API_KEY", "k")
     monkeypatch.setenv("KITE_API_SECRET", "s")
-    monkeypatch.setenv("UNIVERSE_MOST_TRADED", "500")
-    monkeypatch.setenv("UNIVERSE_HOLD_RANK", "499")
+    monkeypatch.setenv("UNIVERSE_HOLD_RANK", "499")  # alone, beside the default count of 500 (ADR-052)
     with pytest.raises(SettingsError, match="UNIVERSE_HOLD_RANK: .*below UNIVERSE_MOST_TRADED"):
         Settings.from_env()
     monkeypatch.setenv("UNIVERSE_HOLD_RANK", "500")
     assert Settings.from_env().universe_hold_rank == 500
+    monkeypatch.setenv("UNIVERSE_HOLD_RANK", "499")
+    monkeypatch.setenv("UNIVERSE_MOST_TRADED", "0")  # what the environment says goes before the default
+    assert (Settings.from_env().universe_most_traded, Settings.from_env().universe_hold_rank) == (0, 499)
 
     settings = make_settings(universe_most_traded=500, universe_hold_rank=600)
     with pytest.raises(ValueError, match="below UNIVERSE_MOST_TRADED"):
         bt.parse_overrides(["universe_most_traded=700"], StrategyParams.from_settings(settings))
     with pytest.raises(ValueError, match="below UNIVERSE_MOST_TRADED"):
         bt.parse_overrides(["universe_most_traded=500", "universe_hold_rank=1"], StrategyParams())
-    assert bt.parse_overrides(["universe_hold_rank=1"], StrategyParams()).universe_hold_rank == 1  # off: not read
+    off = StrategyParams(universe_most_traded=0)
+    assert bt.parse_overrides(["universe_hold_rank=1"], off).universe_hold_rank == 1  # off: not read
 
 
 @pytest.mark.parametrize(
@@ -511,3 +514,103 @@ def test_the_log_says_the_size_of_the_set_its_last_turnover_and_the_holdings_kep
     with caplog.at_level(logging.INFO, logger="stocks_on_the_move"):
         step_six(ready(names, held, universe_most_traded=0))
     assert "Most traded" not in caplog.text
+
+
+# ── no floor in shares (ADR-052) ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("count", [500, 0], ids=["on", "off"])
+def test_a_dear_share_that_trades_few_shares_is_bought_and_increased(ready, count):
+    """2,800 shares a day at some Rs 7,500 are Rs 2 crore: thin by a count of shares, and not by what is traded."""
+    dear = Name(1, closes=trending_closes(260, start=4_500.0, daily=0.002), volume=2_800)
+    names = {"DEAR": dear, "SLOW": Name(9, 0.0005)}
+    bought = ready(names, universe_most_traded=count, starting_cash=1_000_000)  # step 11 opens it
+    run(bought)
+    ((wanted, fill),) = bought.portfolio.intents
+    assert (wanted.symbol, wanted.side, wanted.reason) == ("DEAR", "BUY", "new_position")
+    assert fill is not None and bought.portfolio.positions == {"DEAR": wanted.quantity} and wanted.quantity > 0
+    assert by_symbol(bought, "universe")["DEAR"]["avg_vol_20"] == "2800.000000"
+
+    held = ready(names, {"DEAR": 1}, universe_most_traded=count, starting_cash=1_000_000)  # step 9 increases it
+    run(held)
+    assert by_symbol(held, "sizing")["DEAR"]["action"] == "BUY" and held.portfolio.positions["DEAR"] > 1
+
+
+def test_the_setting_that_is_gone_is_not_read_and_set_does_not_know_it(monkeypatch):
+    monkeypatch.setenv("KITE_API_KEY", "k")
+    monkeypatch.setenv("KITE_API_SECRET", "s")
+    without = Settings.from_env()
+    monkeypatch.setenv("MIN_VOLUME", "123456789")
+    assert Settings.from_env() == without and not hasattr(without, "min_volume")
+    with pytest.raises(ValueError, match="min_volume"):
+        bt.parse_overrides(["min_volume=0"], StrategyParams())
+
+
+class RawKite:
+    """Kite's client for candles alone, over what a FakeBroker holds."""
+
+    def __init__(self, broker: FakeBroker) -> None:
+        self._answer = broker.historical_data
+
+    def historical_data(self, token, from_date, to_date, interval, continuous=False, oi=False):
+        return self._answer(token, from_date, to_date, interval)
+
+
+@pytest.mark.parametrize("bad", ["n/a", None, float("nan"), float("inf"), 10**450, True, "none at all"])
+def test_a_volume_of_this_month_that_is_not_a_number_costs_the_average_and_no_snapshot(ready, monkeypatch, bad):
+    """It used to fail the snapshot, in Kite's adapter or after it, and a failed snapshot sells the holding."""
+
+    def with_a_bad_volume(count: int) -> RunContext:
+        ctx = ready(SET, {"AAA": 3}, universe_most_traded=count)
+        candle = ctx.broker.candles[1][-5]
+        candle["volume"] = bad
+        if bad == "none at all":
+            del candle["volume"]
+        adapter = KiteBroker(
+            RawKite(ctx.broker), min_interval=0.0, historical_interval=0.0, quote_interval=0.0, max_retries=1
+        )
+        monkeypatch.setattr(ctx.broker, "historical_data", adapter.historical_data)
+        run(ctx)
+        assert ctx.snapshots["AAA"].error is None
+        kept = ctx.candles.get(1, 126)  # and from the file it was written to
+        assert kept["volume"].isna().sum() == 1 and set(kept["volume"].dropna()) == {BUSIEST}
+        assert by_symbol(ctx, "universe")["AAA"]["avg_vol_20"] == ""
+        assert by_symbol(ctx, "universe")["BBB"]["avg_vol_20"] != ""
+        return ctx
+
+    off = with_a_bad_volume(0)
+    assert table(off, "exits")[0]["decision"] == "HOLD" and off.portfolio.positions["AAA"] >= 3
+    assert ranked(off)[0] == "AAA"
+    on = with_a_bad_volume(4)  # no turnover figure, and ADR-044's rule for that
+    assert [(i.symbol, i.reason) for i, _ in on.portfolio.intents if i.side == "SELL"] == [
+        ("AAA", "exit:unranked:turnover")
+    ]
+
+
+WHOLE_EXCHANGE = {"universe_most_traded": 0, "use_full_nifty_universe": True}
+LIVE = {"allow_kite_execution": True, "reconcile": "off"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "said"),
+    [
+        (WHOLE_EXCHANGE | LIVE, True),
+        (WHOLE_EXCHANGE | LIVE | {"plan_only": True}, True),
+        (WHOLE_EXCHANGE | LIVE | {"universe_most_traded": 4}, False),
+        (WHOLE_EXCHANGE | LIVE | {"use_full_nifty_universe": False}, False),
+        (WHOLE_EXCHANGE | LIVE | {"kill_switch": True}, False),
+        (WHOLE_EXCHANGE, False),
+        (WHOLE_EXCHANGE | {"plan_only": True}, False),  # which is what a replay runs with, too
+    ],
+    ids=["live", "a plan of one", "a count", "the NIFTY 500", "the kill switch", "paper", "a plan of a paper run"],
+)
+def test_a_live_run_over_the_whole_exchange_without_a_count_says_so_and_holds_nothing_back(
+    ready, caplog, settings, said
+):
+    ctx = ready(SET, **settings)
+    with caplog.at_level(logging.WARNING, logger="stocks_on_the_move"):
+        run(ctx)
+    lines = [r for r in caplog.records if "no entry filter looks at how much a name trades" in r.getMessage()]
+    assert [r.levelno for r in lines] == ([logging.WARNING] if said else [])
+    if not settings.get("kill_switch"):
+        assert set(ctx.portfolio.positions) == {"AAA", "BBB"}
