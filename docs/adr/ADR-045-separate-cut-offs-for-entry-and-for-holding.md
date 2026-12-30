@@ -2,133 +2,224 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-24
-- **Last Updated**: 2026-12-24
+- **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
 
 ## Context
 
-`CUT_OFF_PCT`, 0.20, does two jobs. A name is bought only while it ranks
-in the top fifth, and a holding is sold as `rank_cutoff` the week it
-leaves the top fifth.
+`CUT_OFF_PCT`, 0.20, does two jobs. A name is bought only while it ranks in
+the top fifth, and a holding is sold as `rank_cutoff` in the first run that
+finds it outside the top fifth. With 499 names ranked that line is place 99
+for both. A holding at place 98 one week and 101 the next is sold.
 
-**The two jobs read the number from two places.** `exit_check` takes it
-from the run's `StrategyParams`. `buy_candidates` takes it from the
-settings. In a live run the two are the same number. In a backtest,
-`--set cut_off_pct=0.35` reaches the parameters and not the settings, so
-that replay sells at 35% and still buys at 20%. The harness cannot run
-the test its flag describes, and runs a different one without saying so.
+**The two jobs read the number from two places.** `exit_check` takes it from
+the run's `StrategyParams`. `buy_candidates` takes it from the settings. In a
+live run the two are the same number. In a backtest, `--set
+cut_off_pct=0.35` reaches the parameters and not the settings, so that
+replay sells at 35% and still buys at 20%. The flag does something other
+than it says.
 
-**That different one is a real proposal.** An outside review of the
-research report suggested it: buy from the top 20% as today, sell only
-when a holding leaves the top 35%. Replayed outside the repository, after
-tax, Rs 1 lakh / Rs 10 lakh, mean of five weekdays:
+**That other thing is a real proposal**, and an outside review of the
+research made it: buy from the top 20%, sell only outside the top 35%. This
+ADR first proposed it for a paper account, on figures of another
+configuration. It was measured again on 2026-12-31, on the rules and
+defaults of ADR-055, with the question, the rules and the reading of the
+answer written down before the first run. Three ways to sell on rank:
 
-| Price source, period | Hold top 20% | Hold top 35% | Gain |
+- **20%**: today's rule.
+- **35%**: the rule of this ADR.
+- **Moving**: the limit goes with the place a holding was bought at. One
+  bought at place 1 is sold past 20, one bought at 50 is sold past 75. It
+  was run as one and a half times the place at purchase, and 20 at least.
+
+After tax, a year, the mean of five weekdays, and in brackets the worst fall
+of the worst weekday on daily marks:
+
+| Files, period, capital | 20% | 35% | Moving |
 | --- | --- | --- | --- |
-| Kite's candles, 2016-2026 | 18.7% / 18.9% | 22.7% / 22.1% | +3.9 / +3.2 |
-| NSE's files, 2016-2026 | 16.4% / 16.7% | 19.3% / 19.6% | +2.9 / +2.9 |
-| NSE's files, December 2021 to 2026 | 14.1% / 14.0% | 18.0% / 17.1% | +3.9 / +3.1 |
-| **NSE's files, 2011-2015** | 11.6% / 13.3% | 11.8% / 13.3% | **+0.2 / 0.0** |
+| NSE, 2016-2026, Rs 1 lakh | 15.2% (-45%) | 18.7% (-39%) | 16.1% (-42%) |
+| NSE, 2016-2026, Rs 10 lakh | 16.4% (-42%) | 18.9% (-37%) | 17.1% (-43%) |
+| NSE, 2011-2015, Rs 1 lakh | 10.4% (-33%) | 11.2% (-30%) | 7.5% (-35%) |
+| NSE, 2011-2015, Rs 10 lakh | 12.6% (-32%) | 12.9% (-28%) | 8.5% (-36%) |
+| Kite, 2016-2026, Rs 1 lakh | 17.8% (-41%) | 20.9% (-37%) | 17.1% (-41%) |
+| Kite, 2016-2026, Rs 10 lakh | 18.5% (-37%) | 21.2% (-36%) | 17.9% (-40%) |
 
-Every row is a fully invested variant: the 500 most traded names
-(ADR-044), `RISK_FACTOR=0.002`, no size rebalance (ADR-043), no entry
-below the stop (ADR-046), idle cash in a liquid fund. **None of it was
-measured on today's configuration.**
+These are simulations of the research engine outside this repository. It has
+its own store of NSE's files, its own treatment of corporate actions and one
+rule for a share that stops trading. Its figures stand beside each other and
+not beside the package's. The reviewer wrote the moving rule and the table of
+single positions below in code of their own, on the same engine and the same
+files. Every figure the two have in common agrees.
 
-What holds up, on Kite's candles and Rs 1 lakh:
+**What holds up for 35%, on NSE's files:**
 
-- It is the hold side. Entry at 35% with the hold at 20% adds 0.1.
-- It is a plateau: a hold at 30% adds 2.8, 35% adds 3.9, 40% adds 3.6,
-  45% adds 4.0, 50% adds 2.2.
-- It is ahead on all five weekdays, in both halves of 2016-2026, at
-  twice the slippage, and on 300, 750 and 1,000 names.
+- Over 2016-2026 it is ahead of 20% on all five weekdays, at both capitals.
+  Started afresh in 2016 and in 2022, its mean is ahead in both halves.
+- It is a plateau. Over 2016-2026 at Rs 1 lakh a hold at 25% gives 17.0%, at
+  30% 18.7%, at 40% 19.2%, at 50% 18.1%, and no sale on rank at all 16.9%.
+- Leaving out a random fifth of the companies, a hundred times over, it is
+  ahead in all hundred, by 1.8 to 4.1 points in the middle eighty. The
+  moving rule is ahead of 20% in fifty and of 35% in none.
+- It trades less: 164 trades a year where there were 193, and 1.6% of a
+  Rs 1 lakh account in costs where it was 2.0%.
 
-What does not:
+**What does not:**
 
-- **The five years before the sample show nothing**, the last row above.
-- **It needs this score.** Ranked by twelve-month return the wider hold
-  loses 1.3 points; by NSE's own momentum score, 1.1.
-- **The names it keeps are not better names.** A stock the 20% rule sold
-  while still in the top 35% went on to do no better than the average
-  new buy: +0.4% after 20 sessions, -0.8% after 40, -1.3% after 120.
-- **The money is in a few stocks.** On Rs 10 lakh one stock is 36% of
-  the difference, three are 58%, ten are 89%, and without the top twenty
-  it is negative.
+- **2011-2015 adds little**: 0.9 and 0.3 points, on four and three weekdays
+  of five. 35% was first picked on 2016-2026, and these five years are the
+  only ones it was not picked on. The hundred draws share the files they
+  test, so they say that no few companies make the result, and nothing
+  about the years to come.
+- **Most of the difference is a few stocks.** At Rs 1 lakh, ten companies
+  are most of what 35% makes above 20%. Without the ten that earned either
+  rule the most, the lead is 1.5 points where it was 3.5, and at Rs 10 lakh
+  1.7 where it was 2.5.
+- **It is not ahead every year.** Before tax it was behind in 4 of the 16
+  calendar years: 2015, 2016, 2018 and 2025.
+- **It needs this score.** On an earlier configuration, ranked by
+  twelve-month return the wider hold lost 1.3 points; by NSE's own momentum
+  score, 1.1.
 
-What is structural is small: 163 trades a year where there were 192,
-cost of 1.5% of a Rs 1 lakh account where it was 1.9%, and 19% of gains
-taxed as long-term where it was 6.5%. That is about 0.4 points a year
-from cost and 0.4 from tax. The rest is a few long holds that ran in
-2016-2026 and did not come in 2011-2015.
+**Does a leader give back more before it is sold?** That is the plain
+objection: a stock bought at place 1 now stays until place 174. Every
+purchase of the 20% rule was followed on its own until each rule would have
+sold it, all other exits as they are. The mean result of a position against
+today's rule, in points:
+
+| Place at purchase | Share of purchases, 2016-2026 | 35%, 2016-2026 | 35%, 2011-2015 | Moving, 2016-2026 | Moving, 2011-2015 |
+| --- | --- | --- | --- | --- | --- |
+| 1 to 5 | 10% | -0.4 | +1.4 | +1.0 | -1.7 |
+| 6 to 25 | 65% | +1.5 | +1.4 | -2.1 | -2.1 |
+| 26 to 50 | 23% | +1.7 | +1.7 | -1.2 | -1.6 |
+| 51 to 100 | 2% | +2.8 | +0.1 | +0.6 | -0.7 |
+
+So it does for the first five places in one period and not in the other. A
+position kept longer ended lower more often than higher, 54 times in 100,
+and by less: 6.6 points where the others gained 15.1. The other exits do not
+wait for the rank. The 100-day average, the gap and the trailing stop sell a
+falling stock under all three rules.
+
+**The package's own harness agrees**, on one weekday and before tax. NSE's
+files, Wednesdays, 2016-01-06 to 2026-12-23, Rs 1 lakh:
+
+| Hold | A year | Worst fall, daily | Invested | Trades a year | Cost a year |
+| --- | --- | --- | --- | --- | --- |
+| 20% | 15.7% | 40% | 82% | 196 | 2.1% |
+| 35% | 20.1% | 32% | 83% | 168 | 1.7% |
+
+The note both rows go with:
+
+> Rests on assumptions: NSE's daily files, each run date ranking the
+> companies that traded in the five sessions before it. A holding's share
+> count follows a split, a consolidation and a bonus, and it is paid in cash
+> what a rights issue or a demerger took out of its price. A share that
+> stops trading is written down and then written off at a recovery that is
+> an assumption, not a measurement. The summary counts the holdings held
+> through an action that NSE's records did not establish, and events.csv
+> lists them. A company that traded in none of those five sessions is not
+> bought and, if held, is asked to leave, a rule the weekly run does not
+> have. Quote a figure of this summary only with this note. Fills at the run
+> date's open; an order on a one-price day that moved against it is refused,
+> which is an assumption; slippage by turnover tier, a guess, times 1; the
+> broker's charges as read on 2026-12-25, on every date.
+
+**What to expect.** The lower cost, about 0.4 points a year at Rs 1 lakh and
+0.3 at Rs 10 lakh, is the part that does not depend on which stocks run. The
+rest may come smaller than it did, or not at all.
 
 ## Decision
 
-Two cut-offs, equal until the owner says otherwise, and one place to
-read them from.
+Two cut-offs, read from one place, and 35% for a holding by default.
 
-1. **`HOLD_CUT_OFF_PCT`**, a new setting, default 0, which means "the
-   same as `CUT_OFF_PCT`". When set it must be at least `CUT_OFF_PCT`
-   and at most 1; a hold cut-off tighter than the entry cut-off is
-   refused, in the settings and wherever a parameter set is built.
-2. **`CUT_OFF_PCT` keeps its name and its value** and is described as
-   the entry threshold: a name is bought only inside it.
-3. **The exit reads the hold cut-off.** `StrategyParams` gains
-   `hold_cut_off_pct` with the same meaning of 0, and `exit_check`
-   compares a holding's percentile with it. The reason in `exits.csv`
-   stays `rank_cutoff`.
-4. **The buy step reads the entry cut-off from the run's parameters**,
-   as every other rule does, and no longer from the settings. In a
-   backtest `--set cut_off_pct=0.35` then moves both sides, which is what
-   it says, and `--set hold_cut_off_pct=0.35` moves the hold alone.
+1. **`HOLD_CUT_OFF_PCT`**, a new setting, default **0.35**: a holding is sold
+   as `rank_cutoff` only when its percentile is worse than this. 0 means
+   "the same as `CUT_OFF_PCT`", which is the rule of before. 1 never sells
+   on rank.
+2. **`CUT_OFF_PCT` keeps its name and its 0.20** and is the entry threshold:
+   nothing is bought beyond it.
+3. **A hold cut-off tighter than the entry cut-off is refused**, in the
+   settings and wherever a parameter set is built, `--set` included. It
+   would sell what the run may buy. The message names both variables. A
+   parameter set also refuses a `cut_off_pct` outside what the setting
+   accepts, above 0 and at most 1.
+4. **The exit reads the hold cut-off.** `StrategyParams` gains
+   `hold_cut_off_pct` with the same meaning of 0, and `exit_check` compares
+   a holding's percentile with it. The reason in `exits.csv` stays
+   `rank_cutoff`, and its `pct_rank` says how far down the holding was.
+5. **The buy step reads the entry cut-off from the run's parameters**, as
+   every other rule does, and no longer from the settings.
+6. **A rebalance adds nothing beyond the entry cut-off.** Until now a holding
+   beyond it was one the run tried to sell, so ADR-047 kept a rebalance from
+   adding to it. Now it may be a holding the run keeps. Its increase is not
+   made and `sizing.csv` reads `SKIP:beyond_cutoff`. Its reduction is made
+   as before. This matters only with `RESIZE_AFTER_DAYS` above 0 or
+   `FORCE_RESIZE=1`.
 
-The value proposed for trial is `HOLD_CUT_OFF_PCT=0.35`, **in a paper
-account for a year**, beside the live run and under its own `RUNS_DIR`
-(`ONBOARDING.md` section 2). This ADR does not propose it for the live
-account. The expectation to hold it to is under a point a year.
+**What an `.env` or a `--set` says goes before a default**, and meets another
+one from here:
 
-**The first run after a switch.** Setting `HOLD_CUT_OFF_PCT=0.35` sells
-nothing; it keeps what the tighter rule would have sold. Setting it back
-to 0 sells, in one run, every holding ranked between the two lines.
+| Set alone | Today | From here |
+| --- | --- | --- |
+| `CUT_OFF_PCT=0.10` | buys and holds in the top 10% | buys in 10%, holds in 35% |
+| `CUT_OFF_PCT` from 0.35 up | buys and holds in it | at 0.35 the same; above it refused |
+| `HOLD_CUT_OFF_PCT=0` | is no setting | the rule of before |
+| `--set cut_off_pct=0.35` | buys at 20%, holds at 35% | buys and holds at 35% |
+| `--set hold_cut_off_pct=0` | is no parameter | the rule of before |
+
+The environment is read before a replay's `--set`, so what the environment
+gets wrong is refused whatever `--set` says.
+
+**The first run after this lands** sells nothing it would not have sold
+before. It keeps what the tighter rule would have sold. Setting
+`HOLD_CUT_OFF_PCT=0` later asks, in one run, for the sale of every holding
+between the two lines.
+
+**It is the default, and not a trial first.** The reviewer advised equal
+cut-offs by default and a year on paper beside the live run. The owner
+decides for the default. The reading here is that a paper year could check
+the trades and the cost and could not settle the return: the wider hold was
+behind in 4 years of 16 in which it was ahead by the end.
 
 ## Consequences
 
 ### Positive
 
-- The asymmetric rule can be tried with one line in `.env`, and replayed
-  by a flag that says what it does.
-- A backtest of a wider or narrower cut-off tests that cut-off on both
-  sides. Today it tests it on one.
-- Where it is switched on: fewer trades, lower cost, and more of the
-  gains held past a year.
+- Fewer trades and less cost, and a holding that slips a few places for a
+  week is not sold and bought again.
+- In every row above, more return and a smaller worst fall than today's
+  rule.
+- `--set cut_off_pct` and `--set hold_cut_off_pct` each do what they say.
 
 ### Negative
 
-- The case for more return rests on one decade and a handful of long
-  holds. Nothing in 2011-2015 supports it.
-- It was not replayed on the whole exchange, at `RISK_FACTOR=0.001`, or
-  with the size rebalance on. On the plan of 2026-12-23, which ranked
-  2,355 names, 35% is 824 names where 20% is 471.
-- A holding kept longer frees its slot later: in the replay the wider
-  hold made 163 trades a year against 192.
-- An existing backtest command that passes `--set cut_off_pct=` gives a
-  different result after this change. The old behaviour is
-  `--set hold_cut_off_pct=`.
+- **The case for more return rests on one decade and a small number of long
+  holds.** The five years before it add little.
+- A stock that falls through the ranking slowly, above its average and its
+  stop, is kept for longer. For the five best places at purchase that cost
+  0.4 points a position over 2016-2026.
+- A slot is freed later, so fewer new names are bought.
+- An `.env` with `CUT_OFF_PCT` above 0.35 and nothing else refuses to start.
+- An existing backtest command with `--set cut_off_pct=` gives another
+  result, and a backtest saved before this differs in the hold from one made
+  after it. `params.json` has both numbers.
 - One more setting.
 
 ### Neutral
 
-- With the default no trade changes and the golden files do not move.
-- `MAX_POSITIONS` is read from the settings in the same function and is
-  not a strategy parameter. It is left as it is (Notes).
-- Under ADR-044's mode, a holding outside the buyable set is placed by
-  its score and judged against the hold cut-off like any other.
+- With `HOLD_CUT_OFF_PCT=0` a run decides what it did, to the byte.
+- In `candidates.csv` a holding between the two lines reads
+  `SKIP:beyond_cutoff`, as a name that ranks there does, and not `SKIP:held`.
+- A holding kept outside the most-traded names (ADR-052) is placed by its
+  score and judged against the hold cut-off like any other.
+- `MAX_POSITIONS` is read from the settings in the buy step and is not a
+  strategy parameter. It is left as it is.
 
 ## Alternatives Considered
 
 ### Option 1: Status quo
 
-One cut-off, read from the parameters by the exit and from the settings
-by the buy step.
+One cut-off, read from the parameters by the exit and from the settings by
+the buy step.
 
 **Pros:**
 
@@ -136,92 +227,124 @@ by the buy step.
 
 **Cons:**
 
-- The backtest flag does something other than it says, and the one rule
-  change an outside review rated most promising needs a code edit to
-  try.
+- Behind in every row of the first table, and a flag that does something
+  other than it says.
 
-### Option 2: Fix the flag and add no setting
-
-Point 4 alone.
+### Option 2: The setting, off by default
 
 **Pros:**
 
-- Removes the trap with the smallest change.
+- Nothing changes until somebody asks for it, and a paper account can go
+  first.
 
 **Cons:**
 
-- The asymmetric rule then cannot be replayed at all, by accident or on
-  purpose.
+- The account the owner means to run then depends on a line in a file that
+  is not versioned, and a backtest without it tests another strategy
+  (ADR-055 has the same argument).
 
-### Option 3: Make 0.35 the default hold cut-off
-
-**Cons:**
-
-- A change to live behaviour on evidence that is absent in the one
-  period the rule was not chosen on.
-
-### Option 4: Hold by a count of ranks, not a fraction
-
-Keep a holding while it is in the top N names.
+### Option 3: A limit that moves with the place at purchase
 
 **Pros:**
 
-- Means the same thing whatever the size of the universe.
+- It protects the first five places best over 2016-2026: 1.0 points a
+  position better than today's rule.
 
 **Cons:**
 
-- Untested. Under ADR-044 the ranking has a fixed size and the fraction
-  is already a count.
+- Nearly everywhere else it sells too early. Of its sales on rank alone 98
+  in 100 are of names still inside the top fifth, and it makes 267 trades a
+  year.
+- Behind today's rule over 2011-2015 by 2.8 and 4.1 points. Two other ways
+  to write the same two examples were run, and both from the best place
+  since the purchase as well: none was ahead of 35% in any row of the first
+  table.
+- It needs a place remembered for each holding, which is state the
+  strategy does not have.
+
+### Option 4: 40%
+
+**Pros:**
+
+- Ahead of 35% over 2016-2026, by 0.5 and 0.9 points.
+
+**Cons:**
+
+- Ahead over 2011-2015 at one capital and behind at the other. To move the
+  number to the best of its neighbours is to fit it to the files.
 
 ### Option 5: Never sell on rank
 
+**Pros:**
+
+- The fewest trades, and ahead of 35% over 2011-2015, by 2.6 and 1.1 points.
+
 **Cons:**
 
-- Replayed, it added 1.9 points where 35% added 3.9, and it leaves the
-  trend average, the gap and the stop as the only exits.
+- Behind 35% by 1.7 and 2.2 points over 2016-2026, and a holding that goes
+  nowhere keeps its slot for as long as its price stays above its average.
+
+### Option 6: A count of places, not a fraction
+
+**Cons:**
+
+- With 500 names ranked the fraction is already a count, and with a list of
+  another size the fraction still means something.
 
 ## Implementation Plan
 
-1. **The parameter and the buy step**, one commit: `hold_cut_off_pct` on
-   `StrategyParams`, `exit_check`, `buy_candidates` reading the
-   parameters. Tests: with the defaults every existing test passes
-   unchanged; an override of `cut_off_pct` moves entries and exits; an
-   override of `hold_cut_off_pct` moves exits only; a hold cut-off below
-   the entry cut-off is refused.
-2. **The setting**, one commit: `HOLD_CUT_OFF_PCT`, its check against
-   `CUT_OFF_PCT`, the two descriptions, `.env.example` regenerated.
-3. **Docs**: `ONBOARDING.md` on the exits and in the glossary.
-4. **Validation before Implemented.** Suite green, golden files
-   untouched, `uv run ty check` clean. A replay with
-   `--set hold_cut_off_pct=0.35` in which no holding inside the top 35%
-   is sold as `rank_cutoff` and no name outside the top 20% is bought.
-   Then the owner's `PLAN_ONLY=1` run with the defaults, whose tables
-   match the plan before the change.
+1. **The parameter, the two readers and the rebalance**, one commit, with the
+   setting and its default: `HOLD_CUT_OFF_PCT` in `settings.py` with its
+   check and both descriptions, `.env.example` regenerated,
+   `hold_cut_off_pct` on `StrategyParams`, `exit_check`, `buy_candidates`,
+   `resize_positions`. Tests:
+   - `Settings` and `StrategyParams` built with nothing say 0.20 and 0.35;
+     each row of the table in the Decision, from the environment and from
+     `--set`; the refusals, and that their message names both variables;
+   - a holding at the hold line is kept and one place beyond it is sold; one
+     between the two lines is kept, is not bought when it is not held, and
+     gets no increase from a rebalance; its reduction is made;
+   - with the hold at 0 the same holding is sold, as before;
+   - in a replay `--set cut_off_pct` moves the buys as well as the exits, and
+     `--set hold_cut_off_pct` moves the exits alone;
+   - the golden files keep their three configs. The two weeks and the pinned
+     replay name the hold of before and do not move. `as_shipped` names a
+     hold wider than its entry cut-off, which the fixture has at 0.40 for
+     its few names, and its diff is read;
+   - the suite's shared settings name the hold of before, so that a test
+     written for one cut-off still tests it.
+2. **Docs**, one commit: `ONBOARDING.md` sections 1, 3, 6 and 8, `README.md`.
+3. **Validation before Implemented.** The suite on Python 3.13 and 3.12,
+   `uv run ty check` and the hooks. Two pairs of replays, each over 2016-2026
+   on NSE's files and one year on Kite's candles: the new code with
+   `HOLD_CUT_OFF_PCT=0` beside the code before it with nothing set, and the
+   new code with nothing set beside the code before it with `--set
+   cut_off_pct=0.35`, which is the same rule. In each pair every file and
+   every run date's tables are the same, byte for byte, but for
+   `params.json`, where only the cut-offs and the scratch paths differ. In
+   the second pair no name is bought beyond the top 20% and no holding
+   inside the top 35% is sold as `rank_cutoff`.
+
+By hand afterwards, before the next live run, and no condition of the
+status: the owner's plan, whose `run.json` shows that no line in `.env`
+holds the default back.
 
 ## References
 
-- ADR-007 (settings), ADR-023 (the harness and `--set`), ADR-033 (what
-  the ranking holds, and so what the fraction is a fraction of), ADR-039
-  (the two price sources), ADR-043, ADR-044
+- ADR-007 (settings), ADR-023 (the harness and `--set`), ADR-033 (what the
+  fraction is a fraction of), ADR-034, ADR-046 and ADR-047 (what keeps new
+  money out of a holding), ADR-038 and ADR-039 (what a replay assumes),
+  ADR-052 (the 500), ADR-055 (the defaults this was measured on)
 - `src/stocks_on_the_move/rules.py` (`exit_check`), `pipeline.py`
-  (`buy_candidates`), `params.py` (`cut_off_pct`, `from_settings`),
-  `backtest.py` (`parse_overrides`), `settings.py` (`cut_off_pct`)
-- The research kit beside this checkout,
-  `../stocks-on-the-move-research/`: `REPORT.md` section 8;
-  `out/review/` and `out/survivorship/` for the runs
+  (`buy_candidates`, `resize_positions`), `params.py`, `settings.py`,
+  `backtest.py` (`parse_overrides`)
+- The research kit beside this checkout, `../stocks-on-the-move-research/`:
+  `REPORT.md` section 8, for the earlier configuration. The study of
+  2026-12-31 is not in the kit yet
 
 ## Notes
 
-What we do not know:
-
-- **Whether the gain exists on today's configuration.** Not replayed.
-- **Whether 2016-2026's long holds come again.** In 2011-2015 they did
-  not.
-
-Put to the owner:
-
-1. **Paper first.** The Decision proposes a year in a paper account. The
-   setting does not enforce that.
-2. **`MAX_POSITIONS` as a strategy parameter.** It has the same shape of
-   problem: a backtest can vary it only through the environment. Not
-   changed here.
+- **Whether the long holds of 2016-2026 come again** is not known. In
+  2011-2015 fewer did.
+- **A rebalance with the wider hold was not measured.** All of the above has
+  the size rebalance off, as it is by default.
