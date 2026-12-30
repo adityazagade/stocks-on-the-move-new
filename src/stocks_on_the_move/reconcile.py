@@ -9,7 +9,7 @@ run does not compare: its ledger records trades that were never sent.
 The comparison reports: ``reconcile.csv`` for the ledger's holdings, an
 entry in ``run.json``, one WARNING per difference and one INFO line when
 there is none. A read that fails is an ERROR and ``failed`` in
-``run.json``. Nothing here stops a run, and never a kill switch: every
+``run.json``. Nothing here stops a run, a kill switch among them: every
 failure is caught, logged by its type and left behind.
 
 Under ``RECONCILE=warn`` nothing is held back, and one thing still changes
@@ -45,8 +45,8 @@ symbol the list has for its base symbol, on the evidence of the broker's
 row: ``follow`` says which, and the run carries the holding under that
 symbol from the comparison on. ``FOLLOWS_MOVED_HOLDINGS`` switches it. It
 is on since ADR-051, which set it and the default before the run of
-ADR-042's plan step 5 had borne out the quantities both rest on, and says
-how that check is still made.
+ADR-042's plan step 5 had borne out the quantities both rest on. ADR-054
+says how that check is still made.
 
 ``compare`` is the pure part: positions, the broker's rows, the list's
 ISINs and the sides booked today in, rows and counts out. The day's trades
@@ -94,7 +94,8 @@ CASH_FIGURE = "live_balance"
 NOTHING_FILLED = frozenset({"REFUSED", "REJECTED", "CANCELLED"})
 
 # Whether a run that compares follows a holding the instrument list no longer names (the ADR's point 6).
-# On since the commit that made ``block_buys`` the default, before the quantities were checked (ADR-051).
+# On since the commit that made ``block_buys`` the default, before the quantities were checked (ADR-051); that
+# check is ADR-054's.
 # Never set anywhere else.
 FOLLOWS_MOVED_HOLDINGS = True
 
@@ -587,8 +588,8 @@ def report(ctx: RunContext, account: Account | None, listings: Mapping[str, List
     if not causes or not blocks(s):
         return ()
     logger.warning(
-        "RECONCILE: no buy and no top-up is sent this run (%s); exits and decreases go. RECONCILE=warn lets a "
-        "run through",
+        "RECONCILE: no buy and no top-up is sent this run (%s); it holds back no exit and no decrease. "
+        "RECONCILE=warn lets a run through",
         ", ".join(causes),
     )
     return tuple(causes)

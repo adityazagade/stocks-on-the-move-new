@@ -47,12 +47,26 @@ log in silently (ADR-005). Configuration comes from the environment and is
 validated at startup; a bad value stops the run with the variable named
 (ADR-007).
 
+If the Zerodha account holds shares of your own beside the strategy's, put
+them on record once, and again on the trading day after you buy or sell one
+by hand, before the strategy runs:
+
+```sh
+uv run --env-file .env stocks-on-the-move-outside
+```
+
+It shows what it would write and asks for a `yes`; it sends no order. Under
+the default, `RECONCILE=block_buys`, a live run buys nothing while the
+account has a holding that is neither the strategy's nor on record (ADR-053).
+What you bought by hand today may not be among the holdings a run reads, so
+place no order by hand in a stock the strategy might trade that day.
+
 Useful switches (the full list, with defaults, is in `.env.example`):
 
 | Variable | Effect |
 | --- | --- |
 | `ALLOW_KITE_EXECUTION=0` | Paper mode: runs the whole pipeline and writes ledgers, sends no orders |
-| `KILL_SWITCH=1` | Liquidate everything and exit, ignoring the weekday guard |
+| `KILL_SWITCH=1` | Ignore the weekday guard and try to sell every holding of the strategy's, then exit. One that may be your own is left (ADR-053): look at what remains |
 | `RESIZE_AFTER_DAYS=<days>` | Days between position-size rebalances; 0 switches the rebalance off (ADR-043) |
 | `TRIM_ABOVE_WEIGHT=<fraction>` | On every run, sell a holding above this fraction of equity down to `MAX_WEIGHT`; off by default (ADR-043) |
 | `FORCE_RESIZE=1` | Rebalance position sizes on this run, whatever `RESIZE_AFTER_DAYS` says |
@@ -100,7 +114,8 @@ or the shell (ADR-032).
 | `runs/next_portfolio.csv` | Positions after the run; promote to `current_portfolio.csv` before the next one |
 | `runs/cash_ledger.csv` | Deposits and withdrawals |
 | `runs/trades_ledger.csv` | Every placed or paper trade with fees and slippage |
-| `runs/strategy_state.json` | The date of the last size rebalance (ADR-043) |
+| `runs/strategy_state.json` | The date of the last size rebalance (ADR-043), and that there is a record of outside holdings |
+| `runs/outside_holdings.json` | The holdings of the account that are not the strategy's (ADR-053) |
 | `.cache_candles/` | Incremental daily-candle cache per instrument token (git-ignored) |
 | `runs/<date>/<time>-<mode>/` | What each run decided: ranking, exits, sizes, candidates, trades, log, `run.json`; `runs/latest` is the newest |
 
@@ -150,6 +165,10 @@ src/stocks_on_the_move/
   charges.py      the broker's charge schedule and what a trade does to cash (ADR-040)
   universe.py     the symbols the strategy may hold
   ledger.py       the portfolio snapshot, the two ledgers and the state file, all under runs/ (ADR-029)
+  reconcile.py    the ledger set against the broker's holdings and funds (ADR-042)
+  outside.py      the record of the holdings that are not the strategy's (ADR-053)
+  ownership.py    whose a stock is, asked before an order goes out (ADR-053)
+  confirm_outside.py  stocks-on-the-move-outside, the one writer of that record (ADR-053)
   reporting.py    the artifact tables' columns and row builders
   context.py      RunContext, Portfolio, Fill, the token cache
   backtest.py     replay the pipeline over years of candles, from the Kite cache or a store of NSE's files; warm / run / compare (ADR-023, ADR-038, ADR-039)

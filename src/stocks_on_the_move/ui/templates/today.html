@@ -9,7 +9,7 @@
   <dt>Kite session</dt>
   <dd>{% if session.live %}live for <code>{{ session.user_id }}</code>, issued {{ session.issued_at }} via {{ session.source }}, good until 06:00 IST{% elif session.user_id %}expired (issued {{ session.issued_at }}): the next run opens the Kite login{% else %}none cached: the next run opens the Kite login{% endif %}</dd>
   <dt>Booking run</dt>
-  <dd>{% if band.booking_mode == 'live' %}<strong>LIVE</strong>: sends orders to Kite (ALLOW_KITE_EXECUTION=1) and books the fills{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run would liquidate everything; the console does not start one{% else %}paper: sends no order and still writes the ledgers under <code>{{ band.runs_dir }}</code>{% endif %}</dd>
+  <dd>{% if band.booking_mode == 'live' %}<strong>LIVE</strong>: sends orders to Kite (ALLOW_KITE_EXECUTION=1) and books the fills{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run would sell what the strategy holds; the console does not start one{% else %}paper: sends no order and still writes the ledgers under <code>{{ band.runs_dir }}</code>{% endif %}</dd>
   {% if band.env_cashflow %}<dt>ENV_CASHFLOW</dt><dd><strong>{{ band.env_cashflow }}</strong> is set: every booking run appends that row to the cash ledger. Unset it after one run.</dd>{% endif %}
   {% if band.plan_only_env %}<dt>PLAN_ONLY</dt><dd>1 in the environment: a run from the shell is a plan; the booking button below overrides it for that one run</dd>{% endif %}
   <dt>Newest run</dt>

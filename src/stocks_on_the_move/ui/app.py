@@ -199,7 +199,8 @@ def create_app(
             return refuse(400, "mode must be plan or book")
         if mode == "book" and band.booking_mode == "kill":
             return refuse(
-                409, "KILL_SWITCH=1 in the environment: a booking run would liquidate everything. Use the command."
+                409,
+                "KILL_SWITCH=1 in the environment: a booking run would sell what the strategy holds. Use the command.",
             )
         if mode == "book" and band.booking_mode == "live" and confirm != LIVE_WORD:
             return refuse(403, f"A live booking run sends real orders; type {LIVE_WORD} in the field to start one.")

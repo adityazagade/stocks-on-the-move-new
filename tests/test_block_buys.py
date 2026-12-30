@@ -233,7 +233,7 @@ def test_each_cause_holds_back_every_buy_and_top_up_and_lets_the_sales_go(
     got = entry(ctx)
     assert got["buys_held_back"] is True and got["causes"] == [cause]
     assert (
-        f"RECONCILE: no buy and no top-up is sent this run ({cause}); exits and decreases go. "
+        f"RECONCILE: no buy and no top-up is sent this run ({cause}); it holds back no exit and no decrease. "
         "RECONCILE=warn lets a run through"
     ) in warnings(caplog)
     assert "No new buys – 1 candidate(s) held back by the comparison with the broker (ADR-042)" in caplog.text

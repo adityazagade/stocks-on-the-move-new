@@ -599,7 +599,7 @@ def _trim_left_alone(ctx: RunContext, sym: str, *, earlier_orders: int, tried: C
 
 # ── 3.5 ▸ kill switch, 8 ▸ cash for withdrawals ──────────────────────────
 def liquidate_all(ctx: RunContext) -> None:
-    """KILL SWITCH: sell every position in the portfolio."""
+    """KILL SWITCH: sell every position in the portfolio, but for one that may be the owner's (ADR-053)."""
     pf = ctx.portfolio
     logger.warning("KILL SWITCH activated – liquidating all %d positions", len(pf.positions))
     for sym, qty in list(pf.positions.items()):
@@ -819,10 +819,10 @@ def _run(ctx: RunContext) -> None:
     # of which can stop the run
     account = read_account(ctx)
 
-    # 3.5) KILL SWITCH – liquidate everything and exit
+    # 3.5) KILL SWITCH – sell what is the strategy's and exit
     if s.kill_switch:
         # Whose each holding is, first (ADR-053): the one question here that may read NSE's list. The comparison
-        # reads none on this path and goes by trading symbol alone. A kill switch buys nothing, so nothing is held back
+        # reads none on this path and goes by trading symbol alone, and no cause it finds holds back a sale
         ctx.ownership = ownership_of(ctx, account, None)
         report_account(ctx, account, None)
         liquidate_all(ctx)

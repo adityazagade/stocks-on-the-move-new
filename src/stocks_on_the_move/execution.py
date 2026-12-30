@@ -137,7 +137,7 @@ def price_for(ctx: RunContext, sym: str, side: Side, qty: int) -> tuple[float, O
     there is no ask, as ``no_price`` when the ask is no finite number
     (ADR-046), and as ``spread`` when the ask sits more than
     ``MAX_ENTRY_SLIPPAGE_PCT`` above the last price — the top of a thin book
-    can be the circuit. A SELL is never refused and falls back to the last
+    can be the circuit. A SELL is not refused here and falls back to the last
     price when the book is empty: an exit that does not go out leaves the
     risk on (ADR-034). Everything else is a MARKET order at the last traded
     price, ``no_price`` when there is none.

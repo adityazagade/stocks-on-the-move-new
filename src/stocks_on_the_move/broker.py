@@ -125,10 +125,10 @@ class Holding:
 
     ``quantity`` is what has settled and ``t1_quantity`` what was bought and
     has not; ``owned`` is their sum, which is a reading of Kite's fields that
-    the check of ADR-051 is there to test. ``exchange`` is the one the broker reports the row
-    under, which need not be the one the shares were bought on, so the
-    ``isin`` is what says which security it is. These five fields are all the
-    strategy ever reads of a row.
+    the check of ADR-054 is there to test. ``exchange`` is the one the broker
+    reports the row under, which need not be the one the shares were bought
+    on, so the ``isin`` is what says which security it is. These five fields
+    are all the strategy ever reads of a row.
     """
 
     tradingsymbol: str

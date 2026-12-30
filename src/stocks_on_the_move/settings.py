@@ -93,7 +93,13 @@ class Settings(BaseSettings):
     allow_kite_execution: bool = Field(
         True, description="0 = paper mode: run the whole pipeline and write the ledgers, but send no orders."
     )
-    kill_switch: bool = Field(False, description="1 = liquidate everything and exit, ignoring the weekday guard.")
+    kill_switch: bool = Field(
+        False,
+        description=(
+            "1 = ignore the weekday guard and try to sell every holding of the strategy's, then exit. One that may be "
+            "the owner's is left (ADR-053): look at what remains."
+        ),
+    )
     force_resize: bool = Field(
         False, description="1 = rebalance position sizes on this run, whatever RESIZE_AFTER_DAYS says."
     )
@@ -117,11 +123,12 @@ class Settings(BaseSettings):
         description=(
             "'warn' = a live run, and a plan of one, reads the account's holdings and funds from Kite, compares them "
             "with the ledger and reports what differs; it holds back no trade (ADR-042). 'block_buys' = the same, "
-            "and a run that finds a difference, or cannot look, sends no buy and no top-up; exits and decreases go. "
+            "and a run that finds a difference, or cannot look, sends no buy and no top-up; it holds back no sale. "
             "Under both, a holding the instrument list no longer names is carried under its new series where the "
-            "broker's row bears it out, and traded under that symbol. 'off' = neither read is made and nothing is "
-            "followed. A paper run never compares. In a live run an order whose row cannot be written to orders.csv "
-            "is not sent, whatever this is."
+            "broker's row bears it out, and traded under that symbol. 'off' = nothing is compared and nothing is "
+            "followed; where there is a record of outside holdings the holdings are read all the same, to know whose "
+            "a stock is, which is asked of every order whatever this is (ADR-053). A paper run never compares. In a "
+            "live run an order whose row cannot be written to orders.csv is not sent, whatever this is."
         ),
     )
     reconcile_cash_tolerance: float = Field(

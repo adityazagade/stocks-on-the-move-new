@@ -25,9 +25,9 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    cash or slots, and buys nothing that is below its own trailing stop
    (ADR-046).
 
-Orders go through Zerodha Kite Connect. State lives in five files at the
-root of `runs/` (`RUNS_DIR`): four CSVs and one JSON, outside version
-control (ADR-029). There is no database and no scheduler; the console under
+Orders go through Zerodha Kite Connect. State lives in six files at the root
+of `runs/` (`RUNS_DIR`): four CSVs and two JSON files, outside version control
+(ADR-029, ADR-053). There is no database and no scheduler; the console under
 `ui/` (ADR-031) is a reader over `runs/`, not a part of the run. The code is
 one module per job under `src/stocks_on_the_move/` (ADR-020):
 
@@ -41,7 +41,10 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `execution.py` | prices, order placement, the wait for a fill, booking |
 | `charges.py` | the broker's charge schedule and what a trade does to cash under `CHARGE_MODEL` (ADR-040) |
 | `universe.py` | the symbols the strategy may hold, and the price bands that say which may be opened (ADR-034) |
-| `ledger.py` | the portfolio snapshot and the two ledgers |
+| `ledger.py` | the portfolio snapshot, the two ledgers and the state file |
+| `reconcile.py` | the ledger set against the broker's holdings and funds, before the run decides (ADR-042) |
+| `outside.py`, `ownership.py` | the record of the holdings that are not the strategy's, and the question every order passes: whose the stock is (ADR-053) |
+| `confirm_outside.py` | `stocks-on-the-move-outside`, the one writer of that record; never part of a run (ADR-053) |
 | `reporting.py` | the artifact tables' columns and row builders |
 | `context.py` | `RunContext`, `Portfolio`, `Fill`, the token cache |
 | `backtest.py` | the replay of the pipeline over years of candles, from the Kite cache or from a store of NSE's daily files, with the live rules (ADR-023), fills an order could get (ADR-038) and, over a store, the account between two runs (ADR-039) |
@@ -88,7 +91,7 @@ so it is an upper bound on what the real run does when a limit order on a
 `BE` name does not fill.
 
 The plan, and every run before it, is also a page. The console (ADR-031)
-reads the run directories, the five state files and the backtests, and
+reads the run directories, the ledgers and the backtests, and
 shows the settings with the credentials removed; it computes nothing, so a
 number on a page is the number in the file:
 
@@ -204,17 +207,17 @@ behind each step.
 | --- | --- | --- | --- |
 | 1 | Weekday guard, log in | `main`, `authenticate` | In `main()`, before the login, so a non-trading day costs nothing. `authenticate` returns a `KiteBroker`; paper mode wraps it in `PaperBroker` |
 | 1.5 | Egress address | `egress.check_egress`, `gate`, `report` | Between the guard and the login, when `KITE_REGISTERED_IPS` is set. A run that would send orders aborts from an unregistered address; the others report (ADR-035) |
-| 2 | Load state | `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Cash is reconstructed from ledgers, never stored |
+| 2 | Load state | `outside.needed`, `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Before anything else, a live run and a plan of one read the record of outside holdings, and end here if there was one and it cannot be relied on (ADR-053). Cash is reconstructed from ledgers, never stored |
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
 | 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR, and the comparison's entry in `run.json` then has the status `failed` and names the read. It never stops the run, which goes on and can still end well (ADR-042) |
-| 3.5 | Kill switch | `liquidate_all` | Sells everything, writes `OUT_FILE`, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and holds nothing back (ADR-042) |
+| 3.5 | Kill switch | `liquidate_all` | Tries to sell every holding of the ledger, writes `OUT_FILE` with what remains, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and no cause holds a sale back (ADR-042). A holding that is on the record of outside holdings, or cannot be told from what is, is not sold and stays in `OUT_FILE`; NSE's list is read for that alone, where the broker's rows leave a holding without an ISIN (ADR-053) |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
-| 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up, and exits and decreases go (ADR-042; section 4) |
+| 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up. The comparison holds back no sale (ADR-042; section 4); whose the holding is gets asked of every order all the same (ADR-053). What is on record as the owner's own is counted apart and is no difference (ADR-053) |
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
 | 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; writes the date back. With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease always goes (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 9 | Resize | `resize_positions`, `size` | When `strategy_state.json` records no rebalance or one `RESIZE_AFTER_DAYS` (12) or more days ago, or `FORCE_RESIZE=1`; saves the date first, and makes none it cannot save (ADR-053). With `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes one (ADR-043). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
 | 9.5 | Trim | `trim_positions` | Only with `TRIM_ABOVE_WEIGHT` set between 0 and 1. A holding worth more than that fraction of equity is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
 | 11 | Buys | `buy_candidates`, `size`, `trade` | Bull regime and cash > 0 only. Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034), and neither is any BUY at a price below the name's trailing stop: `SKIP:below_stop` (ADR-046). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
@@ -563,41 +566,42 @@ zero for a live one, whose average price already contains it.
 The ledger is the model of the account, not a broker statement.
 
 **Order type depends on the NSE series.** Plain `EQ` names use market orders
-priced from a batched `ltp()`. Series in `NO_MARKET_SERIES` (`BE`, `BZ`,
-`BT`, ...) trade in a no-market-order segment, so they get limit orders at
-the best bid or ask from a `quote()` depth call. `series_of` and
-`base_symbol` do the parsing; both are unit tested. A limit BUY is not sent
-when the ask sits more than `MAX_ENTRY_SLIPPAGE_PCT` above the last price or
-the book is empty; a SELL is never held back, because an exit that does not
-go out leaves the risk on (ADR-034). A BUY of either type is not sent when
-the price it would go out at, the last price or the best ask, is below the
-name's trailing stop at the last close, or when the name has none (ADR-046).
+priced from a batched `ltp()`. Series in `NO_MARKET_SERIES` (`BE`, `BZ`, `BT`,
+...) trade in a no-market-order segment, so they get limit orders at the best
+bid or ask from a `quote()` depth call. `series_of` and `base_symbol` do the
+parsing; both are unit tested. A limit BUY is not sent when the ask sits more
+than `MAX_ENTRY_SLIPPAGE_PCT` above the last price or the book is empty; a
+SELL is never held back for its price, because an exit that does not go out
+leaves the risk on (ADR-034). What does hold one back is that the holding may
+be the owner's (ADR-053, below). A BUY of either type is not sent when the
+price it would go out at, the last price or the best ask, is below the name's
+trailing stop at the last close, or when the name has none (ADR-046).
 `sendable` asks this before the cash, of every buy a step makes, with no
-further call to the broker, and a replay asks it of the date's fill price.
-The reason an intent was not sent is on
-`portfolio.refusals` and in the tables as `SKIP:spread`, `SKIP:empty_book`,
-`SKIP:no_price`, `SKIP:below_stop`, `SKIP:no_stop`, `SKIP:no_cash`.
+further call to the broker, and a replay asks it of the date's fill price. The
+reason an intent was not sent is on `portfolio.refusals` and in the tables as
+`SKIP:spread`, `SKIP:empty_book`, `SKIP:no_price`, `SKIP:below_stop`,
+`SKIP:no_stop`, `SKIP:no_cash`.
 
 **All scheduling is IST.** The weekday check and the rebalance cadence use
 `ist_now()`, the candle window ends the day before the run's IST date
 (ADR-018, ADR-037), and candle dates are timezone-aware IST.
 
-**Run artifacts are diagnostics, not state.** Every run past the weekday
-guard writes `runs/<date>/<time>-<mode>/` (ADR-006): the universe verdicts,
-the ranking, the exit reasons, the target sizes, the buy candidates, the
-portfolio before and after, this run's trades, the log, and `run.json` with
-the settings (credentials removed), the regime and the closing numbers,
-under `egress` the address the run left from when the check is on
-(ADR-035), and under `kite_calls` what the broker asked of Kite: requests,
-429s, connection retries and seconds, per kind of call (ADR-036).
-`runs/latest` points at the newest. The strategy reads a run directory in
-one place only: the comparison reads the `orders.csv` and the settings in
-`run.json` that the day's earlier runs left (ADR-042, below). The tree is
-git-ignored, and a failed write is a WARNING, never an abort, with one
-exception: a live order whose row cannot be written to `orders.csv` is not
-sent. Since ADR-029 the same tree holds, at its root, the five state
-files the strategy does read; nothing under `runs/` is versioned, and the
-owner backs it up (section 5).
+**Run artifacts are diagnostics, not state.** Every run past the weekday guard
+writes `runs/<date>/<time>-<mode>/` (ADR-006): the universe verdicts, the
+ranking, the exit reasons, the target sizes, the buy candidates, the portfolio
+before and after, this run's trades, the log, and `run.json` with the settings
+(credentials removed), the regime and the closing numbers, under `egress` the
+address the run left from when the check is on (ADR-035), and under
+`kite_calls` what the broker asked of Kite: requests, 429s, connection retries
+and seconds, per kind of call (ADR-036). `runs/latest` points at the newest. A
+run reads what other runs left for one thing only: the comparison and the trim
+look at the `orders.csv`, and the settings in `run.json`, of the day's earlier
+runs (ADR-042, below; ADR-043). `stocks-on-the-move-outside` looks at the same
+two files of every live run on disk (ADR-053). The tree is git-ignored, and a
+failed write is a WARNING, never an abort, with one exception: a live order
+whose row cannot be written to `orders.csv` is not sent. Since ADR-029 the
+same tree holds, at its root, the six state files the strategy does read;
+nothing under `runs/` is versioned, and the owner backs it up (section 5).
 
 **The ledger is set against the broker before the run decides** (ADR-042).
 The ledger is a model, and until this nothing checked it: a snapshot that was
@@ -610,32 +614,101 @@ none. `RECONCILE` says what a difference does:
 
 - `warn`: report it and hold nothing back. A holding the exchange moved is
   still followed (below), so the run can trade under a new symbol.
-- `block_buys`, the default: the same, and a run with a cause sends no buy
-  and no top-up.
-  Exits and decreases go, as they do in a bear regime. The causes, each named
-  in `run.json`: a read that failed, a cash figure Kite did not give, a cash
-  shortfall beyond `RECONCILE_CASH_TOLERANCE`, a quantity that differs, a
-  holding at the broker that the ledger does not have, a holding the
-  instrument list no longer names that could not be followed, a trade
-  booked today by an earlier run, and an order of an earlier live run today
-  whose row does not say finally that nothing filled.
-- `off`: neither read is made.
+- `block_buys`, the default: the same, and a run with a cause sends no buy and
+  no top-up. No cause holds back an exit or a decrease; whether the holding
+  may be the owner's is asked of those too (ADR-053, below). The causes, each
+  named in `run.json`: a read that failed, a cash figure Kite did not give, a
+  cash shortfall beyond `RECONCILE_CASH_TOLERANCE`, a quantity that differs, a
+  holding at the broker that neither the ledger nor the record of outside
+  holdings has (below), a holding of the ledger that is on that record or
+  cannot be told from it, a holding the instrument list no longer names that
+  could not be followed, a trade booked today by an earlier run, and an order
+  of an earlier live run today whose row does not say finally that nothing
+  filled.
+- `off`: neither read is made, but for one of the holdings where there is a
+  record of outside holdings (ADR-053).
 
 `block_buys` is the default since ADR-051. ADR-042 had it wait for one run:
 the owner's plan on a quiet day, which sets the quantities Kite reports
 against what the ledger holds. ADR-051 set the default before that run, and
-the check is made by the first run that can make it. So the reading it
-tests, that Kite's settled and T+1 quantities together are the shares
-owned, is untested until a run has compared every holding of the ledger and
-found each to agree. One holding that agrees is not the portfolio, and a
-run in which no holding had T+1 shares has tested the settled quantity
-alone. Until then a quantity that differs may be the reading's fault and
-not the ledger's. It holds back the buys either way: look at Kite's
-holdings page, and `RECONCILE=warn` lets a run through. A paper run never compares, since its ledger records
-trades that were never sent, and a replay sets `RECONCILE=off`. A kill
-switch compares and holds nothing back. What may be logged of the account
-is what rule 9 lists and nothing else: a holding the ledger does not have is
-counted, never named.
+the check is made by the first run that can make it; ADR-054 keeps it, and the
+check of the cash, open. So the reading it tests, that Kite's settled and T+1
+quantities together are the shares owned, is untested until a run has compared
+every holding of the ledger and found each to agree. One holding that agrees
+is not the portfolio, and a run in which no holding had T+1 shares has tested
+the settled quantity alone. Until then a quantity that differs may be the
+reading's fault and not the ledger's. It holds back the buys either way: look
+at Kite's holdings page. If a holding that was compared reads `fewer` or
+`more` while that page has the ledger's quantity, the reading is wrong: follow
+ADR-054, and run under `RECONCILE=off` until the default and the switch for
+moved holdings are set back. A paper run never compares, since its ledger
+records trades that were never sent, and a replay sets `RECONCILE=off`. A kill
+switch compares and holds no sale back but one of a holding the record speaks
+against. What may be logged of the account is what rule 9 lists and nothing
+else: a holding the ledger does not have is counted, never named.
+
+**What in the account is not the strategy's is on record** (ADR-053). An
+account may hold shares of the owner's own beside the strategy's. Nothing Kite
+reports of a holding says who bought it: a tag is on an order, and the order
+book lasts a day. So the owner says it once for each such holding, with
+
+```sh
+uv run --env-file .env stocks-on-the-move-outside
+```
+
+It logs in, reads the holdings, NSE's list and the strategy's own files,
+prints the symbols it would put on record and those it would take off, and
+writes `runs/outside_holdings.json` when `yes` is typed. It sends no order.
+Use it again on the trading day after you buy or sell something by hand. Once
+Kite reports a purchase, a holding that neither the ledger nor the record has
+counts as `broker_only`, and a run buys nothing under `block_buys`. Where a
+snapshot that was not promoted leaves that stock in the ledger, the strategy
+may take your shares for its own and sell them: settle the portfolio file
+first. `--remove SYMBOL` takes one off that is still there. A stock the
+strategy's own records have a purchase of is not offered, since its shares may
+belong in the portfolio file; `--mine SYMBOL` offers it all the same.
+
+- Take one off with `--remove` only when it is to be protected no longer.
+- Use `--mine` only once you know that the purchase on record does not account
+  for these shares. Look up each order it asks about before you answer.
+- What you buy by hand today may not be among the holdings a run reads, and
+  nothing then keeps the strategy from the same stock. Place no order by
+  hand in a stock it might trade that day, and use the command on the next
+  trading day, before the strategy runs.
+
+What a run then does, in `execution.sendable`, which every order passes
+before its price is asked:
+
+- **It opens no position in a stock the account or the record has**, whatever
+  the setting of `RECONCILE` that reads the holdings:
+  `SKIP:outside_portfolio`, or `SKIP:no_isin` where the two cannot be told
+  apart. The buy goes to the next name in the ranking.
+- **It neither sells nor increases a holding of the ledger that is on the
+  record too** (`SKIP:ownership_conflict`), nor, once the record has an
+  entry, one whose ISIN it cannot tell (`SKIP:ownership_unresolved`), a kill
+  switch's sale included. That holding stays, with a WARNING, and is a cause
+  under `block_buys`. Settle `current_portfolio.csv` first: the command takes
+  nothing off the record that may be a holding of the ledger.
+- **A holding on the record that the ledger does not have is counted**,
+  `outside` under `reconcile` in `run.json`, without its quantity, and is no
+  cause. Its symbol can stand in the candidates' table, beside
+  `SKIP:outside_portfolio`, where the strategy would have bought it.
+
+Which security a symbol is, `Ownership.same_as` says from NSE's list and the
+broker's rows together, so a changed symbol, series or ISIN is followed as far
+as either ties it. The record belongs to one account, by its client id. Once
+it was made, `strategy_state.json` says so (`outside_record`), and a live run,
+a plan of one or a kill switch that finds it gone, unreadable or of another
+account ends at step 2 and sends nothing. There is no setting that overrides
+this. Look first at which account you are logged in to, and put that account's
+record back from a backup if there is one. The command writes over no record
+it cannot read and over none of another account. A record that is lost it
+makes again: it shows the ledger's holdings and asks whether all of them are
+the strategy's, so settle the portfolio file before you say so. Leave
+`strategy_state.json` and its mark as they are: without the mark a lost record
+looks like one there never was, and a run goes on without it. The command and
+a run that is not a plan hold one lock, `outside_holdings.json.lock`, so the
+record never changes under a run.
 
 **Every live order leaves a row before it leaves** (ADR-042). `_place`
 writes the order's row to `orders.csv` as `SENDING` and only then sends it.
@@ -671,8 +744,8 @@ buy and has paid the DP charge. A run under `warn` follows as one under
 did before there was a comparison.
 
 `FOLLOWS_MOVED_HOLDINGS` in `reconcile.py` switches the lookup; it was set
-with the default (ADR-051) and is not a setting. `RECONCILE=off` is the one
-setting under which nothing is followed.
+with the default (ADR-051, ADR-054) and is not a setting. `RECONCILE=off` is
+the one setting under which nothing is followed.
 
 **Configuration is one validated object.** `settings.Settings` (ADR-007) holds
 every environment knob with its type, default and, where a wrong value is
@@ -724,7 +797,8 @@ later day** (ADR-039). Four things hold it together:
 | `runs/next_portfolio.csv` | step 12 | you | Copy over `current_portfolio.csv`, by hand or from the console's Promote page (ADR-031); it already holds the fills the broker confirmed (ADR-019) |
 | `runs/cash_ledger.csv` | you, or `ENV_CASHFLOW` | step 2 | `date,amount,note` |
 | `runs/trades_ledger.csv` | every confirmed fill | step 2 | Append-only; filled quantity and the broker's average price (ADR-019) |
-| `runs/strategy_state.json` | step 9, when a rebalance was performed | step 9 | `last_resize_date`; git-ignored like the ledgers, written by the run only, never by hand (ADR-043) |
+| `runs/strategy_state.json` | step 9, before a rebalance is made; `stocks-on-the-move-outside`, once | step 2, step 9 | `last_resize_date` (ADR-043) and `outside_record`, that there is a record of outside holdings (ADR-053). Git-ignored like the ledgers and never written by hand. A live run that needs it and cannot read it ends at step 2; a rebalance whose date cannot be saved is not made |
+| `runs/outside_holdings.json` | `stocks-on-the-move-outside`, once `yes` is typed | step 2, and each order | The holdings of the account that are not the strategy's: the client id and, for each, its ISIN, its symbols and the date, no quantity (ADR-053). Never written by a run or by hand. Back it up with the rest: without it, once it was made, a live run ends at step 2. Beside it `outside_holdings.json.lock`, empty |
 | `.cache_candles/<token>.csv` | `CandleStore` | `CandleStore` | `date,open,high,low,close,volume`, never a row for the day it was written (ADR-037); git-ignored, safe to delete |
 | `.cache_candles/checked-<date>.txt` | `CandleStore`, after each file it has checked against Kite | `CandleStore`, on the same IST date | One token a line: the files already checked that date, served without a request (ADR-037); git-ignored, safe to delete, which makes the next run download again |
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
@@ -746,12 +820,12 @@ console's Promote page puts the diff, those orders and the copy on one
 screen, and offers the copy only for the file the newest completed booking
 run wrote, with no booking run going (ADR-031).
 
-Since ADR-029 nothing under `runs/` is in git: the five files at its root
+Since ADR-029 nothing under `runs/` is in git: the six files at its root
 are the account's only copy, and cash is reconstructed from them. A live
 run sets the result against the broker and reports what differs (ADR-042);
 it never corrects a file. Keep the checkout, or `RUNS_DIR`, somewhere Time
 Machine or a sync client covers; to keep a per-run diff and `git revert`,
-`git init` inside `runs/` with a private remote and commit the five root
+`git init` inside `runs/` with a private remote and commit the six root
 files after each run. The outer repository ignores `runs/` whole, so a
 nested repository is invisible to it.
 
@@ -759,13 +833,22 @@ nested repository is invisible to it.
 WARNING, in `reconcile.csv` and under `reconcile` in `run.json`, and it has
 changed nothing. Look first, with a plan: `PLAN_ONLY=1` with
 `ALLOW_KITE_EXECUTION=1` makes the same reads and the same comparison and
-sends nothing. Then correct the ledger where the ledger is wrong:
+sends nothing. Then correct the ledger where the ledger is wrong.
 
+**Only the strategy's own holdings and cash belong in it.** Where the account
+has yours too, take your shares, your trades and your cash out of Kite's
+figures first, and never copy the account's quantity or its cash balance
+into the strategy's files: a share of yours that is in the portfolio file is
+one the strategy may sell.
+
+- **A holding the ledger does not have.** If it is yours and not the
+  strategy's, `stocks-on-the-move-outside` puts it on record (ADR-053). If it
+  is the strategy's, its line is missing from the portfolio file.
 - **A quantity.** `runs/current_portfolio.csv` is yours to write. Set the
-  holding's quantity to what the account has, or add the line the file
-  lacks. The usual cause is a snapshot that was not promoted.
-- **Cash.** A dated row in `runs/cash_ledger.csv` for the difference, with
-  a note that says what it is.
+  holding's quantity to what the strategy has in the account, or add the
+  line the file lacks. The usual cause is a snapshot that was not promoted.
+- **Cash.** A dated row in `runs/cash_ledger.csv` for what of the difference
+  is the strategy's, with a note that says what it is.
 - **A fill that was never booked.** Both: its shares in the portfolio file,
   added for a purchase and taken off for a sale, and its cash as one dated
   row in the cash ledger. The amount is what the trade moved, charges
@@ -776,26 +859,33 @@ sends nothing. Then correct the ledger where the ledger is wrong:
   what the ledger has not booked already: the DP charge is booked once for a
   stock and a date, so a sale of that stock booked the same day has paid it.
   Never a row in `runs/trades_ledger.csv` (rule 7).
-- **A trade or an order of today.** A fill of today is not in Kite's
-  holdings until the next trading day, so a second run that day cannot check
-  it. You can. Group the day's executed orders in Kite's order book by
-  stock and side, adding their executed quantities and values, and set
-  those totals beside the totals of the rows of `runs/trades_ledger.csv`
-  for the same stock, side and date. A row there does not prove the whole
-  fill is booked: an order still open when the run stopped waiting is
-  booked for what had filled by then, and may have filled more since. Where
-  the totals agree there is nothing to correct. Where they differ, look
-  into it, and correct only the amount you have confirmed was never booked,
-  as above. A row left `SENDING` or `PLACED` in an earlier run's
-  `orders.csv` is the place to start.
+- **A trade or an order of today.** A fill of today is not in Kite's holdings
+  until the next trading day, so a second run that day cannot check it. You
+  can. Take the strategy's orders from Kite's order book, by the order ids in
+  each run's `orders.csv` (below for an order without one), group those
+  executed by stock and side, adding their executed quantities and values, and
+  set those totals beside the totals of the rows of `runs/trades_ledger.csv`
+  for the same stock, side and date. A row there does not prove the whole fill
+  is booked: an order still open when the run stopped waiting is booked for
+  what had filled by then, and may have filled more since. Where the totals
+  agree there is nothing to correct. Where they differ, look into it, and
+  correct only the amount you have confirmed was never booked, as above. A row
+  left `SENDING` or `PLACED` in an earlier run's `orders.csv` is the place to
+  start. An order whose send got no answer has no id there: set its stock,
+  side and quantity, and the time in that run's `run.log`, against Kite's
+  orders. Where you cannot say which order was the strategy's, leave the
+  ledger as it is and do not run again under `warn`.
 
-Run under `RECONCILE=warn` when the difference is one you have looked into
-and the comparison cannot settle: a second run on a day when you have read
-the order book yourself, a holding NSE's list does not have, or an account
-that holds something the strategy did not buy. Under `warn` the run holds
-back no buy, so what it then buys rests on the ledger alone. It still
-follows a holding the exchange moved. `RECONCILE=warn` in `.env` or in the
-shell stands over the default: take it out to run under `block_buys`.
+Run under `RECONCILE=warn` when the difference is one you have looked into and
+the comparison cannot settle: a second run on a day when you have read the
+order book yourself, or a holding NSE's list does not have. Account for every
+difference first. A holding of yours needs no `warn`: put it on record. Under
+`warn` no cause holds back a buy, so what the run then buys rests on the
+ledger. It still buys nothing the account is seen to hold, and sells nothing
+that may be yours by the record; but without a record, a read of the holdings
+that fails leaves it without any knowledge of your shares. It still follows a
+holding the exchange moved. `RECONCILE=warn` in `.env` or in the shell stands
+over the default: take it out to run under `block_buys`.
 
 ## 6. How we work
 
@@ -1150,7 +1240,10 @@ to the network; `tests/test_golden.py` is the golden-file regression test
 everything above the helpers, including whole `run(ctx)` calls in bull, bear
 and kill-switch markets; `tests/test_ui.py` the console (ADR-031): its import
 boundary, the vendored files' digests, and every page against a fixture
-tree assembled from the golden tables. To test a strategy function, take the `ctx` fixture
+tree assembled from the golden tables; `tests/test_outside.py`,
+`tests/test_outside_run.py` and `tests/test_confirm_outside.py` the record of
+outside holdings, what a run does with it and the command that writes it
+(ADR-053). To test a strategy function, take the `ctx` fixture
 (a `RunContext` over `fakes.FakeBroker` with the clock frozen on a Wednesday
 and no rebalance on record, so one is due), add instruments with `broker.add_equity(...)` and
 prices with `broker.ltps[...]`, then assert on `broker.orders` and
