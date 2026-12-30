@@ -1,6 +1,6 @@
 # ADR-046: No entry below the trailing stop
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -334,6 +334,13 @@ or under the 100-day average: what a close at that price would sell on.
 
    **Follow-up, by hand:** the owner's `PLAN_ONLY=1` run before the next
    live run.
+
+## Implementation Status
+
+- 2026-12-30: Accepted. The owner asked that day for this ADR to be
+  revised to test the live price as well, agreed with the reviewer, built
+  and pushed, on the terms of ADR-043: it is accepted when the reviewer
+  says so. The reviewer accepted the fourth draft as it stood.
 
 ## References
 
