@@ -24,7 +24,7 @@ def _default_of(name: str, settings: Settings) -> Any:
     field = Settings.model_fields[name]
     if field.is_required():
         return None
-    # A derived default (the five state files from RUNS_DIR, ADR-029; STARTING_CASH from ACCOUNT_VALUE) is a
+    # A derived default (the six state files from RUNS_DIR, ADR-029; STARTING_CASH from ACCOUNT_VALUE) is a
     # factory over the validated data, so it gets this settings object's values.
     return field.get_default(call_default_factory=True, validated_data=settings.model_dump())
 

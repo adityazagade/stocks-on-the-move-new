@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from datetime import time as dtime
@@ -103,7 +103,7 @@ class SessionRecord:
         return cls(
             api_key=str(data["api_key"]),
             access_token=str(data["access_token"]),
-            user_id=str(data.get("user_id", "")),
+            user_id=_identity(data),
             issued_at=issued_at,
             source=str(data.get("source", "unknown")),
         )
@@ -399,15 +399,30 @@ def _usable_cached_session(path: Path, api_key: str, now: datetime) -> SessionRe
     return record
 
 
-def _session_is_alive(kite: KiteConnect, call: Callable[..., Any]) -> bool:
+def _identity(answer: Any) -> str:
+    """The client id in an answer of Kite's; empty where it gave none that is text."""
+    user_id = answer.get("user_id") if isinstance(answer, Mapping) else None
+    return user_id.strip() if isinstance(user_id, str) else ""
+
+
+def _account_of(kite: KiteConnect, record: SessionRecord, call: Callable[..., Any]) -> str | None:
+    """Whose account the cached session is, as Kite says now; empty where it did not say, ``None`` for a dead session.
+
+    An answer that names another account than the one the session was saved
+    with says nothing: neither is taken for the account's (ADR-053).
+    """
     try:
         profile = call(kite.profile)
     except TokenException:
         logger.info("Cached Kite session was invalidated (master logout or API); logging in again")
-        return False
+        return None
     if profile is None:  # the throttled wrapper gives up silently after sustained rate limiting
         logger.warning("Could not confirm the cached Kite session with Kite; continuing with it anyway")
-    return True
+    account = _identity(profile)
+    if account and record.user_id and account != record.user_id:
+        logger.warning("Kite names another account than the one the cached session was saved with")
+        return ""
+    return account
 
 
 def authenticate(
@@ -419,11 +434,15 @@ def authenticate(
     call: Callable[..., Any] = _direct_call,
     now: Callable[[], datetime] = ist_now,
     stdin: IO[str] | None = None,
+    identified: Callable[[str], None] | None = None,
 ) -> KiteConnect:
     """Return a ``KiteConnect`` with a live access token, logging in only when needed.
 
     ``call`` wraps the one liveness request (pass the throttled ``kite_call``);
-    ``kite_factory``, ``now`` and ``stdin`` exist for the tests.
+    ``kite_factory``, ``now`` and ``stdin`` exist for the tests. ``identified``
+    is told whose account the session is, as Kite's own answer named it: the
+    login's, or the liveness request's for a cached session; empty where it
+    did not (ADR-053). The answers were read already, so nothing more is asked.
     """
     stdin = sys.stdin if stdin is None else stdin
     path = settings.session_file
@@ -436,7 +455,10 @@ def authenticate(
     record = _usable_cached_session(path, api_key, now())
     if record is not None:
         kite.set_access_token(record.access_token)
-        if _session_is_alive(kite, call):
+        account = _account_of(kite, record, call)
+        if account is not None:
+            if identified is not None:
+                identified(account)
             logger.info(
                 "Reusing Kite session for %s issued %s via %s (cache: %s)",
                 record.user_id,
@@ -464,10 +486,12 @@ def authenticate(
     record = SessionRecord(
         api_key=api_key,
         access_token=access_token,
-        user_id=str(session.get("user_id", "")),
+        user_id=_identity(session),
         issued_at=now(),
         source=source,
     )
     save_session(path, record)
+    if identified is not None:
+        identified(record.user_id)
     logger.info("Kite session established for %s via %s; cached at %s until 06:00 IST", record.user_id, source, path)
     return kite

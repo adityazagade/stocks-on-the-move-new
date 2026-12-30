@@ -57,10 +57,12 @@ def authenticate(settings: Settings) -> KiteBroker:
         open_browser=settings.kite_open_browser,
         forget_session=settings.kite_forget_session,
     )
+    account: list[str] = []  # the client id Kite's answer named, for the record it belongs to (ADR-053)
     kite = kite_auth.authenticate(
         settings.kite_api_key.get_secret_value(),
         settings.kite_api_secret.get_secret_value(),
         settings=auth,
+        identified=account.append,
     )
     return KiteBroker(
         kite,
@@ -68,6 +70,7 @@ def authenticate(settings: Settings) -> KiteBroker:
         historical_interval=settings.kite_historical_interval,
         quote_interval=settings.kite_quote_interval,
         max_retries=settings.kite_max_retries,
+        account=account[-1] if account else "",
     )
 
 

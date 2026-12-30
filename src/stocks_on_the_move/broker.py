@@ -189,6 +189,10 @@ class Broker(Protocol):
 
     def profile(self) -> dict[str, Any]: ...
 
+    def account(self) -> str:
+        """The client id Kite gave for the session in use, empty where it did not say. Never logged (ADR-053)."""
+        ...
+
 
 # ═════════════════════════════════════════════════════════════════════════
 # Kite adapter
@@ -423,6 +427,7 @@ class KiteBroker:
         historical_interval: float,
         quote_interval: float,
         max_retries: int,
+        account: str = "",
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         uniform: Callable[[float, float], float] = random.uniform,
@@ -431,6 +436,7 @@ class KiteBroker:
         self._min_interval = min_interval
         self._own_interval: dict[Kind, float] = {"candles": historical_interval, "quotes": quote_interval}
         self._max_retries = max_retries
+        self._account = account
         self._sleep = sleep
         self._monotonic = monotonic
         self._uniform = uniform
@@ -651,6 +657,9 @@ class KiteBroker:
     def profile(self) -> dict[str, Any]:
         return dict(self.call("other", self._kite.profile, read=True))
 
+    def account(self) -> str:
+        return self._account
+
 
 # ═════════════════════════════════════════════════════════════════════════
 # Paper trading
@@ -708,3 +717,6 @@ class PaperBroker:
 
     def profile(self) -> dict[str, Any]:
         return self._inner.profile()
+
+    def account(self) -> str:
+        return self._inner.account()

@@ -299,13 +299,21 @@ def test_an_interval_that_is_no_count_of_days_is_refused_by_the_settings_and_by_
         Settings.from_env()
 
 
-def test_an_unreadable_state_file_is_a_warning_and_counts_as_no_record(make_context, caplog):
+def test_an_unreadable_state_file_is_a_warning_and_no_date_and_is_not_written_over(make_context, caplog):
+    """A run has ended at step 2 by then, unless a record of outside holdings says what the file does not (ADR-053)."""
     ctx = make_context(artifacts=True)
-    Path(ctx.settings.state_file).write_text("{not json")
+    state = Path(ctx.settings.state_file)
+    state.write_text("{not json")
     with caplog.at_level(logging.WARNING, logger=LOG):
         resize_positions(ctx, bull=True)
-    assert "Ignoring the state file" in caplog.text
+    assert "Ignoring the state file" in caplog.text and "No size rebalance" in caplog.text
+    assert json.loads((ctx.artifacts.path / "run.json").read_text())["resize_performed"] is False
+    assert state.read_text() == "{not json"
+
+    Path(ctx.settings.outside_holdings_file).write_text("whatever it holds, it is there")
+    resize_positions(ctx, bull=True)
     assert json.loads((ctx.artifacts.path / "run.json").read_text())["resize_performed"] is True
+    assert json.loads(state.read_text())["last_resize_date"] == ctx.now().date().isoformat()
 
 
 def test_resize_sells_down_and_buys_up_toward_atr_targets(make_context):

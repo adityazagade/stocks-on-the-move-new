@@ -332,11 +332,11 @@ class Settings(BaseSettings):
     )
 
     # ── Files ────────────────────────────────────────────────────────────
-    # runs_dir comes first: the five state files derive their default from its validated value (ADR-029).
+    # runs_dir comes first: the six state files derive their default from its validated value (ADR-029).
     runs_dir: Path = Field(
         _DEFAULT_RUNS_DIR,
         description=(
-            "The account's directory, git-ignored (ADR-029): the five state files at its root and one "
+            "The account's directory, git-ignored (ADR-029): the six state files at its root and one "
             "<date>/<time>-<mode>/ directory per run with the ranking, exits, sizes, trades and log (ADR-006)."
         ),
     )
@@ -346,6 +346,11 @@ class Settings(BaseSettings):
     trades_ledger_file: str = _state_file("trades_ledger.csv", "Every placed or paper trade and its cash effect.")
     state_file: str = _state_file(
         "strategy_state.json", "The run's own state (ADR-043): the date of the last size rebalance."
+    )
+    outside_holdings_file: str = _state_file(
+        "outside_holdings.json",
+        "The shares in the account that are not the strategy's, as confirmed with stocks-on-the-move-outside "
+        "(ADR-053). Never edited by hand.",
     )
     cache_dir: Path = Field(Path(".cache_candles"), description="Per-instrument daily-candle cache; regenerable.")
     nse_files_dir: Path = Field(
@@ -536,6 +541,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "cash_ledger_file",
             "trades_ledger_file",
             "state_file",
+            "outside_holdings_file",
             "cache_dir",
             "nse_files_dir",
         ),

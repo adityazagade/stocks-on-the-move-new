@@ -12,16 +12,13 @@ for the comparison with the broker's holdings (ADR-042).
 from __future__ import annotations
 
 import csv
-import fcntl
 import io
 import logging
 import math
-import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -31,7 +28,7 @@ import pandas as pd
 
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.context import RunContext, ist_now
-from stocks_on_the_move.files import write_atomically
+from stocks_on_the_move.files import locked, write_atomically
 from stocks_on_the_move.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -231,33 +228,6 @@ _COPY_HEADER = "# saved "
 
 
 _LISTING_COLUMNS = ["symbol", "isin", "series"]
-
-
-LOCK_WAIT_S = 10.0  # how long a save waits for another run's; after that it gives up, and the run goes on
-
-
-@contextmanager
-def locked(path: Path) -> Iterator[None]:
-    """Hold the lock file at ``path`` for the block: one holder at a time, in this process or another (ADR-042).
-
-    The wait is bounded, so a run never hangs on one that is stuck: past
-    ``LOCK_WAIT_S`` it raises ``TimeoutError``, which is an ``OSError``.
-    The lock goes when the file is closed, and so when its holder dies.
-    """
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
-    try:
-        deadline = time.monotonic() + LOCK_WAIT_S
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"{path.name} is held by another run") from None
-                time.sleep(0.02)
-        yield
-    finally:
-        os.close(fd)
 
 
 class NseArchives:

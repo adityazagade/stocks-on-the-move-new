@@ -735,6 +735,9 @@ class ReplayBroker:
     def profile(self) -> dict[str, Any]:
         return {"user_id": "REPLAY"}
 
+    def account(self) -> str:
+        return ""  # a replay has none, and asks for no record of what else is in it (ADR-053)
+
 
 # ── run dates ────────────────────────────────────────────────────────────
 class ReplayExecutor:
@@ -1488,6 +1491,7 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
         cash_ledger_file=str(state_dir / "cash_ledger.csv"),
         trades_ledger_file=str(state_dir / "trades_ledger.csv"),
         state_file=str(state_dir / "strategy_state.json"),
+        outside_holdings_file=str(state_dir / "outside_holdings.json"),
         runs_dir=state_dir / "runs",
     )
 

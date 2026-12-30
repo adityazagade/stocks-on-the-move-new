@@ -20,13 +20,13 @@ it disagrees with an Accepted ADR, the ADR wins and this file is fixed.
 3. **pandas stays below 3.0** until an ADR moves the bound on the strength of
    the golden test (ADR-003, ADR-009). Do not merge a bot PR that widens it.
 4. **Never commit `.env`, a Kite access token, or anything under `runs/`.**
-   `runs/` is the account: the four ledgers and `strategy_state.json` at its
-   root, the run diagnostics beneath. None of it is versioned; the repository
-   is code only, and the owner backs `runs/` up outside git (ADR-029,
-   ADR-005, ADR-006).
+   `runs/` is the account: the four ledgers, `strategy_state.json` and
+   `outside_holdings.json` at its root, the run diagnostics beneath. None of
+   it is versioned; the repository is code only, and the owner backs `runs/`
+   up outside git (ADR-029, ADR-005, ADR-006, ADR-053).
 5. **Paper mode writes real files.** `ALLOW_KITE_EXECUTION=0` still appends
    to the trades ledger and rewrites `next_portfolio.csv`. Point `RUNS_DIR`
-   at a scratch directory before any test run (it moves the five state files
+   at a scratch directory before any test run (it moves the six state files
    and the run directory together); `ONBOARDING.md` section 2 has the
    recipe. `PLAN_ONLY=1` is the mode that writes nothing: it decides, sends
    nothing, and leaves only a run directory (ADR-022).

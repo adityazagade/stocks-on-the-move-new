@@ -44,7 +44,7 @@ def make_settings(tmp_path) -> Callable[..., Settings]:
     """``make_settings(**overrides)`` -> a Settings that ignores the environment; paper mode, tmp paths."""
 
     def make(*, state_files: bool = True, **overrides) -> Settings:
-        """``state_files=False`` leaves the five state paths at their production defaults under ``runs_dir``."""
+        """``state_files=False`` leaves the six state paths at their production defaults under ``runs_dir``."""
         values = {
             "kite_api_key": "test-key",
             "kite_api_secret": "test-secret",
@@ -63,6 +63,7 @@ def make_settings(tmp_path) -> Callable[..., Settings]:
                 cash_ledger_file=str(tmp_path / "cash_ledger.csv"),
                 trades_ledger_file=str(tmp_path / "trades_ledger.csv"),
                 state_file=str(tmp_path / "strategy_state.json"),
+                outside_holdings_file=str(tmp_path / "outside_holdings.json"),
             )
         values.update(overrides)
         return Settings.from_values(**values)

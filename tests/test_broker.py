@@ -387,7 +387,7 @@ def test_each_rate_setting_reaches_its_own_rule(monkeypatch):
     from stocks_on_the_move.settings import Settings
 
     kite = FakeKite()
-    monkeypatch.setattr(momentum.kite_auth, "authenticate", lambda key, secret, settings: kite)
+    monkeypatch.setattr(momentum.kite_auth, "authenticate", lambda key, secret, settings, identified: kite)
     settings = Settings.from_values(
         kite_api_key="k", kite_api_secret="s", kite_rps=4, kite_historical_rps=2.5, kite_quote_rps=2, kite_max_retries=5
     )

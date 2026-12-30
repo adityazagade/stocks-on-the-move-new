@@ -1,7 +1,8 @@
-"""The five state files: the portfolio snapshot, the two ledgers and the strategy state (ADR-020, ADR-043, ADR-029).
+"""Five of the six state files: the portfolio before and after, the two ledgers, the state (ADR-020, ADR-029, ADR-043).
 
 Cash is never stored; it is reconstructed from the ledgers on every run. A
-trade reaches the ledger only through ``record_trade``.
+trade reaches the ledger only through ``record_trade``. The sixth is the
+record of what is not the strategy's, in ``outside.py`` (ADR-053).
 """
 
 from __future__ import annotations
@@ -12,10 +13,12 @@ import logging
 import os
 from collections.abc import Sequence
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from stocks_on_the_move.charges import buy_cost, charges, sell_proceeds
 from stocks_on_the_move.context import RunContext
+from stocks_on_the_move.files import read_regular, write_atomically
 
 logger = logging.getLogger(__name__)
 
@@ -253,27 +256,60 @@ def record_trade(
 
 
 # ── the strategy's own state (ADR-043) ───────────────────────────────────
-def load_state(path: str) -> dict[str, Any]:
-    """``strategy_state.json`` as a dict; empty when the file is missing, with a WARNING when it is unreadable."""
-    if not os.path.isfile(path):
-        return {}
+OUTSIDE_MARK = "outside_record"  # there once a record of outside holdings was made, and for good (ADR-053)
+
+
+def read_state(path: str) -> dict[str, Any]:
+    """``strategy_state.json`` as a dict, empty when nothing is there; an error for one that cannot be read so."""
     try:
-        with open(path) as f:
-            state = json.load(f)
-    except (OSError, ValueError) as exc:
-        logger.warning("Ignoring the state file %s: %s", path, exc)
+        state = json.loads(read_regular(Path(path), through_links=True))
+    except FileNotFoundError:
+        if os.path.islink(path):  # a link to what is not there now: that is no answer
+            raise
         return {}
     if not isinstance(state, dict):
-        logger.warning("Ignoring the state file %s: not an object", path)
-        return {}
+        raise ValueError("not an object")
     return state
 
 
+def load_state(path: str) -> dict[str, Any]:
+    """``read_state``, and empty with a WARNING when the file is unreadable: what a rebalance's date is read with."""
+    try:
+        return read_state(path)
+    except (OSError, ValueError, RecursionError) as exc:
+        logger.warning("Ignoring the state file %s: %s", path, exc)
+        return {}
+
+
 def save_state(path: str, state: dict[str, Any]) -> None:
+    """Write the state whole and rename it into place: a mark in it must not be lost to a write cut short (ADR-053)."""
     _ensure_parent(path)
-    with open(path, "w") as f:
-        json.dump(state, f, indent=2, sort_keys=True)
-        f.write("\n")
+    write_atomically(Path(os.path.realpath(path)), json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+def save_resize_date(ctx: RunContext, day: date) -> bool:
+    """Record a rebalance, before it is made, with everything else the state has; whether it was recorded.
+
+    The mark is kept, and set where there is a record without one
+    (ADR-053). The state is read again to be written, and strictly. One
+    that cannot be read may have the mark, so nothing is written over it
+    unless a record says that the mark is there, and then only over a file
+    whose text is at fault. A rebalance that cannot be recorded would be
+    made again on the next run, so the caller makes none.
+    """
+    s = ctx.settings
+    recorded = os.path.lexists(s.outside_holdings_file)
+    try:
+        state = read_state(s.state_file)
+    except (OSError, ValueError, RecursionError) as exc:
+        if isinstance(exc, OSError) or not recorded:
+            why = type(exc).__name__
+            logger.error("No size rebalance: %s could not be read to record it (%s)", s.state_file, why)
+            return False
+        state = {}
+    mark = {OUTSIDE_MARK: True} if recorded else {}
+    save_state(s.state_file, {**state, **mark, "last_resize_date": day.isoformat()})
+    return True
 
 
 def last_resize_date(state: dict[str, Any]) -> date | None:

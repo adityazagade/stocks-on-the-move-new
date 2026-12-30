@@ -50,10 +50,12 @@ from stocks_on_the_move.ledger import (
     last_resize_date,
     load_state,
     read_portfolio,
-    save_state,
+    save_resize_date,
     sold_today,
     write_portfolio,
 )
+from stocks_on_the_move.outside import beside_the_command
+from stocks_on_the_move.outside import needed as needed_record
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.reconcile import read_account, unsettled_orders
 from stocks_on_the_move.reconcile import report as report_account
@@ -423,9 +425,11 @@ def resize_positions(
         ctx.artifacts.write_table("sizing", SIZING_COLUMNS, [])
         ctx.artifacts.record(resize_performed=False, last_resize_date_after=last.isoformat() if last else None)
         return
+    if not s.plan_only and not save_resize_date(ctx, today):  # not recorded, so not made (ADR-053)
+        ctx.artifacts.write_table("sizing", SIZING_COLUMNS, [])
+        ctx.artifacts.record(resize_performed=False, last_resize_date_after=last.isoformat() if last else None)
+        return
     ctx.artifacts.record(resize_performed=True, last_resize_date_after=today.isoformat())
-    if not s.plan_only:
-        save_state(s.state_file, {**state, "last_resize_date": today.isoformat()})
     gather_snapshots(ctx, ())
 
     account_equity = pf.cash + live_value(ctx, last_close=True)  # a holding without a quote at its last close (ADR-042)
@@ -773,12 +777,24 @@ def _finish(ctx: RunContext, status: str, equity_after: float) -> None:
 
 
 def run(ctx: RunContext) -> None:
-    """Steps 2 to 12 of the weekly routine, against an assembled context."""
+    """Steps 2 to 12 of the weekly routine, against an assembled context.
+
+    Held beside the command that writes the record of outside holdings: from
+    before the record is looked for to the run's end, it does not change
+    (ADR-053).
+    """
+    with beside_the_command(ctx.settings):
+        _run(ctx)
+
+
+def _run(ctx: RunContext) -> None:
     s = ctx.settings
     pf = ctx.portfolio
     art = ctx.artifacts
 
-    # 2) Load current portfolio and ledgers
+    # 2) What is not the strategy's, first: a record that is needed and cannot be relied on ends the run before
+    # the cash flow is booked (ADR-053). Then the current portfolio and the ledgers
+    ctx.outside = needed_record(ctx)
     pf.positions = read_portfolio(s.portfolio_file)
     init_cash_balance(ctx)
     art.write_rows("portfolio_before", sorted(pf.positions.items()))

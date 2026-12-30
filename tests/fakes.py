@@ -107,6 +107,7 @@ class FakeBroker:
         self.account_holdings: list[Holding] = []
         self.account_funds = Funds(None, None, None, None)
         self.account_error: Exception | None = None
+        self.account_id = "FAKE01"
         self.send_error: Exception | None = None
 
     # -- helpers for tests --------------------------------------------------
@@ -196,7 +197,10 @@ class FakeBroker:
 
     def profile(self) -> dict[str, Any]:
         self.calls.append(("profile", None))
-        return {"user_id": "FAKE01"}
+        return {"user_id": self.account_id}
+
+    def account(self) -> str:
+        return self.account_id
 
 
 # ── a frozen clock ───────────────────────────────────────────────────────

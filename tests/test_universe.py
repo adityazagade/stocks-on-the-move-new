@@ -14,7 +14,7 @@ from email.message import Message
 import pandas as pd
 import pytest
 
-from stocks_on_the_move import universe
+from stocks_on_the_move import files, universe
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import (
     BAND_STALE_DAYS,
@@ -348,7 +348,7 @@ def failing_replace(monkeypatch, suffix: str) -> None:
             raise OSError("cut short")
         real(src, dst)
 
-    monkeypatch.setattr(universe.os, "replace", replace)
+    monkeypatch.setattr(files.os, "replace", replace)
 
 
 def test_a_refresh_cut_short_between_the_two_files_leaves_no_isins_that_belong_to_another_list(
@@ -420,7 +420,7 @@ def test_overlapping_refreshes_leave_one_runs_pair_and_never_one_runs_copy_with_
     earlier = {"TCS": Listing("INE000000011", "EQ"), "INFY": LISTED["INFY"]}
     later = {"TCS": Listing("", "EQ"), "INFY": LISTED["INFY"]}  # its rows disagreed on the ISIN, so it has none
     earlier_has_its_copy, later_is_waiting = threading.Event(), threading.Event()
-    real_replace, real_flock = os.replace, universe.fcntl.flock
+    real_replace, real_flock = os.replace, files.fcntl.flock
     errors: list[BaseException] = []
 
     def replace(src, dst):
@@ -442,8 +442,8 @@ def test_overlapping_refreshes_leave_one_runs_pair_and_never_one_runs_copy_with_
         except BaseException as exc:  # pragma: no cover - the assertion below reports it
             errors.append(exc)
 
-    monkeypatch.setattr(universe.os, "replace", replace)
-    monkeypatch.setattr(universe.fcntl, "flock", flock)
+    monkeypatch.setattr(files.os, "replace", replace)
+    monkeypatch.setattr(files.fcntl, "flock", flock)
     first = threading.Thread(target=refresh, args=(earlier,), name="earlier")
     second = threading.Thread(target=refresh, args=(later,), name="later")
     first.start()
@@ -463,7 +463,7 @@ def test_a_save_that_cannot_have_the_lock_gives_up_and_the_run_goes_on(settings,
     first = listed_source(settings, LISTED, today=date(2026, 9, 13))
     first.symbols()
     copy, beside = first.copy_path.read_text(), first.listings_path.read_text()
-    monkeypatch.setattr(universe, "LOCK_WAIT_S", 0.05)
+    monkeypatch.setattr(files, "LOCK_WAIT_S", 0.05)
 
     with universe.locked(first.lock_path):  # another run is in the middle of its save, and stays there
         newer = {**LISTED, "WIPRO": Listing("INE000000053", "EQ")}
@@ -490,7 +490,7 @@ def test_the_fetch_is_done_before_the_lock_is_asked_for(settings):
 def lock_is_free(path) -> bool:
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
     try:
-        universe.fcntl.flock(fd, universe.fcntl.LOCK_EX | universe.fcntl.LOCK_NB)
+        files.fcntl.flock(fd, files.fcntl.LOCK_EX | files.fcntl.LOCK_NB)
         return True
     except BlockingIOError:
         return False
@@ -505,7 +505,7 @@ def test_a_write_cut_short_leaves_the_file_as_it_was(tmp_path, monkeypatch):
     def fsync(fd):
         raise OSError("disk full")
 
-    monkeypatch.setattr(universe.os, "fsync", fsync)
+    monkeypatch.setattr(files.os, "fsync", fsync)
     with pytest.raises(OSError, match="disk full"):
         write_atomically(path, "second, and longer\n")
     assert path.read_text() == "first\n"
@@ -524,7 +524,7 @@ def test_two_writers_at_once_each_rename_a_whole_file_and_the_later_one_stands(t
             write_atomically(path, "second\n")
             assert path.read_text() == "second\n"
 
-    monkeypatch.setattr(universe.os, "fsync", fsync)
+    monkeypatch.setattr(files.os, "fsync", fsync)
     write_atomically(path, "first\n")  # with one shared temporary name this found its file gone
     assert path.read_text() == "first\n"
     assert [p.name for p in tmp_path.iterdir()] == ["list.txt"]
