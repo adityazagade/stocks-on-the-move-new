@@ -1,6 +1,6 @@
 # ADR-053: Shares in the account that are not the strategy's
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -380,3 +380,53 @@ changed before the last:
 Its word on the last: "I accept ADR-053 as it stands, including the
 ownership safeguards, recovery procedure and shared locking." ADR-051 is
 marked Superseded by this ADR from the same commit.
+
+**Implemented on 2026-12-30.** Built in the steps of the plan, each
+reviewed before the next. The reviewer approved the record on the third
+reading, the run on the second, the command on the fifth, and the documents
+on the third but for one sentence, which reads as it asked. What the review
+changed:
+
+- **The record.** A rebalance cannot lose the mark. It is not made where its
+  date could not be saved, or it would be made again.
+- **The run.** What speaks against one holding speaks against every holding
+  of the same security, whatever its series. A run asks NSE's list once, and
+  its refusals and its comparison go by the same answer. A run that could
+  send orders and has not looked whose the holdings are sends none.
+- **The command.** It asks what a run asks, and further: a symbol under BSE
+  counts as evidence too, and only ever adds doubt. It needs a real terminal
+  at both ends. A change to any cell of the files it read stops the write.
+- **The documents.** Only the strategy's own holdings and cash belong in its
+  files, where they had said to copy the account's.
+
+**The validation of step 5**, on the finished code:
+
+- The suite of 2,483 tests passes on Python 3.13 and 3.12, with
+  `uv run ty check` and the hooks. No golden file moved.
+- Of 112 small wrong changes to the new code, each made alone in a copy, a
+  test notices every one. Eight had no test at first and got one. Two pieces
+  of the code whose change made no difference are gone.
+- A replay before and after is the same to the byte in every file, and in
+  every row of the four tables kept by date, but for the paths in
+  `params.json` and the new setting there. Before is the code of ADR-046,
+  `a3ef586`, in both. After is the finished code, `dadbe9f`, on Kite's
+  candles. On NSE's files it is the code of step 3, `7653b60`, with three
+  comments of step 4 already in: since then a replay's path has changed in
+  the words of messages, help and comments alone.
+
+| Pair | Run dates | Trades | Ranked rows |
+|---|---|---|---|
+| NSE's files, 2016-01-06 to 2026-12-23 | 573 | 5,551 | 284,302 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | 53 | 220 | 26,459 |
+
+A replay reads no account, so this shows that the strategy decides as it
+did, and nothing of the record. That is what the whole runs against the fake
+broker are for.
+
+The reviewer then read the whole against the sixteen points and agreed to
+this status, on the condition that the ten-year pair ended the same, as it
+did.
+
+**Still by hand, and no condition of the status:** the owner's first use of
+the command, and a plan after it. The checks of the quantities and of the
+cash are ADR-054's, which stays Accepted.
