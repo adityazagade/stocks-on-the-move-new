@@ -1,6 +1,6 @@
 # ADR-052: The most-traded 500 by default, and no floor in shares
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-30
 - **Last Updated**: 2026-12-30
 - **Author**: Aditya Zagade
@@ -248,7 +248,40 @@ theirs. The reviewer had six corrections to the draft and two of wording
 to the second, and then recommended it. ADR-044 is marked Superseded by
 this ADR from the same commit.
 
-Nothing is implemented yet.
+**Built, reviewed and Implemented on 2026-12-30.** The code is one commit
+and `ONBOARDING.md` another, as the plan has it. The reviewer had four
+corrections to the first version and approved the second. Every small
+wrong change tried against the new code is noticed by a test.
+
+The missing volume of point 3 begins earlier than the draft knew. Kite's
+adapter raised on a volume that is no number, which lost the name all its
+candles, and a replay raised on it too. Such a volume, or one that Kite
+leaves out, is now a missing one in the adapter, the candle file, the
+replay and the snapshot, and a replay charges a turnover it cannot read
+the thin rate. **With the mode on, which is now the default, one such
+volume among a holding's last 126 candles still sells it**, as
+`unranked:turnover`. That is ADR-044's rule, carried forward above. No
+such volume has been seen from Kite.
+
+The golden files moved as the Consequences say. The replay pinned under
+`tests/fixtures/backtest` runs on the same fixtures and moved with them.
+
+**The validation of step 3.** The suite of 1,918 tests passes on Python
+3.13 and 3.12, with `uv run ty check` and the hooks. The new defaults and
+the code before them with `UNIVERSE_MOST_TRADED=500` and `MIN_VOLUME=0`
+gave the same files, byte for byte, in both pairs:
+
+| Pair | Run dates | Trades | Refusals | Rows of the rankings |
+|---|---|---|---|---|
+| NSE's files, 2016-01-06 to 2026-12-23 | 573 | 5,610 | 48 | 359,926 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | 53 | 223 | 2 | 51,007 |
+
+The weekly and the daily equity, the exits, the sizes and every name's
+verdict and place by turnover are the same as well. `params.json` differs
+by `min_volume` and the scratch directories.
+
+**Follow-up, by hand:** a `PLAN_ONLY=1` run with the new defaults before
+the first live run with them.
 
 ## References
 
