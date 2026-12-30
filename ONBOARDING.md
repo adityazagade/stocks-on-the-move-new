@@ -13,8 +13,8 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
 
 1. checks whether the market is in a bull regime (NIFTY 50 above its 200-day moving average),
 2. ranks the NIFTY 500 by a momentum score, or every NSE equity with
-   `USE_FULL_NIFTY_UNIVERSE=1`; `UNIVERSE_MOST_TRADED=500` narrows either
-   to its 500 most traded names (ADR-044; off by default),
+   `USE_FULL_NIFTY_UNIVERSE=1`; `UNIVERSE_MOST_TRADED`, 500 by default,
+   narrows either to its 500 most traded names by rupees (ADR-052),
 3. sells holdings that fell out of the top of the ranking, dropped below their
    100-day moving average, or hit a trailing stop,
 4. every second week (twelve or more days since the last time), resizes what
@@ -223,8 +223,8 @@ It needs to be listed by Kite as `instrument_type == "EQ"` in segment `NSE`
 with its base symbol in the list the run ranks (the NIFTY 500, or every NSE
 equity with `USE_FULL_NIFTY_UNIVERSE=1`), to have
 `max(MA_FILTER_100, LOOKBACK_LONG + 1, REG_LOOKBACK + 1)` daily candles, and
-to come back with a score that is not `nan`. That is 127 candles; with
-`UNIVERSE_MOST_TRADED` set it is never fewer than the 126 the turnover is
+to come back with a score that is not `nan`. That is 127 candles; unless
+`UNIVERSE_MOST_TRADED` is 0 it is never fewer than the 126 the turnover is
 taken over, whatever a backtest does to the lookbacks. A name that fails any
 of these has no momentum to place it by: it is **excluded**, it takes no
 rank, and a holding in that state exits as `unranked:<cause>`. In `ranking.csv` it is
@@ -250,10 +250,16 @@ price series.
    the series stands in and every trade-to-trade name reads
    `price_band:fallback`.
 3. Last close above the 100-day simple moving average (ADR-024) — `below_ma100`.
-4. 20-day average volume at least `MIN_VOLUME` — `volume`.
-5. ATR(20) no more than `MAX_ATR_PCT` of price — `atr_pct`.
-6. No single-day close-to-close move of `MAX_GAP_PCT` (default 15 %) or more
+4. ATR(20) no more than `MAX_ATR_PCT` of price — `atr_pct`.
+5. No single-day close-to-close move of `MAX_GAP_PCT` (default 15 %) or more
    in the last 90 trading days (ADR-025), `1` disables the rule — `gap`.
+
+None of them asks how much a name trades. That is the next rule's question,
+and it asks it in rupees. Until ADR-052 a floor of 10,000 shares a day,
+`MIN_VOLUME`, stood here as `volume`, a reason that run directories of
+before still hold. It counted shares, so among the most-traded names it fell
+mostly on expensive ones. `avg_vol_20` in `universe.csv` is the figure it
+read, and no rule reads it now.
 
 A name that fails one of these is **disqualified**, not dropped: it is still
 scored and still takes the place its momentum earns it. Steps 9 and 11 read
@@ -269,16 +275,18 @@ that rule is on, and not the names that happened to pass the filters. Its
 width no longer moves with market breadth — and the same percentage covers
 many more names than it used to.
 
-**The most-traded names** (ADR-044) are a question between the two, asked
-only with `UNIVERSE_MOST_TRADED` above 0. A name's turnover is the median of
-close times volume over its own last 126 candles, and `turnover_rank` is its
-place by it among the names of the list. Both are the last two columns of
-`universe.csv` on every run, the mode on or off. With it on, a name with a
-score is ranked only when its place is within the count and its last close
-is at least `UNIVERSE_MIN_PRICE` (default Rs 10). Any other reads `excluded`,
-`turnover` or `price`, and takes no place, so `CUT_OFF_PCT` divides the
-names that are left: a fifth of 500 is 100. A name with fewer than 126
-candles, or a median that is not above zero, has no turnover and no place.
+**The most-traded names** (ADR-044, on by default since ADR-052) are a
+question between the two: `UNIVERSE_MOST_TRADED` is 500, and 0 turns the rule
+off. With 0 on the whole exchange nothing keeps out a name that hardly trades,
+and a live run, or a plan of one, logs a WARNING that says so. A name's
+turnover is the median of close times volume over its own last 126 candles,
+and `turnover_rank` is its place by it among the names of the list. Both are
+the last two columns of `universe.csv` on every run, the mode on or off. With
+it on, a name with a score is ranked only when its place is within the count
+and its last close is at least `UNIVERSE_MIN_PRICE` (default Rs 10). Any other
+reads `excluded`, `turnover` or `price`, and takes no place, so `CUT_OFF_PCT`
+divides the names that are left: a fifth of 500 is 100. A name with fewer than
+126 candles, or a median that is not above zero, has no turnover and no place.
 
 A holding that has left those names, by its turnover or by a close under the
 floor, is **kept** on two conditions: it has a score, and its
@@ -289,16 +297,16 @@ lists it after the ranked names, with its score, the percentile that score
 would have and no rank. The run's log has one line with the size of the set,
 the turnover of its last name and the holdings kept outside it.
 
-**Turn it on with a `PLAN_ONLY=1` run first**, and read that run's
-`exits.csv`. Unless its ranking is empty, the first run with the mode on tries
-to sell, in one go, every holding beyond the hold rank, and judges the rest
-against a cut-off of `CUT_OFF_PCT` of the count, 100 names of 500 at the
-default 20%. For a portfolio built on the whole exchange that can be most
-of it.
+**Before the first run with the mode on, or with a smaller count, make a
+`PLAN_ONLY=1` run** and read that run's `exits.csv`. Unless its ranking is
+empty, the first run with the mode on tries to sell, in one go, every holding
+beyond the hold rank, and judges the rest against a cut-off of `CUT_OFF_PCT`
+of the count, 100 names of 500 at the default 20%. For a portfolio built on
+the whole exchange that can be most of it.
 
 Every instrument's verdict — `ranked`, `disqualified` or `excluded`, with the
 rule that stopped it (`history`, `non_compliant`, `price_band`, `below_ma100`,
-`volume`, `atr_pct`, `gap`, `insufficient_data`, `error:<type>`, `turnover`,
+`atr_pct`, `gap`, `insufficient_data`, `error:<type>`, `turnover`,
 `price`) and every metric measured whatever failed — is a row in the run's
 `universe.csv` (ADR-006), so a symbol disappearing from the ranking is a file
 open, not a re-run at DEBUG.
@@ -310,8 +318,10 @@ A holding is sold when any of these hold:
 - it is not in the ranking at all — there was no score to place it by, or it
   left the index; `exits.csv` says which as `unranked:<reason>` (ADR-025).
   With `UNIVERSE_MOST_TRADED` set, one whose place by turnover is beyond
-  the hold rank is `unranked:turnover`; one within it is judged by the
-  rules below at its own percentile (ADR-044),
+  the hold rank is `unranked:turnover`, and so is one that has a score and
+  no turnover figure: one bad volume among its last 126 candles is enough.
+  One within the rank is judged by the rules below at its own percentile
+  (ADR-044),
 - its percentile rank is worse than `CUT_OFF_PCT` (default top 20 %), over
   whatever `rank_scope` put in the list,
 - its close is at or below its 100-day moving average,
@@ -320,10 +330,10 @@ A holding is sold when any of these hold:
 - trailing stop: close is more than `EXIT_MULTIPLE` ATRs below the 40-day
   rolling maximum close.
 
-The volume floor and the ATR ceiling are deliberately **not** here. Both were
-chosen to keep a name out of a new position, neither as a reason to close a
-working one; before ADR-033 they were exits only because failing them dropped
-a name out of the ranking (ADR-033). Nor are the two tradability rules
+The ATR ceiling is deliberately **not** here. It was chosen to keep a name
+out of a new position, not as a reason to close a working one; before ADR-033
+it was an exit only because failing it dropped a name out of the ranking
+(ADR-033). Nor are the two tradability rules
 (ADR-034). A holding whose band has fallen below `MIN_PRICE_BAND_PCT` trades
 only in periodic call auctions, which no order from here can reach, so it is
 held and named for you — a WARNING, the `band` column of `exits.csv`,
@@ -399,7 +409,8 @@ of the holdings the ranking does not hold goes to `ctx.unplaced`, and steps
 7, 8 and 9 read it there. Step 9 works out for itself which holdings those
 are and increases none of them, so do not give it a list to trust. The
 turnover can cost a name its place, and must never fail its snapshot: a
-failed snapshot sells the holding.
+failed snapshot sells the holding. The same goes for the average of the last
+20 volumes, which costs a name nothing (ADR-052).
 
 **Instrument tokens come from one `instruments()` download per run.**
 `token_of` is a lookup in `ctx.tokens` with a single fallback scan, and
