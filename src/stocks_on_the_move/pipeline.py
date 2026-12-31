@@ -44,6 +44,7 @@ from stocks_on_the_move.execution import (
     trade,
     write_orders,
 )
+from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.indicators import Snapshot, SnapshotError
 from stocks_on_the_move.ledger import (
     TRADE_COLUMNS,
@@ -59,7 +60,8 @@ from stocks_on_the_move.outside import beside_the_command
 from stocks_on_the_move.outside import needed as needed_record
 from stocks_on_the_move.ownership import ownership_of
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.parking import buy, raise_cash, sell_all, spendable, unsettled
+from stocks_on_the_move.parking import buy, park_cash, raise_cash, sell_all, spendable, unsettled
+from stocks_on_the_move.parking import record as record_parking
 from stocks_on_the_move.parking import start as start_parking
 from stocks_on_the_move.reconcile import read_account, read_listings, unsettled_orders
 from stocks_on_the_move.reconcile import report as report_account
@@ -812,6 +814,7 @@ def _finish(ctx: RunContext, status: str, equity_after: float) -> None:
     ctx.artifacts.write_rows("portfolio_after", sorted(pf.held.items()))
     ctx.artifacts.write_table("trades", TRADE_COLUMNS, pf.trades)
     write_orders(ctx)  # whole or not at all, like every rewrite of this table (ADR-042)
+    record_parking(ctx)
     ctx.artifacts.record(
         cash_after=pf.cash, equity_after=equity_after, positions_after=dict(sorted(pf.positions.items()))
     )
@@ -940,6 +943,13 @@ def _run(ctx: RunContext) -> None:
 
     # 11) New buys if bull regime and cash available; every ranked name visited goes to candidates.csv
     buy_candidates(ctx, ranks, bull, account_equity, held_back=held_back)
+
+    # What is left is parked in a liquid fund, last, when the settings name one (ADR-056). The file is written first:
+    # an order in the fund that ends the run must not cost the snapshot of what was bought
+    if fund_of(s.park_cash_in) is not None:
+        if not s.plan_only:
+            write_portfolio(s.out_file, pf.held)
+        park_cash(ctx, held_back)
 
     # 12) Write next portfolio snapshot
     _write_snapshot(ctx)

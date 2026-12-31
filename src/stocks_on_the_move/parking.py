@@ -13,7 +13,8 @@ free, and no order of the day may be unsettled. From then on:
   through. After the run's first sale of units a purchase waits until the
   broker's funds show its money. Where they do not, the run buys no more;
 - ``raise_cash`` sells units for a withdrawal, before any stock is sold, and
-  ``sell_all`` all there are, for ``PARK_CASH_IN=sell`` and the kill switch.
+  ``sell_all`` all there are, for ``PARK_CASH_IN=sell`` and the kill switch;
+- ``park_cash`` buys units with what the run leaves, last of all.
 
 Every order in a fund is a LIMIT order at the top of the opposite side of
 the book, and never goes by the last price. Nothing here writes a figure of
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any
@@ -34,6 +35,7 @@ from stocks_on_the_move.charges import rate
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.execution import (
     gross_cost_for_buy,
+    live_value,
     net_proceeds_for_sell,
     ownership_refusal,
     quantity_to_raise,
@@ -43,6 +45,7 @@ from stocks_on_the_move.execution import (
 from stocks_on_the_move.funds import FUNDS, LiquidFund, fund_of
 from stocks_on_the_move.ledger import sides_today
 from stocks_on_the_move.reconcile import CASH_FIGURE, Account, unsettled_orders
+from stocks_on_the_move.reporting import PARKING_COLUMNS
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,7 @@ class Parking:
     sent: bool = False  # a sale of units went out this run: from here on a purchase waits for the credit
     not_credited: bool = False  # and one waited in vain: the run buys nothing more
     credit: float = math.inf  # what the last look at the funds covered
+    before: dict[str, int] = field(default_factory=dict)  # the units the run started with
     rows: list[dict[str, Any]] = field(default_factory=list)  # parking.csv
 
 
@@ -74,7 +78,7 @@ def start(ctx: RunContext, account: Account | None) -> Parking | None:
     if not funds and s.park_cash_in == "none":
         return None
     if not s.allow_kite_execution:  # a paper run, or a plan of one: its units are its own and settled
-        return Parking({}, dict(pf.units))
+        return Parking({}, dict(pf.units), before=dict(pf.units))
     earlier = unsettled_orders(ctx, (ctx.started or ctx.now()).date())
     doubts: dict[str, str] = {}
     sellable: dict[str, int] = {}
@@ -91,7 +95,7 @@ def start(ctx: RunContext, account: Account | None) -> Parking | None:
             reason,
             "its units stay and count in the equity" if fund.symbol in pf.units else "idle cash stays cash",
         )
-    return Parking(doubts, sellable)
+    return Parking(doubts, sellable, before=dict(pf.units))
 
 
 def _doubt(ctx: RunContext, fund: LiquidFund, account: Account | None, earlier: int) -> str | None:
@@ -356,10 +360,55 @@ def _credited(ctx: RunContext, parking: Parking, cost: float) -> bool:
     return False
 
 
+# ── buying units with what is left (point 8) ─────────────────────────────
+def park_cash(ctx: RunContext, held_back: Sequence[str] = ()) -> None:
+    """Buy whole units of the fund ``PARK_CASH_IN`` names with the cash a run leaves; or say why not in one row.
+
+    ``held_back`` is what holds back the run's buys (ADR-042), and holds this
+    one back too. What is bought here is no part of what the run may sell.
+    """
+    parking, s = ctx.parking, ctx.settings
+    fund = fund_of(s.park_cash_in)
+    if parking is None or fund is None:
+        return
+    units, price, reason = _to_buy(ctx, parking, fund, held_back)
+    if reason is not None or price is None:
+        logger.info("PARKING %s: the cash the run leaves stays cash (%s)", fund.symbol, reason)
+        _write(ctx, parking, fund.symbol, "BUY", "park", units, price, f"SKIP:{reason}")
+        return
+    fill = trade(ctx, TradeIntent(fund.symbol, "BUY", units, "park", price), checked=(price, "LIMIT"))
+    _write(ctx, parking, fund.symbol, "BUY", "park", units, price, _verdict(ctx, "BUY", units, fill))
+
+
+def _to_buy(
+    ctx: RunContext, parking: Parking, fund: LiquidFund, held_back: Sequence[str]
+) -> tuple[int, float | None, str | None]:
+    """The units the cash pays for, the price they go out at, and why they are not bought after all."""
+    s, cash = ctx.settings, ctx.portfolio.cash
+    if held_back:
+        return 0, None, "reconcile"
+    if parking.not_credited:
+        return 0, None, "not_credited"
+    if any(symbol != fund.symbol for symbol in ctx.portfolio.units):  # one fund at a time
+        return 0, None, "other_fund"
+    if (reason := _against(ctx, parking, fund, "BUY")) is not None:
+        return 0, None, reason
+    if cash <= 0 or cash < s.park_min_value:  # no number of units is worth more than the cash that pays for it
+        return 0, None, "below_minimum"
+    price = price_of(ctx, fund, "BUY")
+    if isinstance(price, str):
+        return 0, None, price
+    one = gross_cost_for_buy(s, price, fund.lot, symbol=fund.symbol)
+    lots = math.floor(cash / one)
+    while lots > 0 and gross_cost_for_buy(s, price, lots * fund.lot, symbol=fund.symbol) > cash:
+        lots -= 1  # a hair of a float's
+    units = lots * fund.lot
+    if units <= 0 or units * price < s.park_min_value:
+        return units, price, "below_minimum"
+    return units, price, None
+
+
 # ── the report ───────────────────────────────────────────────────────────
-PARKING_COLUMNS = ["symbol", "side", "purpose", "qty", "price", "filled", "average_price", "decision"]
-
-
 def _verdict(ctx: RunContext, side: Side, units: int, fill: Fill | None) -> dict[str, Any]:
     if fill is None:
         return {"decision": "SKIP:not_placed"}
@@ -384,3 +433,27 @@ def _write(
     row |= outcome if isinstance(outcome, dict) else {"decision": outcome}
     parking.rows.append(row)
     ctx.artifacts.write_table("parking", PARKING_COLUMNS, parking.rows)
+
+
+def record(ctx: RunContext) -> None:
+    """``parked`` in ``run.json``: the units before and after, what they are worth, and what kept them as they are."""
+    parking, pf = ctx.parking, ctx.portfolio
+    if parking is None:
+        return
+    value: float | None = 0.0
+    if pf.units:
+        try:
+            value = live_value(replace(ctx, portfolio=replace(pf, positions={})), last_close=True)
+        except Exception as exc:  # the run is over but for its report
+            logger.warning("PARKING: the units could not be valued for the report (%s)", type(exc).__name__)
+            value = None
+    ctx.artifacts.record(
+        parked={
+            "setting": ctx.settings.park_cash_in,
+            "units_before": dict(sorted(parking.before.items())),
+            "units_after": dict(sorted(pf.units.items())),
+            "value_after": value,
+            "doubts": dict(parking.doubts),
+            "not_credited": parking.not_credited,
+        }
+    )

@@ -13,7 +13,8 @@
 {% set m = run.meta %}
 <dl class="facts">
   <dt>Cash</dt><dd>{{ m.cash_before | money }} → {{ m.cash_after | money }}</dd>
-  <dt>Equity</dt><dd>{{ m.equity_before | money }} → {{ m.equity_after | money }}</dd>
+  {% if m.parked %}<dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd>
+  {% endif %}<dt>Equity</dt><dd>{{ m.equity_before | money }} → {{ m.equity_after | money }}</dd>
   <dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}?{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}?{% endif %}</dd>
   <dt>Universe</dt><dd>{{ m.universe_size if m.universe_size is not none else '' }}</dd>
   <dt>Regime</dt><dd>{% if m.regime %}index {{ m.regime.index_close }} vs MA200 {{ m.regime.ma200 }}: <strong>{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong>{% endif %}</dd>

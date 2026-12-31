@@ -6,7 +6,8 @@
 <p class="meta">as of the newest completed booking run <a href="/runs/{{ newest.id }}">{{ newest.id }}</a> ({{ newest.mode }}), finished {{ newest.finished }}</p>
 <dl class="facts">
   <dt>Cash</dt><dd>{{ newest.meta.cash_after | money }}</dd>
-  <dt>Equity</dt><dd>{{ newest.meta.equity_after | money }}</dd>
+  {% if newest.meta.parked and newest.meta.parked.units_after %}<dt>Parked</dt><dd>{{ newest.meta.parked.value_after | money }} <small>{% for sym, qty in newest.meta.parked.units_after.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% endfor %}</small></dd>
+  {% endif %}<dt>Equity</dt><dd>{{ newest.meta.equity_after | money }}</dd>
   <dt>Positions</dt><dd>{{ positions | length }}</dd>
   <dt>Last resize</dt><dd>{{ last_resize or 'never' }} <small>{{ files.state }}</small></dd>
 </dl>

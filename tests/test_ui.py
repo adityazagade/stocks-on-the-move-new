@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.kite_auth import SessionRecord
 from stocks_on_the_move.ledger import append_cashflow
-from stocks_on_the_move.reporting import EXIT_COLUMNS, TRIM_COLUMNS
+from stocks_on_the_move.reporting import EXIT_COLUMNS, PARKING_COLUMNS, TRIM_COLUMNS
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
 from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy
@@ -116,8 +116,9 @@ def runs_tree(tmp_path) -> Path:
     shutil.copy(EXPECTED / "portfolio_after.csv", root / "next_portfolio.csv")
     (root / "strategy_state.json").write_text('{"last_resize_date": "2026-09-09"}\n')
 
-    # every table a run with the defaults writes: trims.csv is there only when a run trims (ADR-043)
-    written = [t for t in runs_mod.TABLE_ORDER if t not in ("portfolio_before", "trims")]
+    # every table a run with the defaults writes: trims.csv is there only when a run trims (ADR-043), and
+    # parking.csv only when it trades a liquid fund or means to (ADR-056)
+    written = [t for t in runs_mod.TABLE_ORDER if t not in ("portfolio_before", "trims", "parking")]
     golden_tables = {f"{t}.csv": EXPECTED / f"{t}.csv" for t in written}
     golden_tables["portfolio_before.csv"] = GOLDEN / "portfolio_before.csv"
     # the newest completed booking run: every golden table and the closing numbers
@@ -303,6 +304,52 @@ def test_a_run_that_trims_has_a_table_of_it_and_another_run_has_none(client, run
     assert "target_qty" in page and "0.16" in page and "AAA" in page
     assert ">trims</a>" in client.get("/runs/2026-09-03/100000-paper").text
     assert ">trims</a>" not in client.get(f"/runs/{NEWEST}").text and ">sizing</a>" in page
+
+
+def test_a_run_with_units_of_a_liquid_fund_shows_them_beside_the_cash_and_another_shows_no_such_line(
+    client, runs_tree, tmp_path
+):
+    table = tmp_path / "parking.csv"
+    table.write_text(",".join(PARKING_COLUMNS) + "\nLIQUID1,BUY,park,12,1140.01,12,1140.01,BUY\n")
+    parked = {
+        "setting": "LIQUID1",
+        "units_before": {},
+        "units_after": {"LIQUID1": 12},
+        "value_after": 13_680.0,
+        "doubts": {},
+        "not_credited": False,
+    }
+    for page in (client.get(f"/runs/{NEWEST}").text, client.get("/account").text):
+        assert "Parked" not in page and ">parking</a>" not in page
+
+    def ran(day: str, **more) -> None:
+        _write_run(
+            runs_tree / day / "100000-paper",
+            _meta(
+                "paper",
+                f"{day}T10:00:00+05:30",
+                "completed",
+                finished=f"{day}T10:04:00+05:30",
+                cash_after=100.0,
+                equity_after=50_000.0,
+                positions_after={"AAA": 3},
+                parked=parked | more,
+            ),
+            tables={"parking.csv": table},
+        )
+
+    ran("2026-09-16")
+    run_page = client.get("/runs/2026-09-16/100000-paper").text
+    assert ">parking</a>" in run_page and "<dt>Parked</dt><dd>none → LIQUID1 × 12</dd>" in run_page
+    assert "average_price" in client.get("/runs/2026-09-16/100000-paper/parking").text
+    account = client.get("/account").text
+    assert "<dt>Parked</dt><dd>13,680.00 <small>LIQUID1 × 12</small></dd>" in account
+    assert "<dt>Positions</dt><dd>1</dd>" in account  # and units are none of them
+
+    ran("2026-09-17", units_before={"LIQUID1": 12}, value_after=None, doubts={"LIQUID1": "units_differ"})
+    run_page = client.get("/runs/2026-09-17/100000-paper").text
+    assert "LIQUID1 × 12 → LIQUID1 × 12 <small>no order in LIQUID1: units_differ</small></dd>" in run_page
+    assert "LIQUID1 × 12" in client.get("/account").text  # units nobody could value are still there
 
 
 @pytest.mark.parametrize(("performed", "word"), [(True, "performed"), (False, "not performed")])

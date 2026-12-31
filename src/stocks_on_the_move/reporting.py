@@ -69,6 +69,11 @@ SIZING_COLUMNS = ["symbol", "qty", "price", "atr", "risk_qty", "cap_qty", "targe
 TRIM_COLUMNS = ["symbol", "qty", "price", "weight", "target_qty", "action"]
 
 
+# every order in a liquid fund, and why one was not sent (ADR-056): `purpose` is the stock a sale paid for,
+# `withdrawal`, `sell`, `kill_switch`, or `park` for the purchase at the end of the run
+PARKING_COLUMNS = ["symbol", "side", "purpose", "qty", "price", "filled", "average_price", "decision"]
+
+
 CANDIDATE_COLUMNS = ["rank", "symbol", "pct_rank", "decision", "qty", "target_qty", "est_cost", "cash_after"]
 
 

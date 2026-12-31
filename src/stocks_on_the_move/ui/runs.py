@@ -22,6 +22,7 @@ from stocks_on_the_move.ledger import TRADE_COLUMNS
 from stocks_on_the_move.reporting import (
     CANDIDATE_COLUMNS,
     EXIT_COLUMNS,
+    PARKING_COLUMNS,
     RANKING_COLUMNS,
     SIZING_COLUMNS,
     TRIM_COLUMNS,
@@ -41,6 +42,7 @@ TABLE_COLUMNS: dict[str, list[str]] = {
     "sizing": SIZING_COLUMNS,
     "trims": TRIM_COLUMNS,  # there only on a run that trims (ADR-043)
     "candidates": CANDIDATE_COLUMNS,
+    "parking": PARKING_COLUMNS,  # there only on a run that traded a liquid fund, or meant to (ADR-056)
     "orders": ORDER_COLUMNS,
     "trades": TRADE_COLUMNS,
     "portfolio_before": PORTFOLIO_COLUMNS,
@@ -54,6 +56,7 @@ TABLE_ORDER = [
     "sizing",
     "trims",
     "candidates",
+    "parking",
     "orders",
     "trades",
     "portfolio_before",
