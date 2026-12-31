@@ -1,6 +1,6 @@
 # ADR-056: Idle cash in a liquid fund
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-31
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -372,6 +372,14 @@ Status:
   the setting go to `none`, which would sell what is left for purchases;
 - the contract note has no STT, and the funds statement one DP charge;
 - the spread at the hour of the run.
+
+## Implementation Status
+
+Accepted on 2026-12-31. The owner left it to the reviewer: "Get it reviewed
+by the same codex agent. Address the feedbacks. Once codex approves, mark it
+accepted. Then go ahead and implement it." The reviewer, after four rounds:
+"I accept ADR-056 as committed at `38604b5` on 31 December 2026, with
+parking off by default and the live checks retained as written."
 
 ## References
 
