@@ -30,9 +30,13 @@ class Bank(FakeBroker):
         self.pending: list[float] = []  # the money of sales that no read has shown yet
         self.looks = 0  # how many reads of the funds pass before it does; None for never
         self.never = False
+        self.never_after_a_purchase = False
+        self.deaf: set[str] = set()  # the symbols whose orders a cancellation does not reach
         self.pledged: dict[str, int | None] = {}
+        self.executed: list[tuple[str, str, int, float]] = []  # every fill: symbol, side, shares, price
         self._applied: dict[str, int] = {}
         self._looked = 0
+        self._bought = False  # since the last next_day
 
     # -- what a test says ---------------------------------------------------
     def like(self, broker: FakeBroker) -> Bank:
@@ -66,7 +70,7 @@ class Bank(FakeBroker):
         for symbol, qty in self.bought.items():
             self.settled[symbol] = self.settled.get(symbol, 0) + qty
         self.balance += sum(self.pending)
-        self.bought, self.pending, self._looked = {}, [], 0
+        self.bought, self.pending, self._looked, self._bought = {}, [], 0, False
         if balance is not None:
             self.balance = balance
         return self
@@ -76,15 +80,24 @@ class Bank(FakeBroker):
         status = super().order_status(order_id)
         order, new = self._placed[order_id], status.filled_quantity - self._applied.get(order_id, 0)
         self._applied[order_id] = status.filled_quantity
+        if new:
+            self.executed.append((order.symbol, order.side, new, status.average_price))
         if new and order.side == "SELL":
             self.settled[order.symbol] = self.settled.get(order.symbol, 0) - new
             assert self.settled[order.symbol] >= 0, f"{order.symbol}: more sold than was settled"
             self.pending.append(new * status.average_price)
             self._looked = 0
         elif new:
+            self._bought = True
             self.bought[order.symbol] = self.bought.get(order.symbol, 0) + new
             self.balance -= new * status.average_price
         return status
+
+    def cancel_order(self, order_id: str) -> None:
+        if self._placed[order_id].symbol in self.deaf:
+            self.calls.append(("cancel_order", order_id))
+        else:
+            super().cancel_order(order_id)
 
     def holdings(self) -> list[Holding]:
         super().holdings()
@@ -100,10 +113,14 @@ class Bank(FakeBroker):
     def funds(self) -> Funds:
         super().funds()
         self._looked += 1
-        if self.pending and not self.never and self._looked > self.looks:
+        never = self.never or (self.never_after_a_purchase and self._bought)
+        if self.pending and not never and self._looked > self.looks:
             self.balance += sum(self.pending)
             self.pending = []
         return Funds(None, None, None, self.balance)
+
+    def total(self) -> dict[str, int]:
+        return {s: self.settled.get(s, 0) + self.bought.get(s, 0) for s in {*self.settled, *self.bought}}
 
     def sent(self) -> list[tuple[str, str, int]]:
         return [(order.symbol, order.side, order.quantity) for order in self.orders]

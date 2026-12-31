@@ -167,12 +167,51 @@ def test_a_new_position_is_cut_to_what_the_units_brought_and_an_increase_is_not(
     assert first["decision"] == "BUY" and int(first["qty"]) == bought < int(first["target_qty"])
     assert parked(ctx)[0] == ("SELL", "AAA", "SELL:partial")
 
-    broker = bank({FUND: UNITS, "AAA": 5})
-    broker.script_fills(FUND, ("CANCELLED", 1, PRICE))
-    ctx = ready(make_context, broker, {FUND: UNITS, "AAA": 5}, force_resize=True, max_positions=1)
+
+def test_an_increase_the_units_do_not_cover_in_full_is_not_made(make_context):
+    shares = {FUND: UNITS, "AAA": 5}
+    broker = bank(shares)
+    ctx = ready(make_context, broker, shares, force_resize=True, max_positions=1)
+    broker.script_fills(FUND, ("CANCELLED", 2, PRICE))  # enough for more than half of it
     run(ctx)
     [row] = [row for row in read_table(ctx.artifacts.path / "sizing.csv") if row["symbol"] == "AAA"]
+    assert broker.sent()[0][:2] == SELLS_FUND and broker.sent()[0][2] in (3, 4)
+    price = broker.ltps["NSE:AAA"]
+    assert ctx.portfolio.cash > gross_cost_for_buy(ctx.settings, price, int(row["delta"]) // 2 + 1)
     assert row["action"] == "SKIP:no_cash" and "BUY" not in {side for _, side, _ in broker.sent()}
+
+
+def test_what_did_not_fill_may_still_be_sold_for_the_next_purchase(make_context):
+    broker = bank({FUND: 6})
+    ctx = ready(make_context, broker, {FUND: 6})
+    ctx.portfolio.take({FUND: 6})
+    ctx.parking = pk.Parking({}, {FUND: 6})
+    broker.script_fills(FUND, ("CANCELLED", 1, PRICE))
+    pk.raise_cash(ctx, 5_000.0, "first")
+    broker.fills.clear()
+    pk.raise_cash(ctx, 50_000.0, "second")
+    assert broker.sent() == [(FUND, "SELL", 5), (FUND, "SELL", 5)] and ctx.portfolio.units == {}
+
+
+def test_a_purchase_is_paid_from_two_funds_where_one_does_not_reach(make_context):
+    other = "LIQUIDADD"
+    shares = {FUND: 2, other: 50}
+    broker = bank(shares).list_fund(other, 9_002, 1_100.0)
+    broker.quote_fund(1_100.0, 1_100.01, other)
+    ctx = ready(make_context, broker, shares)
+    run(ctx)
+    assert [(sym, side) for sym, side, _ in broker.sent()[:3]] == [SELLS_FUND, (other, "SELL"), ("AAA", "BUY")]
+
+
+def test_the_days_first_sale_alone_pays_the_dp_charge(make_context):
+    ctx = make_context(bank(), allow_kite_execution=False)
+    ctx.portfolio.take({FUND: 20})
+    ctx.parking = pk.start(ctx, None)
+    s = ctx.settings
+    pk.raise_cash(ctx, net_proceeds_for_sell(s, PRICE, 3, dp_due=True, symbol=FUND) - 0.01, "first")
+    assert ctx.portfolio.units == {FUND: 17}
+    pk.raise_cash(ctx, net_proceeds_for_sell(s, PRICE, 3, dp_due=False, symbol=FUND) - 0.01, "second")
+    assert ctx.portfolio.units == {FUND: 14}  # with a second DP charge it would take four
 
 
 def test_an_increase_of_the_rebalance_is_paid_with_units_and_goes_whole(make_context):
@@ -249,6 +288,38 @@ def test_without_the_credit_the_run_buys_nothing_more_and_goes_on(make_context, 
     assert kinds(broker).count("funds") == 1 + 10  # step 3's, and as long as a fill is waited for: once, not for each
     assert read_portfolio(ctx.settings.out_file) == ctx.portfolio.held and meta(ctx)["status"] == "completed"
     assert "do not show the money of a sale of units for BBB" in caplog.text
+
+
+def test_after_a_sale_without_a_verdict_a_purchase_waits_for_the_funds_too(make_context):
+    held_before = {FUND: UNITS, "EEE": 7}
+    broker = bank(held_before, cash=9_100.0)
+    broker.deaf = {FUND}
+    broker.script_fills(FUND, ("OPEN", 0, 0.0))
+    ctx = ready(make_context, broker, held_before, cash=9_100.0)
+    run(ctx)
+    # BBB is cut to the cash there is, and even that waits until the account shows it
+    assert decisions(ctx)["BBB"] == "BUY"
+    assert kinds(broker)[-4:] == ["BUY AAA", "SELL LIQUID1", "funds", "BUY BBB"]
+
+
+def test_a_new_price_never_makes_the_purchase_larger_than_what_was_shown(make_context):
+    """The ledger may have a little more than the account shows. The dearer purchase goes by the account."""
+
+    class Dearer(Bank):
+        def funds(self) -> Funds:
+            got = super().funds()
+            if self.orders and len(self.orders) == 1:  # the look for the first purchase: its price moves right after
+                s, planned = ctx.settings, 18
+                one = gross_cost_for_buy(s, 1.0, planned)
+                self.ltps["NSE:AAA"] = (ctx.portfolio.cash - 45.0) / one  # between what is shown and the ledger's
+            return got
+
+    broker = Dearer(ISINS).like(bank())
+    broker.has({FUND: UNITS}, CASH - 90.0)  # within what the comparison lets pass
+    ctx = ready(make_context, broker)
+    run(ctx)
+    [row] = [row for row in read_table(ctx.artifacts.path / "candidates.csv") if row["symbol"] == "AAA"]
+    assert int(row["target_qty"]) == 18 and int(row["qty"]) == 17 and row["decision"] == "BUY"
 
 
 def test_a_credit_that_covers_the_first_purchase_and_not_the_second(make_context):
