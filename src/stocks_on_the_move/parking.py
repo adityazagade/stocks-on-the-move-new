@@ -455,6 +455,8 @@ def record(ctx: RunContext) -> None:
         except Exception as exc:  # the run is over but for its report
             logger.warning("PARKING: the units could not be valued for the report (%s)", type(exc).__name__)
             value = None
+        if value == 0 or any(pf.unpriced.get(symbol, 0.0) is None for symbol in pf.units):
+            value = None  # they counted for nothing for want of a price, and that is not what they are worth
     ctx.artifacts.record(
         parked={
             "setting": ctx.settings.park_cash_in,

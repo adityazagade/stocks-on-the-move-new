@@ -273,6 +273,26 @@ def test_units_without_a_price_are_written_down_as_such_and_the_run_still_ends(m
     run(ctx)
     got = meta(ctx)
     assert got["status"] == "completed" and got["parked"]["units_after"] == {FUND: 5}
+    assert got["parked"]["value_after"] is None and got["unpriced"] == {FUND: None}  # not known, and never nought
+
+
+def test_the_stop_is_not_asked_of_units(make_context):
+    """Point 11: a fund whose price is far below its high of forty days is bought and sold like any other."""
+    fell = [PRICE] * 180 + [2 * PRICE] * 10 + [PRICE] * 10
+    broker = bank(EMPTY, CASH).turn(bull=False).list_fund(closes=fell)
+    ctx = parks(make_context, broker)
+    run(ctx)
+    [(_, side, units)] = broker.sent()
+    assert side == "BUY" and ctx.portfolio.units == {FUND: units}
+
+
+def test_units_far_below_their_high_are_no_exit_and_are_sold_for_a_purchase(make_context):
+    fell = [PRICE] * 180 + [2 * PRICE] * 10 + [PRICE] * 10
+    broker = bank({FUND: 87}, 500.0).list_fund(closes=fell)
+    ctx = parks(make_context, broker, {FUND: 87}, 500.0)
+    run(ctx)
+    assert FUND not in {row["symbol"] for row in read_table(ctx.artifacts.path / "exits.csv")}
+    assert broker.sent()[0][:2] == (FUND, "SELL") and decisions(ctx)["AAA"] == "BUY"
 
 
 def test_nothing_of_the_accounts_own_figures_is_written_or_logged(make_context, caplog):

@@ -628,6 +628,8 @@ def test_the_kill_switch_sells_the_units_after_the_stocks_and_names_what_is_left
     assert broker.sent() == [("AAA", "SELL", 20), (FUND, "SELL", 80)]
     assert f"units still held after the sale of all (kill_switch): {FUND} x7" in caplog.text
     assert read_portfolio(ctx.settings.out_file) == {FUND: 7}
+    said = meta(ctx)["parked"]
+    assert said["units_before"] == {FUND: UNITS} and said["units_after"] == {FUND: 7}
 
 
 @pytest.mark.parametrize("bid", [None, 0.0, -1.0, math.inf, math.nan])
