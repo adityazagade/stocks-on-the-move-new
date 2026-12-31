@@ -9,6 +9,10 @@ The schedule knows a delivery trade only: a buy that is kept, and a sale of
 shares held from an earlier day. A stock bought and sold on one day is
 charged intraday brokerage by the broker and is not modelled here.
 
+A liquid fund's unit is charged as a share without STT (ADR-056): the
+functions below take the symbol where it may be a fund's, and one that names
+none is charged as a share.
+
 ``buy_cost`` and ``sell_proceeds`` are what a trade does to cash under the
 run's ``CHARGE_MODEL``. The ledger books them, and every step that asks what
 a trade would cost asks them, so a plan and its booking cannot differ. Under
@@ -18,9 +22,11 @@ term: a rewritten sum can move a row by a paisa.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING
+
+from stocks_on_the_move.funds import fund_of
 
 if TYPE_CHECKING:
     from stocks_on_the_move.settings import Settings
@@ -72,36 +78,55 @@ SCHEDULE = ChargeSchedule(
 )
 
 
-def charges(side: str, value: float, *, dp_due: bool = False) -> float:
-    """Rupees the broker charges on a delivery trade of ``value``, by ``SCHEDULE``."""
-    return SCHEDULE.charges(side, value, dp_due=dp_due)
+# Zerodha's page on a liquid ETF: "all other charges except STT will be charged" as for a share (ADR-056)
+FUND_SCHEDULE = replace(
+    SCHEDULE,
+    read_on=date(2026, 12, 31),
+    source=(
+        "https://support.zerodha.com/category/account-opening/resident-individual/ri-charges/articles/"
+        "what-are-the-charges-for-trading-in-liquidbees"
+    ),
+    stt=0.0,
+)
+
+
+def schedule_of(symbol: str = "") -> ChargeSchedule:
+    """The schedule a trade in ``symbol`` is charged by: a liquid fund's own, and a share's for anything else."""
+    return SCHEDULE if fund_of(symbol) is None else FUND_SCHEDULE
+
+
+def charges(side: str, value: float, *, dp_due: bool = False, symbol: str = "") -> float:
+    """Rupees the broker charges on a delivery trade of ``value`` in ``symbol``, a share where none is named."""
+    return schedule_of(symbol).charges(side, value, dp_due=dp_due)
 
 
 # ── under the run's CHARGE_MODEL ─────────────────────────────────────────
-def rate(settings: Settings, side: str) -> float:
+def rate(settings: Settings, side: str, *, symbol: str = "") -> float:
     """The part of a trade's charges that grows with its value, as a fraction: ``FEES_PCT`` under ``flat``."""
-    return settings.fees_pct if settings.charge_model == "flat" else SCHEDULE.rate(side)
+    return settings.fees_pct if settings.charge_model == "flat" else schedule_of(symbol).rate(side)
 
 
-def dp_charge(settings: Settings) -> float:
+def dp_charge(settings: Settings, *, symbol: str = "") -> float:
     """Rupees a day's first sale of a stock costs on top of its rate: nothing under ``flat``."""
-    return 0.0 if settings.charge_model == "flat" else SCHEDULE.dp_charge
+    return 0.0 if settings.charge_model == "flat" else schedule_of(symbol).dp_charge
 
 
-def buy_cost(settings: Settings, price: float, qty: int, slippage: float) -> float:
+def buy_cost(settings: Settings, price: float, qty: int, slippage: float, *, symbol: str = "") -> float:
     """What a buy takes out of cash: its value, ``slippage`` as a fraction of it, and its charges."""
     if settings.charge_model == "flat":
         return qty * price * (1.0 + settings.fees_pct + slippage)
     value = qty * price
-    return value * (1.0 + slippage) + charges("BUY", value)
+    return value * (1.0 + slippage) + charges("BUY", value, symbol=symbol)
 
 
-def sell_proceeds(settings: Settings, price: float, qty: int, slippage: float, *, dp_due: bool) -> float:
+def sell_proceeds(
+    settings: Settings, price: float, qty: int, slippage: float, *, dp_due: bool, symbol: str = ""
+) -> float:
     """What a sale brings into cash; ``dp_due`` when it is the stock's first sale of the day."""
     if settings.charge_model == "flat":
         return qty * price * (1.0 - settings.fees_pct - slippage)
     value = qty * price
-    return value * (1.0 - slippage) - charges("SELL", value, dp_due=dp_due)
+    return value * (1.0 - slippage) - charges("SELL", value, dp_due=dp_due, symbol=symbol)
 
 
 def label(settings: Settings) -> str:

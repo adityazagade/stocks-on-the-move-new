@@ -97,17 +97,19 @@ def last_close_for(ctx: RunContext, sym: str) -> float:
     return close if usable else 0.0
 
 
-def gross_cost_for_buy(settings: Settings, price: float, qty: int) -> float:
+def gross_cost_for_buy(settings: Settings, price: float, qty: int, *, symbol: str = "") -> float:
     """What a step expects a buy to take out of cash: what the ledger books, with ``SLIPPAGE_PCT`` as the cushion."""
-    return buy_cost(settings, price, qty, settings.slippage_pct)
+    return buy_cost(settings, price, qty, settings.slippage_pct, symbol=symbol)
 
 
-def net_proceeds_for_sell(settings: Settings, price: float, qty: int, *, dp_due: bool) -> float:
+def net_proceeds_for_sell(settings: Settings, price: float, qty: int, *, dp_due: bool, symbol: str = "") -> float:
     """What a step expects a sale to bring in; ``dp_due`` when the stock has no sale booked that date (ADR-040)."""
-    return sell_proceeds(settings, price, qty, settings.slippage_pct, dp_due=dp_due)
+    return sell_proceeds(settings, price, qty, settings.slippage_pct, dp_due=dp_due, symbol=symbol)
 
 
-def quantity_to_raise(settings: Settings, price: float, held: int, need: float, *, dp_due: bool) -> int:
+def quantity_to_raise(
+    settings: Settings, price: float, held: int, need: float, *, dp_due: bool, symbol: str = ""
+) -> int:
     """The fewest of ``held`` shares whose sale at ``price`` brings in ``need``; all of them when none does.
 
     Sized on the whole sale: the DP charge is paid once, whatever the
@@ -115,10 +117,10 @@ def quantity_to_raise(settings: Settings, price: float, held: int, need: float, 
     (ADR-040). Zero when even the whole holding would bring in nothing after
     its charges, which leaves it for another day.
     """
-    if net_proceeds_for_sell(settings, price, held, dp_due=dp_due) <= 0:
+    if net_proceeds_for_sell(settings, price, held, dp_due=dp_due, symbol=symbol) <= 0:
         return 0
-    per_share = price * (1.0 - rate(settings, "SELL") - settings.slippage_pct)
-    fixed = dp_charge(settings) if dp_due else 0.0
+    per_share = price * (1.0 - rate(settings, "SELL", symbol=symbol) - settings.slippage_pct)
+    fixed = dp_charge(settings, symbol=symbol) if dp_due else 0.0
     return min(held, int(math.ceil((need + fixed) / per_share)))
 
 

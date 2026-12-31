@@ -28,6 +28,8 @@ from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_va
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+from stocks_on_the_move.funds import FUNDS
+
 
 class SettingsError(ValueError):
     """The environment holds a value the model rejects. The message names every offending variable."""
@@ -55,6 +57,12 @@ TRIM_TOO_LOW = (
 NOTHING_LIMITS_A_HOLDING = (
     "RESIZE_AFTER_DAYS=0 with TRIM_ABOVE_WEIGHT=0 leaves nothing that limits a holding after it is bought; "
     "set TRIM_ABOVE_WEIGHT above MAX_WEIGHT, or to 1 to say that no limit is wanted"
+)
+
+# and of idle cash held in a fund where nothing says that the units are the strategy's (ADR-056)
+PARKING_NEEDS_THE_COMPARISON = (
+    "RECONCILE=off compares nothing, and no unit of a fund is bought or sold without the comparison; "
+    "give RECONCILE=block_buys or warn, or PARK_CASH_IN=none"
 )
 
 
@@ -288,6 +296,24 @@ class Settings(BaseSettings):
     )
     cashflow_note: str = Field("env-cashflow", description="Note column of that ledger row.")
 
+    # ── Idle cash (ADR-056) ──────────────────────────────────────────────
+    park_cash_in: str = Field(
+        "none",
+        description=(
+            "Where cash that a run leaves is held. 'none' = as cash; units of a fund that the portfolio has already "
+            f"stay, and go for purchases and withdrawals until they are used up. {', '.join(FUNDS)} = in units of "
+            "that liquid ETF, sold again for what a purchase or a withdrawal is short of. The fund must be the "
+            "strategy's alone: one the account holds beside it is not bought. 'sell' = the run sells the units "
+            "there are and buys none."
+        ),
+    )
+    park_min_value: float = Field(
+        10_000,
+        ge=0,
+        allow_inf_nan=False,
+        description="The least worth of units a run buys, in rupees: below it the cash stays cash.",
+    )
+
     # ── Friction ─────────────────────────────────────────────────────────
     charge_model: Literal["schedule", "flat"] = Field(
         "schedule",
@@ -436,6 +462,23 @@ class Settings(BaseSettings):
             raise ValueError(NOTHING_LIMITS_A_HOLDING)
         return value
 
+    @field_validator("park_cash_in")
+    @classmethod
+    def _a_fund_or_a_word(cls, value: str, info: ValidationInfo) -> str:
+        """``none``, ``sell`` or a fund of the table, and the last two only where the ledger is compared (ADR-056).
+
+        A ``RECONCILE`` that is itself refused is not in ``info.data`` and has its own message.
+        """
+        if value.lower() in ("none", "sell"):
+            value = value.lower()
+        elif value.upper() in FUNDS:
+            value = value.upper()
+        else:
+            raise ValueError(f"give 'none', 'sell' or one of {', '.join(FUNDS)}")
+        if value != "none" and info.data.get("reconcile") == "off":
+            raise ValueError(PARKING_NEEDS_THE_COMPARISON)
+        return value
+
     @field_validator("kite_registered_ips")
     @classmethod
     def _canonical_addresses(cls, value: str) -> str:
@@ -563,6 +606,7 @@ EXAMPLE_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("Scheduling", ("trading_weekday",)),
     ("Cash flow for this run", ("env_cashflow", "cashflow_note")),
+    ("Idle cash (ADR-056)", ("park_cash_in", "park_min_value")),
     ("Friction", ("charge_model", "fees_pct", "slippage_pct")),
     (
         "Order placement and confirmation (ADR-019, ADR-034)",

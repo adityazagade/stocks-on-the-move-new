@@ -270,6 +270,25 @@ def test_a_replay_is_deterministic(replay, tmp_path):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
 
 
+def test_a_replay_asked_to_park_its_cash_says_no_and_is_the_replay_it_was(replay, tmp_path, caplog):
+    """ADR-056: the request stays in the record, and nothing else of the replay knows of it."""
+    dates = date(2026, 8, 5), date(2026, 9, 9)
+    bt.simulate(build(replay, *dates), tmp_path / "a")
+    assert "PARK_CASH_IN" not in caplog.text
+    settings = bt._changed(replay[0], park_cash_in="LIQUID1", park_min_value=500)
+    bt.simulate(build((settings, *replay[1:]), *dates), tmp_path / "b")
+    assert "PARK_CASH_IN=LIQUID1 is not supported in a replay" in caplog.text
+    asked = json.loads((tmp_path / "b" / "params.json").read_text())
+    plain = json.loads((tmp_path / "a" / "params.json").read_text())
+    assert (asked["settings"].pop("PARK_CASH_IN"), plain["settings"].pop("PARK_CASH_IN")) == ("LIQUID1", "none")
+    assert (asked["settings"].pop("PARK_MIN_VALUE"), plain["settings"].pop("PARK_MIN_VALUE")) == (500.0, 10_000.0)
+    assert asked == plain
+    others = sorted(p.name for p in (tmp_path / "a").glob("*.*") if p.name != "params.json")
+    assert {"equity.csv", "trades.csv", "weekly.csv", "summary.json"} <= set(others)
+    for name in others:
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
+
+
 def test_a_replay_over_the_fixtures_reproduces_the_pinned_output(replay, tmp_path, update_golden):
     """ADR-038: under the old conventions a replay writes what the harness wrote before them, byte for byte.
 

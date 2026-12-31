@@ -202,7 +202,8 @@ def record_trade(
 
     Under ``CHARGE_MODEL=schedule`` the row books the broker's charges on a
     delivery trade, the DP charge on a stock's first sale of the date, and
-    ``fees_pct`` holds those charges over the row's value. Under ``flat`` it
+    ``fees_pct`` holds those charges over the row's value; a liquid fund's
+    row has no STT (ADR-056). Under ``flat`` it
     books ``FEES_PCT``, as every row did before (ADR-040). ``cash_delta`` is
     the authority either way: cash is its sum. A stock booked on both sides
     of one date is a round trip the broker charges otherwise, and a WARNING
@@ -223,13 +224,13 @@ def record_trade(
     sides = sides_today(ctx, symbol)
     dp_due = side == "SELL" and "SELL" not in sides  # once for a stock and a date, whatever the orders (ADR-040)
     if side == "BUY":
-        cash_delta = -buy_cost(s, price, qty, slippage)
+        cash_delta = -buy_cost(s, price, qty, slippage, symbol=symbol)
     else:
-        cash_delta = sell_proceeds(s, price, qty, slippage, dp_due=dp_due)
+        cash_delta = sell_proceeds(s, price, qty, slippage, dp_due=dp_due, symbol=symbol)
     if s.charge_model == "flat":
         fees = f"{s.fees_pct:.6f}"
     else:  # the row's own charges over its value; ten decimals give the rupees back to the paisa
-        fees = f"{charges(side, qty * price, dp_due=dp_due) / (qty * price):.10f}"
+        fees = f"{charges(side, qty * price, dp_due=dp_due, symbol=symbol) / (qty * price):.10f}"
     if ("SELL" if side == "BUY" else "BUY") in sides:
         logger.warning(
             "%s is bought and sold on %s: the broker charges a same-day round trip as intraday, "

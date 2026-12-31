@@ -1475,7 +1475,8 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
     """The live settings, redirected: plan mode, no execution, the replay's cash, state files under its directory.
 
     A replay has no account to compare its ledger with, so it makes neither
-    of the account's reads (ADR-042).
+    of the account's reads (ADR-042). Nor does it park its cash (ADR-056):
+    its files have no liquid fund. ``params.json`` keeps what was asked for.
     """
     return _changed(
         settings,
@@ -1485,6 +1486,7 @@ def _sim_settings(settings: Settings, state_dir: Path, cash: float) -> Settings:
         kill_switch=False,
         force_resize=False,
         reconcile="off",
+        park_cash_in="none",
         env_cashflow=0.0,
         portfolio_file=str(state_dir / "portfolio.csv"),
         out_file=str(state_dir / "next_portfolio.csv"),
@@ -1567,6 +1569,11 @@ def simulate(bt: Backtest, out_dir: Path) -> dict[str, Any]:
     gaps_in(bt)
     for name in bt.benchmarks:
         benchmark_start(bt, name)  # a benchmark the cache cannot price stops the replay here, not after it
+    if bt.settings.park_cash_in != "none":
+        logger.warning(
+            "PARK_CASH_IN=%s is not supported in a replay, which holds its idle cash as cash (ADR-056)",
+            bt.settings.park_cash_in,
+        )
     conventions = bt.conventions
     state = out_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
