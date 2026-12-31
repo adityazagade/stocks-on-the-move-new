@@ -585,13 +585,13 @@ FUND_ROW = {"symbol": FUND, "side": "SELL"}
         (order_row("SENDING", 0, **FUND_ROW), set()),
         (order_row("COMPLETE", "", **FUND_ROW), set()),
         (order_row("COMPLETE", 2, **FUND_ROW), {"AAA"}),  # it has its verdict: what is still short, stocks bring
-        (order_row("REFUSED", 0, **FUND_ROW), {FUND}),
+        (order_row("REFUSED", 0, **FUND_ROW), {FUND, "AAA"}),  # its unit, and what one does not bring
         (order_row("OPEN", 0), {"AAA"}),  # a stock's: a sale of it is booked or it is not, as before ADR-056
     ],
     ids=["open", "sending", "no quantity", "filled", "refused", "a stock's"],
 )
 def test_no_stock_is_sold_on_top_of_an_earlier_runs_units_without_a_verdict(make_context, row, sold):
-    shares = {FUND: 10, "AAA": 20}
+    shares = {FUND: 1, "AAA": 20}
     broker = bank(shares, 2_000.0)
     short = {"cash": 2_000.0, "env_cashflow": -4_000.0, "trim_above_weight": 1}
     ctx = ready(make_context, broker, shares, reconcile="warn", max_positions=1, **short)
@@ -695,3 +695,4 @@ def test_a_fund_never_goes_out_from_the_way_a_stock_does(make_context, caplog):
     ctx.portfolio.cash = 10_000.0
     assert safe_sell(ctx, FUND, 1) is None and safe_buy(ctx, FUND, 1) is None  # it would be a MARKET order
     assert broker.orders == [] and "a liquid fund is traded by the parking alone" in caplog.text
+    assert [*ctx.portfolio.refusals.values()] == ["liquid_fund"] * 2
