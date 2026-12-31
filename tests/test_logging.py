@@ -230,15 +230,17 @@ def test_an_error_of_kites_ends_the_run_by_its_type_and_code_and_its_text_is_now
 
 
 def test_an_error_raised_while_an_answer_is_read_ends_the_run_by_its_type_alone(entry_point):
-    kite = FakeKite()
-    kite.history["1"] = [{"status": "COMPLETE", "filled_quantity": MARKER}]  # what int() will quote
-    b, _ = kite_broker(kite, interval=0.0)
-    entry_point.pipeline = lambda ctx: b.order_status("1")
+    class Kite(FakeKite):
+        def quote(self, keys):
+            return {"NSE:TCS": {"last_price": MARKER}}  # what float() will quote
+
+    b, _ = kite_broker(Kite(), interval=0.0)
+    entry_point.pipeline = lambda ctx: b.quote(["NSE:TCS"])
 
     assert entry_point.run() == 1
 
     log = entry_point.files()["run.log"]
-    assert "Run failed: ValueError\nTraceback (most recent call last):" in log and "in _order_status_from" in log
+    assert "Run failed: ValueError\nTraceback (most recent call last):" in log and "in quote" in log
     assert entry_point.status() == "failed:ValueError"
     assert MARKER not in entry_point.left()
 

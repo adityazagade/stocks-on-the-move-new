@@ -682,20 +682,55 @@ def test_the_last_field_of_an_order_status_is_given_by_name():
         (0.5, 0, False),  # a part of a share: what is booked is what was always booked, and it is no nought of Kite's
         (2.5, 2, False),
         (-1, -1, False),
-        (float("nan"), None, False),
+        (float("nan"), 0, False),  # what could never be booked still is not, and it does not end the run
+        (float("inf"), 0, False),
+        ("1.5", 0, False),
+        ("x", 0, False),
+        ([7], 0, False),
         (True, 1, False),
     ],
+    ids=repr,
 )
 def test_a_filled_quantity_is_kites_word_only_when_it_is_a_whole_number_of_shares(given, booked, known):
     kite = FakeKite()
     kite.history["1"] = [{"status": "CANCELLED", "filled_quantity": given, "pending_quantity": 0}]
     b, _ = broker(kite)
-    if booked is None:  # what could never be booked still is not: the read fails, as it did
-        with pytest.raises(ValueError):
-            b.order_status("1")
-        return
     status = b.order_status("1")
-    assert (status.filled_quantity, status.filled_known) == (booked, known)
+    assert (status.status, status.filled_quantity, status.filled_known) == ("CANCELLED", booked, known)
+
+
+@pytest.mark.parametrize(
+    "given, read",
+    [
+        (99.75, 99.75),
+        ("99.75", 99.75),
+        (100, 100.0),
+        (0, 0.0),
+        (None, 0.0),
+        ("", 0.0),
+        ("N/A", 0.0),
+        (True, 0.0),  # and not a price of one rupee
+        (float("nan"), 0.0),
+        ("NaN", 0.0),
+        (float("inf"), 0.0),
+        ([99.75], 0.0),
+    ],
+    ids=repr,
+)
+def test_an_average_price_is_a_finite_number_or_none(given, read):
+    """Nought is none: what filled is then booked at the price the order was made at (ADR-019)."""
+    kite = FakeKite()
+    kite.history["1"] = [{"status": "COMPLETE", "filled_quantity": 10, "average_price": given}]
+    b, _ = broker(kite)
+    assert b.order_status("1") == OrderStatus("1", "COMPLETE", 10, 0, read)
+
+
+@pytest.mark.parametrize("given, read", [(6, 6), ("6", 6), ("x", 0), (float("nan"), 0), (None, 0)], ids=repr)
+def test_a_pending_quantity_that_cannot_be_read_does_not_end_the_run(given, read):
+    kite = FakeKite()
+    kite.history["1"] = [{"status": "OPEN", "filled_quantity": 4, "pending_quantity": given, "average_price": 99.5}]
+    b, _ = broker(kite)
+    assert b.order_status("1") == OrderStatus("1", "OPEN", 4, read, 99.5)
 
 
 def test_a_cancelled_order_with_no_filled_quantity_is_missing_the_field_and_not_the_shares():
@@ -1112,11 +1147,13 @@ def test_any_other_error_is_its_type_alone(error):
 
 
 def test_an_error_raised_while_an_answer_is_read_carries_the_field_and_its_description_does_not():
-    kite = FakeKite()
-    kite.history["1"] = [{"status": "COMPLETE", "filled_quantity": MARKER}]
-    b, _ = broker(kite)
+    class Kite(FakeKite):
+        def quote(self, keys):
+            return {"NSE:TCS": {"last_price": MARKER}}
+
+    b, _ = broker(Kite())
     with pytest.raises(ValueError) as raised:
-        b.order_status("1")
+        b.quote(["NSE:TCS"])
     assert MARKER in str(raised.value)  # Python quotes what it could not read: this is what a log must not carry
     assert describe(raised.value) == "ValueError"
 

@@ -316,27 +316,37 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
     """Our ``OrderStatus`` from one entry of Kite's order history; nothing else is read.
 
     Not its ``status_message``: Kite's sentence stays at Kite (ADR-050).
+    No figure in it ends the run: an order is with the broker by now, and
+    what became of it is written down. A quantity that cannot be read is not
+    known, and an average that is no number is none.
     """
-    filled = row.get("filled_quantity")
+    filled = share_count(row.get("filled_quantity"))
     return OrderStatus(
         order_id=order_id,
         status=str(row.get("status") or "UNKNOWN").upper(),
-        filled_quantity=int(filled or 0),  # what is booked, as it always was (ADR-019)
-        pending_quantity=int(row.get("pending_quantity") or 0),
-        average_price=float(row.get("average_price") or 0.0),
-        filled_known=is_share_count(filled),
+        filled_quantity=_as_ever(row.get("filled_quantity")) if filled is None else filled,
+        pending_quantity=share_count(row.get("pending_quantity")) or 0,
+        average_price=_figure(row.get("average_price")) or 0.0,
+        filled_known=filled is not None,
     )
 
 
-def is_share_count(value: Any) -> bool:
-    """Whether Kite's field is a whole number of shares, nought included; absent, null or a part of a share is not."""
+def share_count(value: Any) -> int | None:
+    """A field that is a whole number of shares, nought included; ``None`` for one absent, null or anything else."""
     if value is None or value == "":
-        return False
+        return None
     try:
-        _shares(value)
+        return _shares(value)
     except (TypeError, ArithmeticError, ValueError):
-        return False
-    return True
+        return None
+
+
+def _as_ever(value: Any) -> int:
+    """What is booked of a stock's quantity that is no whole number: what always was (ADR-019), or nothing."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 MAX_SHARES = 10**12  # no holding is a million million shares: a larger figure is not a quantity
@@ -375,18 +385,8 @@ def _holding_from(row: Mapping[str, Any]) -> Holding:
         isin=_name(row.get("isin")),
         quantity=_shares(row.get("quantity")),
         t1_quantity=_shares(row.get("t1_quantity")),
-        collateral_quantity=_pledged(row.get("collateral_quantity")),
+        collateral_quantity=share_count(row.get("collateral_quantity")),  # one that cannot be read fails no other
     )
-
-
-def _pledged(value: Any) -> int | None:
-    """The pledged quantity, or ``None`` where the row does not say one that can be read: that fails no other read."""
-    if value is None or value == "":
-        return None
-    try:
-        return _shares(value)
-    except (TypeError, ValueError, ArithmeticError):
-        return None
 
 
 def _figure(value: Any) -> float | None:

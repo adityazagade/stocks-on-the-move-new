@@ -18,7 +18,7 @@ import pytest
 from fakes import EVEN_WEEK_WEDNESDAY
 from parking_kit import FUND, ISIN, PRICE, Bank
 from stocks_on_the_move import parking as pk
-from stocks_on_the_move.broker import Funds, Holding, OrderStatus, Quote
+from stocks_on_the_move.broker import Funds, Holding, OrderStatus, Quote, _order_status_from
 from stocks_on_the_move.charges import FUND_SCHEDULE
 from stocks_on_the_move.context import TradeIntent
 from stocks_on_the_move.execution import gross_cost_for_buy, net_proceeds_for_sell, safe_buy, safe_sell, trade
@@ -579,7 +579,7 @@ def test_no_stock_is_sold_on_top_of_units_without_a_verdict(make_context, caplog
     assert "Short by 3875" in caplog.text and "no stock is sold on top of it" in caplog.text
 
 
-FUND_ROW = {"symbol": FUND, "side": "SELL"}
+FUND_ROW = {"symbol": FUND, "side": "SELL", "requested_qty": 2}
 
 
 @pytest.mark.parametrize(
@@ -592,6 +592,10 @@ FUND_ROW = {"symbol": FUND, "side": "SELL"}
         (order_row("COMPLETE", "1.5", **FUND_ROW), set()),
         (order_row("COMPLETE", "-1", **FUND_ROW), set()),
         (order_row("COMPLETE", "nan", **FUND_ROW), set()),
+        (order_row("COMPLETE", 3, **FUND_ROW), set()),
+        (order_row("COMPLETE", 2, **FUND_ROW | {"requested_qty": ""}), set()),
+        (order_row("SENDING", 0, **FUND_ROW | {"symbol": ""}), set()),
+        (order_row("COMPLETE", 2, **FUND_ROW | {"symbol": " "}), set()),
         (order_row("COMPLETE", 2, **FUND_ROW), {"AAA"}),  # it has its verdict: what is still short, stocks bring
         (order_row("REFUSED", 0, **FUND_ROW), {FUND, "AAA"}),  # its unit, and what one does not bring
         (order_row("OPEN", 0), {"AAA"}),  # a stock's: a sale of it is booked or it is not, as before ADR-056
@@ -604,6 +608,10 @@ FUND_ROW = {"symbol": FUND, "side": "SELL"}
         "a part of a unit",
         "below nought",
         "nan",
+        "more than was asked",
+        "nobody says what was",
+        "nobody says of what",
+        "nor of what it filled in",
         "filled",
         "refused",
         "a stock's",
@@ -678,30 +686,32 @@ def test_after_an_order_without_a_verdict_no_other_fund_is_sold_either(make_cont
 
 # ── what a fill has to say to be booked (points 5, 6) ────────────────────
 class Odd(Bank):
-    """An account whose answer on an order in the fund is what a test makes it."""
+    """An account whose answer on an order in the fund is a row of Kite's, read as every such row is."""
 
-    answer: tuple[int, bool, float] = (0, True, 0.0)
+    answer: tuple[object, object] = (0, 0.0)
 
     def order_status(self, order_id: str) -> OrderStatus:
         order = self._placed[order_id]
         if order.symbol != FUND:
             return super().order_status(order_id)
-        filled, known, price = self.answer
-        return OrderStatus(order_id, "COMPLETE", filled, 0, price, filled_known=known)
+        filled, average = self.answer
+        return _order_status_from(order_id, {"status": "COMPLETE", "filled_quantity": filled, "average_price": average})
 
 
-def odd(filled: int, known: bool, average: float) -> Odd:
+def odd(filled: object, average: object) -> Odd:
     """Five units and Rs 100 in a bear market, and what is answered on an order for the units."""
     broker = Odd(ISINS)
     broker.like(bank().turn(bull=False)).has({FUND: 5}, 100.0)
-    broker.answer = (filled, known, average)
+    broker.answer = (filled, average)
     return broker
 
 
-@pytest.mark.parametrize("filled, known", [(1, False), (0, False), (-1, True), (6, True), (10**9, True)], ids=str)
-def test_a_quantity_that_cannot_be_books_nothing_and_leaves_the_order_open(make_context, caplog, filled, known):
-    """``1, False`` is what the broker's reader makes of a unit and a half; five units are asked for at the most."""
-    broker = odd(filled, known, PRICE)
+@pytest.mark.parametrize(
+    "filled", [1.5, "1.5", None, "", "x", math.nan, "NaN", math.inf, -1, "-1", True, 6, 10**9, [5]], ids=repr
+)
+def test_a_quantity_that_cannot_be_books_nothing_and_leaves_the_order_open(make_context, caplog, filled):
+    """Five units are asked for."""
+    broker = odd(filled, PRICE)
     ctx = ready(make_context, broker, {FUND: 5}, cash=100.0, park_cash_in="sell", reconcile="warn")
     run(ctx)
     assert broker.sent() == [(FUND, "SELL", 5)] and ctx.portfolio.units == {FUND: 5}
@@ -713,9 +723,9 @@ def test_a_quantity_that_cannot_be_books_nothing_and_leaves_the_order_open(make_
     assert "nothing is booked for it" in caplog.text
 
 
-@pytest.mark.parametrize("average", [math.nan, math.inf, 0.0, -1.0], ids=str)
+@pytest.mark.parametrize("average", [math.nan, "NaN", math.inf, 0.0, -1.0, None, "", "N/A", True, [1_140.0]], ids=repr)
 def test_an_average_that_is_no_price_is_booked_at_the_price_the_order_went_out_at(make_context, average):
-    broker = odd(5, True, average)
+    broker = odd(5, average)
     ctx = ready(make_context, broker, {FUND: 5}, cash=100.0, park_cash_in="sell", reconcile="warn")
     run(ctx)
     [row] = read_table(Path(ctx.settings.trades_ledger_file))

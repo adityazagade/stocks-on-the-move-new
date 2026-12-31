@@ -71,7 +71,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from stocks_on_the_move.broker import TERMINAL_STATUSES, Broker, Funds, Holding, Instrument, is_share_count
+from stocks_on_the_move.broker import TERMINAL_STATUSES, Broker, Funds, Holding, Instrument, share_count
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.funds import fund_of
@@ -505,14 +505,16 @@ def open_in_a_fund(row: Mapping[str, Any]) -> bool:
     """Whether an order is one in a liquid fund that has no verdict (ADR-056).
 
     That is no final status, or a filled quantity that is no whole number of
-    units. A row that cannot be read as an order counts as one.
+    units or more than was asked. A row that cannot be read as an order
+    counts as one, and so does one that does not say what it is an order in.
     """
-    if None in row or any(cell is None for cell in row.values()) or "symbol" not in row:
+    if None in row or any(cell is None for cell in row.values()) or not str(row.get("symbol", "")).strip():
         return True
-    if fund_of(str(row["symbol"]).strip()) is None:
+    if fund_of(str(row["symbol"])) is None:
         return False
     final = str(row.get("status")).strip().upper() in TERMINAL_STATUSES | {"REFUSED"}
-    return not final or not is_share_count(row.get("filled_qty"))
+    filled, asked = share_count(row.get("filled_qty")), share_count(row.get("requested_qty"))
+    return not final or filled is None or asked is None or filled > asked
 
 
 def _orders_that(run_dir: Path, counts: Callable[[Mapping[str, Any]], bool]) -> int:

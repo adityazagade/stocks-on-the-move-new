@@ -564,7 +564,10 @@ until it is `COMPLETE`, `REJECTED` or `CANCELLED`, cancelling at the timeout.
 What reaches the ledger and the portfolio is the filled quantity at the
 broker's average price, never the requested quantity at the price seen. A
 `Fill` with zero filled means the order was sent and came to nothing; `None`
-from `trade`, `safe_buy` or `safe_sell` means nothing was sent at all.
+from `trade`, `safe_buy` or `safe_sell` means nothing was sent at all. An
+answer with a quantity or an average that cannot be read does not end the
+run: the quantity is not known, its cell in `orders.csv` stays blank, and an
+average that is no price is replaced by the price the order was made at.
 
 **Charges and slippage are booked at trade time** (ADR-040).
 `record_trade` books what the broker charges on an NSE delivery trade,
