@@ -10,7 +10,7 @@ one order (ADR-019).
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from stocks_on_the_move.artifacts import Artifacts, NoArtifacts
 from stocks_on_the_move.broker import Broker, Side
 from stocks_on_the_move.candles import CandleSource
+from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.indicators import Snapshot
 from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.settings import Settings
@@ -92,10 +93,17 @@ class TradeIntent:
 
 @dataclass
 class Portfolio:
-    """Positions, the cash reconstructed from the ledgers, and the names sold this run."""
+    """Positions, the cash reconstructed from the ledgers, and the names sold this run.
+
+    ``units`` is cash held in a liquid fund, beside the positions (ADR-056).
+    A step that walks the stocks reads ``positions``, and what asks for all
+    that is held reads ``held``: the account's value, the comparison with
+    the broker, whose a holding is, the files.
+    """
 
     positions: dict[str, int] = field(default_factory=dict)
     cash: float = 0.0
+    units: dict[str, int] = field(default_factory=dict)  # a fund of the table -> the units of it (ADR-056)
     sold: set[str] = field(default_factory=set)
     trades: list[dict[str, Any]] = field(default_factory=list)  # the rows appended to the ledger this run
     orders: list[dict[str, Any]] = field(default_factory=list)  # every order sent this run (ADR-019)
@@ -112,24 +120,37 @@ class Portfolio:
     # leaves them alone (ADR-043). Empty where the run compares nothing
     unconfirmed: set[str] = field(default_factory=set)
 
+    @property
+    def held(self) -> dict[str, int]:
+        """Everything the portfolio files have a row for: the positions and the units."""
+        return {**self.positions, **self.units}
+
+    def take(self, rows: Mapping[str, int]) -> None:
+        """The rows of a portfolio file as positions and units: a fund's symbol is units, whatever the settings say."""
+        self.positions = {symbol: qty for symbol, qty in rows.items() if fund_of(symbol) is None}
+        self.units = {symbol: qty for symbol, qty in rows.items() if fund_of(symbol) is not None}
+
     def apply(self, fill: Fill, cash_delta: float, *, exit: bool = False) -> None:
         """The one place a position changes (ADR-022): by what filled, never by what was asked.
 
         A buy adds the filled quantity, a sell removes it and drops the position
         at zero; a position sold to zero, or any sell made as an ``exit``, marks
         the symbol sold this run. ``cash_delta`` is what the ledger booked for
-        the fill. A fill of nothing changes nothing.
+        the fill. A fill of nothing changes nothing. A fill in a liquid fund
+        moves its units, and marks nothing sold (ADR-056).
         """
         if fill.filled <= 0:
             return
         self.cash += cash_delta
-        held = self.positions.get(fill.symbol, 0)
+        fund = fund_of(fill.symbol)
+        moved = self.positions if fund is None else self.units
+        held = moved.get(fill.symbol, 0)
         after = held + fill.filled if fill.side == "BUY" else held - fill.filled
         if after > 0:
-            self.positions[fill.symbol] = after
+            moved[fill.symbol] = after
         else:
-            self.positions.pop(fill.symbol, None)
-        if fill.side == "SELL" and (exit or after <= 0):
+            moved.pop(fill.symbol, None)
+        if fund is None and fill.side == "SELL" and (exit or after <= 0):
             self.sold.add(fill.symbol)
 
 

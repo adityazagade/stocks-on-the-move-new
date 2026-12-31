@@ -68,17 +68,18 @@ def live_value(ctx: RunContext, *, last_close: bool = False) -> float:
     gave no quote for is valued at the last close in its snapshot, and not
     at nothing, which shrank the account and every size cut from it. A
     quote that came back stands, nought included. Without ``last_close``,
-    or with no close to go by, such a holding counts for nothing.
+    or with no close to go by, such a holding counts for nothing. The units
+    of a liquid fund count as a holding does (ADR-056).
     """
-    pf = ctx.portfolio.positions
-    if not pf:
+    held = ctx.portfolio.held
+    if not held:
         return 0.0
-    prices = ltp_map(ctx.broker, pf.keys())
+    prices = ltp_map(ctx.broker, held.keys())
     if last_close:
-        for sym in pf:
+        for sym in held:
             if sym not in prices:
                 prices[sym] = last_close_for(ctx, sym)
-    return float(sum(pf[s] * prices.get(s, 0.0) for s in pf))
+    return float(sum(held[s] * prices.get(s, 0.0) for s in held))
 
 
 def last_close_for(ctx: RunContext, sym: str) -> float:
@@ -187,8 +188,9 @@ def ownership_refusal(ctx: RunContext, sym: str, side: Side) -> str | None:
             return None
         logger.error("%s: no %s is sent: whose the account's holdings are has not been looked at (ADR-053)", sym, side)
         return "ownership_unresolved"
-    reason = ctx.ownership.refusal(sym, side, ctx.portfolio.positions)
-    if reason is not None and (side == "SELL" or sym in ctx.portfolio.positions):
+    held = ctx.portfolio.held
+    reason = ctx.ownership.refusal(sym, side, held)
+    if reason is not None and (side == "SELL" or sym in held):
         logger.warning(
             "%s: no %s is sent (%s): %s",
             sym,

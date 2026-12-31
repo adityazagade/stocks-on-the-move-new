@@ -17,6 +17,9 @@ Two ISINs tell two securities apart, except two of one NSE share, which is a
 share whose ISIN has changed. A trading symbol says which share a row of
 the broker's is only under NSE, and only for a share in EQ, BE or BZ:
 ``XYZ-N1`` is a bond.
+
+NSE's list of shares has no liquid fund. The table of ``funds.py`` gives the
+ISIN of each (ADR-056), so that a unit is asked for as a share is.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from typing import Literal
 
 from stocks_on_the_move.broker import Holding, Side
 from stocks_on_the_move.context import RunContext
+from stocks_on_the_move.funds import FUNDS
 from stocks_on_the_move.outside import OutsideRecord, applies
 from stocks_on_the_move.reconcile import LISTED_SERIES, Account, read_holdings, read_listings
 from stocks_on_the_move.universe import Listing, NseArchives, base_symbol, series_of
@@ -90,6 +94,7 @@ class Ownership:
         symbol of its own and ties nothing to its company's share.
         """
         ties = [(listing.isin, symbol) for symbol, listing in self.listings.items()]
+        ties += [(fund.isin, fund.symbol) for fund in FUNDS.values()]
         ties += [(row.isin, share_symbol(row.tradingsymbol)) for row in self.rows or () if row.exchange == "NSE"]
         known, called = {isin for isin in isins if isin}, {name for name in names if name}
         while True:

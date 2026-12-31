@@ -74,6 +74,7 @@ from typing import Any, Literal
 from stocks_on_the_move.broker import Broker, Funds, Holding, Instrument
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
+from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.ledger import read_booked_today
 from stocks_on_the_move.settings import Settings
 from stocks_on_the_move.universe import Listing, UniverseSource, base_symbol, known_isin, series_of
@@ -218,7 +219,12 @@ def compares(settings: Settings) -> bool:
 
 
 def isin_of(symbol: str, listings: Mapping[str, Listing]) -> str:
-    """The ISIN NSE's list gives a holding: its base symbol's, and only for a holding in EQ, BE or BZ."""
+    """The ISIN NSE's list gives a holding: its base symbol's, and only for a holding in EQ, BE or BZ.
+
+    A liquid fund's is the table's (ADR-056): NSE's list of shares has none.
+    """
+    if (fund := fund_of(symbol)) is not None:
+        return fund.isin
     if series_of(symbol) not in LISTED_SERIES:
         return ""
     listing = listings.get(base_symbol(symbol))
@@ -572,7 +578,7 @@ def report(ctx: RunContext, account: Account | None, listings: Mapping[str, List
         causes = ["read_failed"]
         claims: dict[str, str] = {}
         with contextlib.suppress(Exception):  # what is known without the comparison is said without it (ADR-053)
-            claims = _claims(ctx, ctx.portfolio.positions)
+            claims = _claims(ctx, ctx.portfolio.held)
             causes += _say_claims(claims)
         ctx.portfolio.unconfirmed = {symbol.upper() for symbol in ctx.portfolio.positions}
         ctx.artifacts.record(
@@ -719,7 +725,7 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
     not_compared: list[str] = []
     followed: dict[str, Any] = {}
     moves: list[Move] = []
-    positions: Mapping[str, int] = pf.positions
+    positions: Mapping[str, int] = pf.held  # the units of a liquid fund too, which are followed nowhere (ADR-056)
     result: Comparison | None = None
     # what the trim leaves alone (ADR-043): every holding, unless the rows say more of it
     unconfirmed = {symbol.upper() for symbol in pf.positions}
@@ -739,7 +745,8 @@ def _report(ctx: RunContext, account: Account, listings: Mapping[str, Listing], 
             "unresolved": [{"symbol": symbol, "reason": reason} for symbol, reason in unresolved.items()],
         }
         warned = warned or bool(moves or unresolved)
-        positions = _staged(pf.positions, moves)  # compared as the moves would leave them, and carried at the end
+        # compared as the moves would leave them, and carried at the end
+        positions = {**_staged(pf.positions, moves), **pf.units}
     claims = _claims(ctx, positions)  # asked with the symbols the orders will go out under
     if account.holdings is not None:
         recorded = [entry.isin for entry in ctx.outside.entries] if ctx.outside is not None else []

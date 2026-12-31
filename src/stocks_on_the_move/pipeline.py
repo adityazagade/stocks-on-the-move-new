@@ -116,7 +116,7 @@ def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None
     """
     params = strategy_params(ctx)
     wanted: dict[str, int | None] = {i.tradingsymbol: i.token for i in instruments}
-    for sym in ctx.portfolio.positions:
+    for sym in ctx.portfolio.held:  # a liquid fund's candles too, for its last close and nothing else (ADR-056)
         wanted.setdefault(sym, None)
     todo = [(sym, tok) for sym, tok in wanted.items() if sym not in ctx.snapshots]
     last_said = ctx.now()
@@ -529,7 +529,8 @@ def trim_positions(ctx: RunContext) -> None:
     of nought stands: a replay's holding written down to nothing. With a
     holding that has neither, the account looks smaller than it is and every
     other holding larger, so nothing is trimmed; nor on an equity that is no
-    number above nought.
+    number above nought. The units of a liquid fund count in the equity in
+    the same way, and are never trimmed (ADR-056).
 
     A holding above the line is left alone, for the next run to look at,
     where a sale of it may have gone out already without being booked, and
@@ -543,18 +544,20 @@ def trim_positions(ctx: RunContext) -> None:
     if not params.trims:
         return
     pf = ctx.portfolio
-    quotes = {sym: p for sym, p in ltp_map(ctx.broker, pf.positions).items() if math.isfinite(p) and p >= 0}
+    held = pf.held
+    quotes = {sym: p for sym, p in ltp_map(ctx.broker, held).items() if math.isfinite(p) and p >= 0}
     prices = dict(quotes)
-    for sym in pf.positions:
+    for sym in held:
         if sym not in quotes and (close := last_close_for(ctx, sym)) > 0:
             prices[sym] = close
     rows = {sym: {"symbol": sym, "qty": qty, "price": prices.get(sym)} for sym, qty in pf.positions.items()}
 
     # worked out in whole paise and exact fractions: a float puts a holding at the line a hair above it, and a
     # target of 100 shares a hair under 100
-    unvalued = [sym for sym in pf.positions if sym not in prices]
+    unvalued = [sym for sym in held if sym not in prices]
     values = {sym: qty * _exact(prices[sym]) for sym, qty in pf.positions.items() if sym in prices}
-    equity = _exact(round(pf.cash, 2)) + sum(values.values()) if math.isfinite(pf.cash) else Fraction(0)
+    parked = sum(qty * _exact(prices[sym]) for sym, qty in pf.units.items() if sym in prices)
+    equity = _exact(round(pf.cash, 2)) + sum(values.values()) + parked if math.isfinite(pf.cash) else Fraction(0)
     if rows and (unvalued or equity <= 0):
         why = f"no price for {', '.join(unvalued)}" if unvalued else "the equity is not above nought"
         logger.warning("TRIM: no holding can be weighed (%s): nothing is trimmed this run", why)
@@ -770,16 +773,16 @@ def _write_snapshot(ctx: RunContext) -> None:
     s = ctx.settings
     pf = ctx.portfolio
     if s.plan_only:
-        logger.info("PLAN ONLY – %s not written; it would hold %s", s.out_file, dict(sorted(pf.positions.items())))
+        logger.info("PLAN ONLY – %s not written; it would hold %s", s.out_file, dict(sorted(pf.held.items())))
         logger.info("PLAN ONLY – nothing sent, nothing written. %s", plan_summary(pf.intents))
         return
-    write_portfolio(s.out_file, pf.positions)
+    write_portfolio(s.out_file, pf.held)
 
 
 def _finish(ctx: RunContext, status: str, equity_after: float) -> None:
     """The closing artifacts: the portfolio after, this run's trades, the closing numbers, the status."""
     pf = ctx.portfolio
-    ctx.artifacts.write_rows("portfolio_after", sorted(pf.positions.items()))
+    ctx.artifacts.write_rows("portfolio_after", sorted(pf.held.items()))
     ctx.artifacts.write_table("trades", TRADE_COLUMNS, pf.trades)
     write_orders(ctx)  # whole or not at all, like every rewrite of this table (ADR-042)
     ctx.artifacts.record(
@@ -807,9 +810,9 @@ def _run(ctx: RunContext) -> None:
     # 2) What is not the strategy's, first: a record that is needed and cannot be relied on ends the run before
     # the cash flow is booked (ADR-053). Then the current portfolio and the ledgers
     ctx.outside = needed_record(ctx)
-    pf.positions = read_portfolio(s.portfolio_file)
+    pf.take(read_portfolio(s.portfolio_file))
     init_cash_balance(ctx)
-    art.write_rows("portfolio_before", sorted(pf.positions.items()))
+    art.write_rows("portfolio_before", sorted(pf.held.items()))
 
     # 3) Preload instrument tokens once (no quote() here)
     build_token_cache(ctx)
