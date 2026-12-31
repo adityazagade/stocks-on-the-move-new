@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from stocks_on_the_move.execution import Executor
     from stocks_on_the_move.outside import OutsideRecord
     from stocks_on_the_move.ownership import Ownership
+    from stocks_on_the_move.parking import Parking
     from stocks_on_the_move.rules import Unplaced
     from stocks_on_the_move.universe import PriceBands, UniverseSource
 
@@ -78,8 +79,9 @@ class TradeIntent:
     """What a step wants done, before any order exists (ADR-022).
 
     ``reason`` is the step's word for it: ``exit:<rules>``, ``raise_cash``,
-    ``resize``, ``new_position``, ``kill_switch``, or ``direct`` for a trade
-    outside any step. ``reference_price`` is the price the decision was made at,
+    ``resize``, ``new_position``, ``kill_switch``, ``unpark:<what for>`` and
+    ``park`` for the units of a liquid fund (ADR-056), or ``direct`` for a
+    trade outside any step. ``reference_price`` is the price the decision was made at,
     a candle close or a live last price; ``nan`` when the step had none. The
     executor decides the price the order actually goes out at.
     """
@@ -200,6 +202,7 @@ class RunContext:
     bands: PriceBands | None = None  # the price bands (ADR-034); None is NSE's list, resolved by the run
     outside: OutsideRecord | None = None  # what the owner said is not the strategy's; None without a record (ADR-053)
     ownership: Ownership | None = None  # and what the run knows of whose a stock is; None where no order can leave
+    parking: Parking | None = None  # the units of a liquid fund and what may be done with them; None without (ADR-056)
 
 
 def strategy_params(ctx: RunContext) -> StrategyParams:

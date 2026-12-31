@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, Protocol
 
 from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Side, refused
 from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
+from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.ledger import record_trade
 from stocks_on_the_move.outside import applies
 from stocks_on_the_move.rules import price_refusal, stop_level
@@ -126,9 +127,15 @@ def quantity_to_raise(
 
 
 # ── the executor: from an intent to what the broker did ─────────────────
+Checked = tuple[float, OrderType]  # the price and the type an order goes out with, once every test is passed
+
+
 class Executor(Protocol):
-    def execute(self, intent: TradeIntent) -> Fill | None:
-        """What became of the intent; ``None`` when nothing was sent. Books nothing."""
+    def execute(self, intent: TradeIntent, checked: Checked | None = None) -> Fill | None:
+        """What became of the intent; ``None`` when nothing was sent. Books nothing.
+
+        ``checked`` is ``sendable``'s answer where the caller has just had it, and it is not asked again.
+        """
         ...
 
 
@@ -203,7 +210,7 @@ def ownership_refusal(ctx: RunContext, sym: str, side: Side) -> str | None:
     return reason
 
 
-def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | str:
+def sendable(ctx: RunContext, intent: TradeIntent, *, budget: Callable[[], float] | None = None) -> Checked | str:
     """The price and order type the intent would go out at, or the reason it is not sent, logged.
 
     Whose the stock is comes before its price (ADR-053), so that every step's
@@ -214,8 +221,17 @@ def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | 
     candles end the day before the run, and this price is the one thing read
     here that knows of a fall since. No sale is held back by it, and neither
     is ``safe_buy``, which no step calls.
+
+    ``budget`` is what a buy may cost where that is not the cash: asked only
+    when the cash does not cover it, for the units of a liquid fund that
+    would be sold for it (ADR-056). A fund itself is never sent from here,
+    where it would go as a MARKET order at the last price: ``parking.py``
+    prices it.
     """
     sym, side, qty = intent.symbol, intent.side, intent.quantity
+    if fund_of(sym) is not None:
+        logger.error("%s: no %s is sent: a liquid fund is traded by the parking alone (ADR-056)", sym, side)
+        return "liquid_fund"
     if qty < strategy_params(ctx).min_shares:
         return "min_shares"
     if (reason := ownership_refusal(ctx, sym, side)) is not None:
@@ -238,7 +254,7 @@ def sendable(ctx: RunContext, intent: TradeIntent) -> tuple[float, OrderType] | 
             return reason
     if side == "BUY":
         need = gross_cost_for_buy(ctx.settings, price_used, qty)
-        if need > ctx.portfolio.cash + 1e-6:
+        if need > ctx.portfolio.cash + 1e-6 and (budget is None or need > budget() + 1e-6):
             logger.info("Not enough cash for BUY %s x%d (need %.2f, have %.2f)", sym, qty, need, ctx.portfolio.cash)
             return "no_cash"
     return price_used, order_type
@@ -432,12 +448,12 @@ class BrokerExecutor:
     def __init__(self, ctx: RunContext) -> None:
         self._ctx = ctx
 
-    def execute(self, intent: TradeIntent) -> Fill | None:
-        checked = sendable(self._ctx, intent)
-        if isinstance(checked, str):
-            self._ctx.portfolio.refusals[intent] = checked
+    def execute(self, intent: TradeIntent, checked: Checked | None = None) -> Fill | None:
+        answer = sendable(self._ctx, intent) if checked is None else checked
+        if isinstance(answer, str):
+            self._ctx.portfolio.refusals[intent] = answer
             return None
-        price, order_type = checked
+        price, order_type = answer
         return _place(self._ctx, intent.symbol, intent.side, intent.quantity, price, order_type)
 
 
@@ -447,13 +463,13 @@ class PlanExecutor:
     def __init__(self, ctx: RunContext) -> None:
         self._ctx = ctx
 
-    def execute(self, intent: TradeIntent) -> Fill | None:
+    def execute(self, intent: TradeIntent, checked: Checked | None = None) -> Fill | None:
         ctx = self._ctx
-        checked = sendable(ctx, intent)
-        if isinstance(checked, str):
-            ctx.portfolio.refusals[intent] = checked
+        answer = sendable(ctx, intent) if checked is None else checked
+        if isinstance(answer, str):
+            ctx.portfolio.refusals[intent] = answer
             return None
-        price, order_type = checked
+        price, order_type = answer
         pf = ctx.portfolio
         order_id = f"PLAN-{len(pf.orders) + 1:04d}"
         pf.orders.append(
@@ -510,13 +526,15 @@ def book(ctx: RunContext, fill: Fill, *, exit: bool = False) -> None:
     logger.info(_TRADE_LINE[(trade_mode(ctx), fill.side)], fill.symbol, fill.filled, fill.price, ctx.portfolio.cash)
 
 
-def trade(ctx: RunContext, intent: TradeIntent, *, exit: bool = False) -> Fill | None:
+def trade(ctx: RunContext, intent: TradeIntent, *, exit: bool = False, checked: Checked | None = None) -> Fill | None:
     """Run one intent through the executor and book what filled: the pipeline's only way to trade.
 
     ``exit`` marks the symbol sold this run even on a partial fill, so the buy
-    step does not buy back into a name the strategy wanted out of.
+    step does not buy back into a name the strategy wanted out of. ``checked``
+    is the price and the type the order goes out with, where they are known.
     """
-    fill = executor_for(ctx).execute(intent)
+    executor = executor_for(ctx)
+    fill = executor.execute(intent) if checked is None else executor.execute(intent, checked)
     ctx.portfolio.intents.append((intent, fill))
     if fill is not None and fill.filled > 0:
         book(ctx, fill, exit=exit)
@@ -538,7 +556,9 @@ def outcome_for(ctx: RunContext, intent: TradeIntent, fill: Fill | None) -> str:
     ``SKIP:no_price``, ``SKIP:no_cash``, ``SKIP:min_shares``, ``SKIP:spread``,
     ``SKIP:empty_book``, ``SKIP:below_stop``, ``SKIP:no_stop``, and whose the
     stock is (ADR-053): ``SKIP:outside_portfolio``, ``SKIP:no_isin``,
-    ``SKIP:ownership_conflict``, ``SKIP:ownership_unresolved``;
+    ``SKIP:ownership_conflict``, ``SKIP:ownership_unresolved``, and
+    ``SKIP:not_credited`` where the money of a sale of units does not show
+    (ADR-056);
     ``SKIP:not_placed`` only when no reason was recorded.
     """
     if fill is None:

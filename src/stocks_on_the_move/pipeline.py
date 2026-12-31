@@ -59,6 +59,8 @@ from stocks_on_the_move.outside import beside_the_command
 from stocks_on_the_move.outside import needed as needed_record
 from stocks_on_the_move.ownership import ownership_of
 from stocks_on_the_move.params import StrategyParams
+from stocks_on_the_move.parking import buy, raise_cash, sell_all, spendable, unsettled
+from stocks_on_the_move.parking import start as start_parking
 from stocks_on_the_move.reconcile import read_account, read_listings, unsettled_orders
 from stocks_on_the_move.reconcile import report as report_account
 from stocks_on_the_move.reporting import (
@@ -410,6 +412,10 @@ def resize_positions(
     back this run's buys (ADR-042). With a cause in it an increase that
     every other rule let through is not sent and reads ``SKIP:reconcile``;
     a decrease goes, as it does in a bear regime.
+
+    What an increase may cost is the cash and what the units of a liquid
+    fund would bring, which are sold for it once every test is passed
+    (ADR-056).
     """
     pf = ctx.portfolio
     s = ctx.settings
@@ -471,7 +477,7 @@ def resize_positions(
         fill = trade(ctx, intent)  # the quantity moves by what filled, or not at all (ADR-017, ADR-019)
         rows[intent.symbol]["action"] = outcome_for(ctx, intent, fill)
 
-    if not bull or pf.cash <= 0:
+    if not bull or (pf.cash <= 0 and spendable(ctx) <= 0):
         for intent in buys:
             rows[intent.symbol]["action"] = "SKIP:bear" if not bull else "SKIP:no_cash"
         ctx.artifacts.write_table("sizing", SIZING_COLUMNS, rows.values())
@@ -491,7 +497,7 @@ def resize_positions(
             continue
         price = prices.get(intent.symbol, 0.0)
         need = gross_cost_for_buy(ctx.settings, price, intent.quantity)
-        if need > pf.cash + 1e-6:
+        if need > pf.cash + 1e-6 and need > spendable(ctx) + 1e-6:
             rows[intent.symbol]["action"] = "SKIP:no_cash"
             continue
         if intent.symbol in exit_wanted:  # the run does not add to what it tried to close (ADR-047)
@@ -510,7 +516,7 @@ def resize_positions(
         if held_back:  # every rule of the strategy's let it through: the comparison holds it back (ADR-042)
             rows[intent.symbol]["action"] = "SKIP:reconcile"
             continue
-        fill = trade(ctx, intent)
+        _, fill = buy(ctx, intent)
         rows[intent.symbol]["action"] = outcome_for(ctx, intent, fill)
     ctx.artifacts.write_table("sizing", SIZING_COLUMNS, rows.values())
 
@@ -608,7 +614,10 @@ def _trim_left_alone(ctx: RunContext, sym: str, *, earlier_orders: int, tried: C
 
 # ── 3.5 ▸ kill switch, 8 ▸ cash for withdrawals ──────────────────────────
 def liquidate_all(ctx: RunContext) -> None:
-    """KILL SWITCH: sell every position in the portfolio, but for one that may be the owner's (ADR-053)."""
+    """KILL SWITCH: sell every position in the portfolio, but for one that may be the owner's (ADR-053).
+
+    Then the units of a liquid fund, if an order in it may go out (ADR-056).
+    """
     pf = ctx.portfolio
     logger.warning("KILL SWITCH activated – liquidating all %d positions", len(pf.positions))
     for sym, qty in list(pf.positions.items()):
@@ -616,11 +625,16 @@ def liquidate_all(ctx: RunContext) -> None:
     unsold = [f"{sym} x{qty}" for sym, qty in pf.positions.items()]  # nothing sent or nothing filled: it stays
     if unsold:
         logger.warning("KILL SWITCH could not sell %d position(s), still held: %s", len(unsold), ", ".join(unsold))
+    sell_all(ctx, "kill_switch")
     logger.warning("KILL SWITCH complete – %d position(s) remain, cash: %.2f", len(pf.positions), pf.cash)
 
 
 def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
-    """If cash < 0 (withdrawal > cash), sell worst-ranked holdings to cover.
+    """If cash < 0 (withdrawal > cash), sell units of a liquid fund and then the worst-ranked holdings to cover.
+
+    What the units did not bring, by a confirmed fill, the holdings do. With
+    an order in a fund that has no verdict nothing is sold on top of it, and
+    the run says what it is short of (ADR-056).
 
     A holding with no place goes first. One kept outside the most-traded
     names goes at the percentile it was judged at, before a ranked one that
@@ -634,6 +648,14 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     """
     pf = ctx.portfolio
     if pf.cash >= 0:
+        return
+    raise_cash(ctx, -pf.cash + 1e-6, "withdrawal", any_bid=True)
+    if pf.cash < 0 and unsettled(ctx, in_a_fund=True):
+        logger.warning(
+            "Short by %.2f for a withdrawal, and an order in a liquid fund has no verdict: no stock is sold on top "
+            "of it. Kite's order book says what became of it",
+            -pf.cash,
+        )
         return
     need = -pf.cash + 1e-6
 
@@ -687,13 +709,17 @@ def buy_candidates(
     this run's buys (ADR-042). With a cause in it no order is sent: a candidate
     that every other rule let through reads ``SKIP:reconcile``. Nothing is
     bought, so each is judged against the cash and the positions the run has.
+
+    The cash is what there is and what the units of a liquid fund would
+    bring. They are sold for one purchase at a time, once it has passed every
+    test, and it is then cut to what is confirmed (ADR-056).
     """
     s = ctx.settings
     pf = ctx.portfolio
     params = strategy_params(ctx)
     total = len(ranks)
     candidates: list[dict[str, Any]] = []
-    if bull and pf.cash > 0:
+    if bull and (pf.cash > 0 or spendable(ctx) > 0):
         for idx, r in enumerate(ranks):
             pct_rank = (idx + 1) / total
             row: dict[str, Any] = {"rank": idx + 1, "symbol": r.symbol, "pct_rank": pct_rank}
@@ -727,11 +753,10 @@ def buy_candidates(
                 row["decision"] = "SKIP:below_min_shares"
                 continue
             cost_needed = gross_cost_for_buy(s, r.close, qty)
-            if cost_needed > pf.cash + 1e-6:
+            affordable_qty = qty
+            if cost_needed > pf.cash + 1e-6 and cost_needed > (money := spendable(ctx)) + 1e-6:
                 # buy as much as possible
-                affordable_qty = int(math.floor(pf.cash / (r.close * (1.0 + rate(s, "BUY") + s.slippage_pct))))
-            else:
-                affordable_qty = qty
+                affordable_qty = int(math.floor(money / (r.close * (1.0 + rate(s, "BUY") + s.slippage_pct))))
             row.update(qty=affordable_qty, target_qty=qty, est_cost=gross_cost_for_buy(s, r.close, affordable_qty))
             if affordable_qty < params.min_shares:
                 row["decision"] = "SKIP:no_cash"
@@ -744,7 +769,9 @@ def buy_candidates(
                 row["decision"] = "SKIP:reconcile"
                 continue
             intent = TradeIntent(r.symbol, "BUY", affordable_qty, "new_position", r.close)
-            fill = trade(ctx, intent)  # the position is what filled, not what was asked (ADR-019)
+            intent, fill = buy(ctx, intent, target=qty)  # the position is what filled, not what was asked (ADR-019)
+            if intent.quantity != affordable_qty:  # cut to what a sale of units brought (ADR-056)
+                row.update(qty=intent.quantity, est_cost=gross_cost_for_buy(s, r.close, intent.quantity))
             row["decision"] = outcome_for(ctx, intent, fill)
             if filled_qty(fill):
                 account_equity = pf.cash + live_value(ctx, last_close=True)  # update for subsequent picks
@@ -834,6 +861,7 @@ def _run(ctx: RunContext) -> None:
         # reads none on this path and goes by trading symbol alone, and no cause it finds holds back a sale
         ctx.ownership = ownership_of(ctx, account, None)
         report_account(ctx, account, None)
+        ctx.parking = start_parking(ctx, account)
         liquidate_all(ctx)
         _write_snapshot(ctx)
         logger.warning("KILL SWITCH run finished. Final cash: %.2f", pf.cash)
@@ -853,6 +881,8 @@ def _run(ctx: RunContext) -> None:
     # What it returns holds back this run's buys and top-ups, and nothing else: every cause is settled here,
     # before the run trades
     held_back = report_account(ctx, account, listings)
+    # and whether an order in a liquid fund may go out, by the same reads (ADR-056)
+    ctx.parking = start_parking(ctx, account)
     if not symbols:
         logger.error("Empty universe – aborting run to avoid accidental actions")
         _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)
@@ -890,6 +920,8 @@ def _run(ctx: RunContext) -> None:
 
     # 7) Exits (with guard against empty ranks inside prune_portfolio)
     prune_portfolio(ctx, ranks)
+    if s.park_cash_in == "sell":  # and the units of a liquid fund, all of them, when asked to (ADR-056)
+        sell_all(ctx, "sell")
 
     # 8) If withdrawals exceed available cash, raise cash by selling worst holdings
     raise_cash_if_needed(ctx, ranks)

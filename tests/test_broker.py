@@ -833,12 +833,14 @@ def test_a_read_answered_with_the_words_is_tried_again_as_before(answer):
 # ── KiteBroker: the account's holdings and funds (ADR-042) ───────────────
 
 
-def test_holdings_keep_five_fields_of_a_row_and_nothing_else():
+def test_holdings_keep_six_fields_of_a_row_and_nothing_else():
     b, _ = broker(FakeKite())
     held = b.holdings()
     assert held == [
         Holding("TCS", "NSE", "INE000000011", quantity=10, t1_quantity=2),
-        Holding("IDEA", "BSE", "INE000000029", quantity=500, t1_quantity=0),  # upper-cased, under the row's exchange
+        Holding(
+            "IDEA", "BSE", "INE000000029", quantity=500, t1_quantity=0, collateral_quantity=None
+        ),  # upper-cased, under the row's exchange
     ]
     assert [h.owned for h in held] == [12, 500]  # settled and not yet settled, together
     assert {f.name for f in dataclass_fields(Holding)} == {
@@ -847,6 +849,7 @@ def test_holdings_keep_five_fields_of_a_row_and_nothing_else():
         "isin",
         "quantity",
         "t1_quantity",
+        "collateral_quantity",
     }  # no price, no average, no profit: none of it is the strategy's to read
 
 
@@ -854,7 +857,7 @@ def test_a_holdings_row_tolerates_missing_fields_and_only_an_empty_list_is_an_em
     kite = FakeKite()
     kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": None}, {"isin": " ine000000037 ", "t1_quantity": "4"}]
     b, _ = broker(kite)
-    assert b.holdings() == [Holding("TCS", "", "", 0, 0), Holding("", "", "INE000000037", 0, 4)]
+    assert b.holdings() == [Holding("TCS", "", "", 0, 0, None), Holding("", "", "INE000000037", 0, 4, None)]
     kite.holding_rows = []
     assert b.holdings() == []
 
@@ -908,7 +911,7 @@ def test_a_whole_quantity_is_read_exactly_whatever_its_form(good, shares):
     kite = FakeKite()
     kite.holding_rows = [{"tradingsymbol": "TCS", "quantity": good, "t1_quantity": good}]
     b, _ = broker(kite)
-    assert b.holdings() == [Holding("TCS", "", "", shares, shares)]
+    assert b.holdings() == [Holding("TCS", "", "", shares, shares, None)]
 
 
 @pytest.mark.parametrize("field", ["tradingsymbol", "exchange", "isin"])

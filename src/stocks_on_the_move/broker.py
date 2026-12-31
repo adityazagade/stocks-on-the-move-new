@@ -127,8 +127,11 @@ class Holding:
     has not; ``owned`` is their sum, which is a reading of Kite's fields that
     the check of ADR-054 is there to test. ``exchange`` is the one the broker
     reports the row under, which need not be the one the shares were bought
-    on, so the ``isin`` is what says which security it is. These five fields
-    are all the strategy ever reads of a row.
+    on, so the ``isin`` is what says which security it is.
+    ``collateral_quantity`` is what is pledged, ``None`` where Kite did not
+    say: no unit of a liquid fund is sold beside a pledge (ADR-056), and
+    nothing else asks. These six fields are all the strategy ever reads of
+    a row.
     """
 
     tradingsymbol: str
@@ -136,6 +139,7 @@ class Holding:
     isin: str
     quantity: int
     t1_quantity: int
+    collateral_quantity: int | None = 0
 
     @property
     def owned(self) -> int:
@@ -371,7 +375,18 @@ def _holding_from(row: Mapping[str, Any]) -> Holding:
         isin=_name(row.get("isin")),
         quantity=_shares(row.get("quantity")),
         t1_quantity=_shares(row.get("t1_quantity")),
+        collateral_quantity=_pledged(row.get("collateral_quantity")),
     )
+
+
+def _pledged(value: Any) -> int | None:
+    """The pledged quantity, or ``None`` where the row does not say one that can be read: that fails no other read."""
+    if value is None or value == "":
+        return None
+    try:
+        return _shares(value)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
 
 
 def _figure(value: Any) -> float | None:
