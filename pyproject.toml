@@ -9,7 +9,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "kiteconnect>=5.0.1,<6",
+    "kiteconnect>=5.1.0,<6",
     "numpy>=2.0,<3",
     # pandas 3.x changes copy-on-write and string-dtype defaults; stay on 2.x
     # until the strategy math has been re-validated against it.

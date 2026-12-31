@@ -112,6 +112,7 @@ class FakeKite:
     ORDER_TYPE_LIMIT = "LIMIT"
     ORDER_TYPE_MARKET = "MARKET"
     VALIDITY_DAY = "DAY"
+    MARKET_PROTECTION_AUTO = -1
 
     def __init__(self, *, rate_limit_first: int = 0):
         self.remaining_429 = rate_limit_first
@@ -597,6 +598,8 @@ def test_place_order_speaks_kite_vocabulary_only_in_the_adapter():
         "quantity": 10,
         "product": "CNC",
         "order_type": "MARKET",
+        "validity": "DAY",
+        "market_protection": -1,
     }
     b.place_order(Order("IDEA-BE", "SELL", 5, "LIMIT", limit_price=9.9))
     assert kite.calls[-1][1] == {
@@ -1147,9 +1150,11 @@ class AnsweringSession:
     def __init__(self, status: int, body: bytes, content_type: str = "application/json"):
         self.answer = Answer(status, body, content_type)
         self.requests = 0
+        self.sent: list[tuple[str, str, dict[str, Any]]] = []  # the method, the address and the form of each
 
     def request(self, method, url, **kwargs):
         self.requests += 1
+        self.sent.append((method, url, dict(kwargs.get("data") or {})))
         return self.answer
 
 
@@ -1158,6 +1163,32 @@ def installed_client(status: int, body: bytes, content_type: str = "application/
     kite = KiteConnect(api_key="test-key")
     kite.reqsession = AnsweringSession(status, body, content_type)  # ty: ignore[invalid-assignment]
     return KiteBroker(kite, min_interval=0.0, historical_interval=0.0, quote_interval=0.0, max_retries=2)
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+@pytest.mark.parametrize(
+    ("symbol", "kind", "limit", "its_own"),
+    [
+        ("TCS", "MARKET", None, {"market_protection": -1}),  # without it Zerodha rejects the order (ADR-057)
+        ("IDEA-BE", "LIMIT", 9.9, {"price": 9.9}),  # and no protection: the limit is one
+    ],
+)
+def test_what_the_installed_client_sends_for_an_order(side, symbol, kind, limit, its_own):
+    b = installed_client(200, b'{"data": {"order_id": "261231000001"}}')
+    assert b.place_order(Order(symbol, side, 10, kind, limit_price=limit)) == "261231000001"
+    [(method, url, form)] = b._kite.reqsession.sent
+    assert (method, url) == ("POST", "https://api.kite.trade/orders/regular")
+    assert form == {
+        "variety": "regular",
+        "exchange": "NSE",
+        "tradingsymbol": symbol,
+        "transaction_type": side,
+        "quantity": 10,
+        "product": "CNC",
+        "order_type": kind,
+        "validity": "DAY",
+        **its_own,
+    }
 
 
 @pytest.mark.parametrize("status", [200, 429])

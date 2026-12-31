@@ -1140,7 +1140,7 @@ ui = [
 
 [package.metadata]
 requires-dist = [
-    { name = "kiteconnect", specifier = ">=5.0.1,<6" },
+    { name = "kiteconnect", specifier = ">=5.1.0,<6" },
     { name = "numpy", specifier = ">=2.0,<3" },
     { name = "pandas", specifier = ">=2.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.15,<3" },

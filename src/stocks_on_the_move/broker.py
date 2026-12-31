@@ -592,6 +592,13 @@ class KiteBroker:
         ]
 
     def place_order(self, order: Order) -> str:
+        """Send a regular CNC order for the day, and return the broker's id for it.
+
+        Zerodha rejects a MARKET order through the API that names no market
+        protection, so every one asks for the broker's own figure, -1: it
+        trades within a range around the last price, and what cannot stays
+        open as a LIMIT order at the end of the range (ADR-057).
+        """
         k = self._kite
         kwargs: dict[str, Any] = {
             "variety": k.VARIETY_REGULAR,
@@ -601,10 +608,12 @@ class KiteBroker:
             "quantity": order.quantity,
             "product": k.PRODUCT_CNC,
             "order_type": k.ORDER_TYPE_LIMIT if order.order_type == "LIMIT" else k.ORDER_TYPE_MARKET,
+            "validity": k.VALIDITY_DAY,
         }
         if order.order_type == "LIMIT":
             kwargs["price"] = order.limit_price
-            kwargs["validity"] = k.VALIDITY_DAY
+        else:
+            kwargs["market_protection"] = k.MARKET_PROTECTION_AUTO
         # never a second attempt on a lost connection: the first may have reached the exchange (ADR-036)
         return str(self.call("other", k.place_order, read=False, **kwargs))
 

@@ -168,10 +168,12 @@ A wider one, 3% say, would let an exit follow a fast fall.
 
 ## Implementation Status
 
-Accepted on 2026-12-31. The owner left it to the reviewer: "Once codex
-approves, mark it accepted. Then go ahead and implement it." The reviewer,
-after one round of corrections: "I accept ADR-057 as revised on 31 December
-2026, with ADR-049's existing exception for HTTP 429 retries unchanged."
+Accepted on 2026-12-31 on the reviewer's word, after one round of
+corrections: "I accept ADR-057 as revised on 31 December 2026, with
+ADR-049's existing exception for HTTP 429 retries unchanged." The owner had
+left an acceptance to the reviewer in words meant for ADR-056. Told that
+they had been taken for this one, the owner wrote: "Okay, but let's work on
+ADR-057 first."
 
 ## Notes
 
