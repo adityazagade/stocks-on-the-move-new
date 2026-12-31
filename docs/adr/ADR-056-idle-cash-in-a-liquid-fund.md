@@ -1,6 +1,6 @@
 # ADR-056: Idle cash in a liquid fund
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-31
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -380,6 +380,60 @@ by the same codex agent. Address the feedbacks. Once codex approves, mark it
 accepted. Then go ahead and implement it." The reviewer, after four rounds:
 "I accept ADR-056 as committed at `38604b5` on 31 December 2026, with
 parking off by default and the live checks retained as written."
+
+**Implemented on 2026-12-31**, in the steps of the plan, and off by default.
+`funds.py` has the table and `parking.py` every order in a fund.
+
+The reviewer read the whole at `1896c3c` and asked for corrections, made in
+`a498a2f`, then for two more, made in `16db1ff`: "Both blockers are resolved."
+It approved the code there. The readings the code goes by, all agreed with
+it:
+
+- One direction a day (point 9) holds across the funds: a sale of one parks
+  nothing in another that day.
+- Point 7 covers an earlier live run of the day, whatever this run is set
+  to. An earlier table of orders that cannot be read counts as an open one.
+- A fill of units is booked only when it can be one: a whole number, and no
+  more than was asked. Any other is an order without a verdict.
+- The purchase of units keeps `SLIPPAGE_PCT` in its expected cost, as a
+  stock's does.
+- `CLAUDE.md` needs no line for the pledge and the second read of the
+  balance, as long as only their verdicts are written down.
+
+**What holds with parking off too**, for the runs that come first:
+
+- An answer on an order that has a quantity or an average nobody can read
+  no longer ends the run. The quantity is not known and its cell in
+  `orders.csv` stays blank, which is ADR-042's rule, and the price the order
+  was made at stands in for the average, which is ADR-019's.
+- `next_portfolio.csv` is replaced whole or not at all.
+- With a withdrawal to raise, a second live run of a day sells no stock when
+  the orders of the first cannot be read.
+
+**The validation.** The suite of 2,895 tests passes on Python 3.13 and 3.12,
+with the hooks, and notices 109 wrong versions of the new code. The test of
+step 5 is `test_parking_diary.py`, sixteen weeks of one account. With the
+setting off no golden file moved, and thirteen kinds of live, paper and plan
+runs over the fake broker make the same calls and write the same files as
+before. Two replays do too, but for the two lines of `params.json`:
+
+| Replay | Run dates | Trades | Ranking rows |
+| --- | --- | --- | --- |
+| NSE's files, 2016-01-06 to 2026-12-23 | 573 | 1,841 | 359,904 |
+| Kite's candles, 2025-12-24 to 2026-12-23 | 53 | 76 | 51,005 |
+
+The reviewer agreed to this status once both had matched. The first ran on
+the code before the last correction, which is in two functions no replay
+calls.
+
+**Still by hand, once the owner turns it on**, and no condition of the
+status: the four checks at the end of the plan. And one more, at the first
+live comparison: that the row of the units has a `collateral_quantity`.
+Kite's documents show it in their examples and do not promise it. Where it
+is absent the run reads `pledged` and trades no units.
+
+**Left for an ADR of its own:** a stock's fill that cannot be one, two and a
+half shares or more than was asked, is booked as ADR-019 always did.
 
 ## References
 
