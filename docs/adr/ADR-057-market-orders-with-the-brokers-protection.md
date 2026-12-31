@@ -1,6 +1,6 @@
 # ADR-057: Market orders with the broker's protection
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2026-12-31
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -174,6 +174,15 @@ ADR-049's existing exception for HTTP 429 retries unchanged." The owner had
 left an acceptance to the reviewer in words meant for ADR-056. Told that
 they had been taken for this one, the owner wrote: "Okay, but let's work on
 ADR-057 first."
+
+**Implemented on 2026-12-31.** `KiteBroker.place_order` sends -1 and DAY on
+a MARKET order, and the bound is raised; the lock file keeps 5.2.1. The
+tests read the form the installed client would post, for both sides of both
+kinds of order, and notice eight wrong versions of the new lines. The suite
+of 2,543 tests passes on Python 3.13 and 3.12, with the hooks. The reviewer
+approved the code, and corrected one sentence of `ONBOARDING.md`.
+
+Still to be done by hand, at the first live run: step 2 of the plan.
 
 ## Notes
 

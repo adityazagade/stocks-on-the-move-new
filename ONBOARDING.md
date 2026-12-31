@@ -591,12 +591,15 @@ The ledger is the model of the account, not a broker statement.
 
 **Order type depends on the NSE series.** Plain `EQ` names use market orders
 priced from a batched `ltp()`. Each goes out with Zerodha's own market
-protection, `market_protection=-1`, without which Zerodha rejects it: the
-order trades within 0.5% to 2% of the last price, by the share's price, and
-what cannot stays open as a limit order until the run cancels it (ADR-057).
-Series in `NO_MARKET_SERIES` (`BE`, `BZ`, `BT`, ...) trade in a
-no-market-order segment, so they get limit orders at the best bid or ask
-from a `quote()` depth call. `series_of` and `base_symbol` do the
+protection, `market_protection=-1`, without which Zerodha rejects it
+(ADR-057). Zerodha measures the range, 0.5% to 2% by the share's price, from
+its own price when it places the order. What does not fill stays open as a
+limit order. The run asks for it to be cancelled after
+`FILL_TIMEOUT_SECONDS` and checks the result; an order without a final
+status is to be looked up in Kite's order book. Series in `NO_MARKET_SERIES`
+(`BE`, `BZ`, `BT`, ...) trade in a no-market-order segment, so they get
+limit orders at the best bid or ask from a `quote()` depth call. `series_of`
+and `base_symbol` do the
 parsing; both are unit tested. A limit BUY is not sent when the ask sits more
 than `MAX_ENTRY_SLIPPAGE_PCT` above the last price or the book is empty; a
 SELL is never held back for its price, because an exit that does not go out
