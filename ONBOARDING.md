@@ -24,7 +24,10 @@ A weekly momentum-rotation strategy for NSE equities, after Andreas Clenow's
    (ADR-043, ADR-055),
 5. if bullish and there is cash, buys down the top 20% of the ranking
    (`CUT_OFF_PCT`) until it runs out of cash or slots, and buys nothing that
-   is below its own trailing stop (ADR-046).
+   is below its own trailing stop (ADR-046),
+6. if asked to, puts the cash that is left in a liquid fund, whose units a
+   later run sells when it needs the money (`PARK_CASH_IN`, off by default,
+   ADR-056).
 
 Orders go through Zerodha Kite Connect. State lives in six files at the root
 of `runs/` (`RUNS_DIR`): four CSVs and two JSON files, outside version control
@@ -41,6 +44,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `params.py` | `StrategyParams`: the code's constants and the operator's knobs in one frozen value |
 | `execution.py` | prices, order placement, the wait for a fill, booking |
 | `charges.py` | the broker's charge schedule and what a trade does to cash under `CHARGE_MODEL` (ADR-040) |
+| `funds.py`, `parking.py` | the liquid funds idle cash may go into, and every order in one: the sale for a purchase, for a withdrawal or of all, and the purchase at the end of a run (ADR-056) |
 | `universe.py` | the symbols the strategy may hold, and the price bands that say which may be opened (ADR-034) |
 | `ledger.py` | the portfolio snapshot, the two ledgers and the state file |
 | `reconcile.py` | the ledger set against the broker's holdings and funds, before the run decides (ADR-042) |
@@ -214,17 +218,18 @@ behind each step.
 | 2 | Load state | `outside.needed`, `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Before anything else, a live run and a plan of one read the record of outside holdings, and end here if there was one and it cannot be relied on (ADR-053). Cash is reconstructed from ledgers, never stored |
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
 | 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR, and the comparison's entry in `run.json` then has the status `failed` and names the read. It never stops the run, which goes on and can still end well (ADR-042) |
-| 3.5 | Kill switch | `liquidate_all` | Tries to sell every holding of the ledger, writes `OUT_FILE` with what remains, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and no cause holds a sale back (ADR-042). A holding that is on the record of outside holdings, or cannot be told from what is, is not sold and stays in `OUT_FILE`; NSE's list is read for that alone, where the broker's rows leave a holding without an ISIN (ADR-053) |
+| 3.5 | Kill switch | `liquidate_all` | Tries to sell every holding of the ledger, writes `OUT_FILE` with what remains, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and no cause holds a sale back (ADR-042). Units of a liquid fund go last (ADR-056). A holding that is on the record of outside holdings, or cannot be told from what is, is not sold and stays in `OUT_FILE`; NSE's list is read for that alone, where the broker's rows leave a holding without an ISIN (ADR-053) |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
 | 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up. The comparison holds back no sale (ADR-042; section 4); whose the holding is gets asked of every order all the same (ADR-053). What is on record as the owner's own is counted apart and is no difference (ADR-053) |
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
-| 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. What sells a holding is below, under "Exit rules". A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044) |
-| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
-| 9 | Resize | `resize_positions`, `size` | Off by default: with `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes a rebalance (ADR-043, ADR-055). Above 0, when `strategy_state.json` records none or one that many days ago or more. It saves the date first, and makes none it cannot save (ADR-053). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). Nor is a ranked one beyond `CUT_OFF_PCT`, which the run keeps and would not buy: `SKIP:beyond_cutoff` (ADR-045). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042) |
+| 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. What sells a holding is below, under "Exit rules". A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044). With `PARK_CASH_IN=sell` every unit of a liquid fund is sold after them, `sell_all` (ADR-056) |
+| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Units of a liquid fund first (ADR-056), then the worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
+| 9 | Resize | `resize_positions`, `size` | Off by default: with `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes a rebalance (ADR-043, ADR-055). Above 0, when `strategy_state.json` records none or one that many days ago or more. It saves the date first, and makes none it cannot save (ADR-053). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). Nor is a ranked one beyond `CUT_OFF_PCT`, which the run keeps and would not buy: `SKIP:beyond_cutoff` (ADR-045). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042). An increase the cash does not cover is paid with units of a liquid fund, whole or not at all (ADR-056) |
 | 9.5 | Trim | `trim_positions` | On every run that gets here, unless `TRIM_ABOVE_WEIGHT` is 0 or 1. A holding worth more than that fraction of equity, 0.15 by default (ADR-055), is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
-| 11 | Buys | `buy_candidates`, `size`, `trade` | Bull regime and cash > 0 only. Nothing beyond `CUT_OFF_PCT` of the ranking is bought: `SKIP:beyond_cutoff`, which a holding kept there reads too (ADR-045). Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034), and neither is any BUY at a price below the name's trailing stop: `SKIP:below_stop` (ADR-046). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042) |
+| 11 | Buys | `buy_candidates`, `size`, `trade` | Bull regime and cash > 0 only. Nothing beyond `CUT_OFF_PCT` of the ranking is bought: `SKIP:beyond_cutoff`, which a holding kept there reads too (ADR-045). Every order waits for the broker's verdict (`await_fill`, ADR-019) and books what filled. A limit BUY whose ask is over `MAX_ENTRY_SLIPPAGE_PCT` above the last, or into an empty book, is not sent (ADR-034), and neither is any BUY at a price below the name's trailing stop: `SKIP:below_stop` (ADR-046). A name sold this run is passed over, `SKIP:sold_this_run`, and so is one an earlier run of the day sold, read from the ledger's rows of that date: `SKIP:sold_today` (ADR-048). A candidate every other rule let through reads `SKIP:reconcile` when the comparison holds back the buys (ADR-042). Units of a liquid fund count as cash here and are sold for one purchase at a time; one whose money the account does not show reads `SKIP:not_credited`, and so does every one after it (ADR-056) |
+| 11.5 | Park | `parking.park_cash` | Only with `PARK_CASH_IN` naming a fund: what is left buys its units, in any regime. `OUT_FILE` is written before that order and again in step 12. `parking.csv` says what was bought or why not (ADR-056; section 4) |
 | 12 | Snapshot | `write_portfolio` | Writes `OUT_FILE`; the human promotes it to `PORTFOLIO_FILE`. A plan logs what it would hold instead |
 
 ### Filters and scoring (step 6)
@@ -778,6 +783,45 @@ did before there was a comparison.
 with the default (ADR-051, ADR-054) and is not a setting. `RECONCILE=off` is
 the one setting under which nothing is followed.
 
+**Units of a liquid fund are cash that earns, and no position** (ADR-056).
+A row of `current_portfolio.csv` whose symbol is in the table of `funds.py`
+goes to `ctx.portfolio.units`, whatever the settings say. So:
+
+- **Every figure of the account counts them, and no stock rule sees them.**
+  `ctx.portfolio.held` is positions and units together: the portfolio
+  files, the equity, the comparison with the broker and the question of
+  whose a holding is read that. The ranking, the exits, the sizes, the
+  trim, the stop and `MAX_POSITIONS` read `positions`. A new reader of the
+  portfolio has to choose one of the two.
+- **`parking.py` alone trades them.** `execution.sendable` refuses a fund's
+  symbol to anyone else (`liquid_fund`), for a fund's order is always a
+  LIMIT order at the best ask or bid, and never goes by the last price.
+- **No order in a fund goes out on a doubt.** `parking.start` looks once,
+  after the comparison. The units must be the broker's quantity, nobody
+  else's and unpledged, and no earlier run of the day may have an order that
+  filled or may have. The doubt it finds is a WARNING and stands under
+  `parked` in `run.json`. From then on an order of the run's own without a
+  verdict stops every further one.
+- **After a sale of units a stock is bought only with money the account
+  shows.** A live run sells the fewest units that cover a purchase, once
+  every other test has let it through. It then reads the account's funds
+  until `live_balance` shows the money, for as long as it waits for a fill,
+  and prices and tests the stock again. Where the money does not show it
+  buys nothing more in that run. A plan and a paper run take the money as
+  there at once.
+- **Units are bought and sold on different days.** A day with a sale parks
+  nothing: what is left over waits for the next run.
+- **The fund must be the strategy's alone.** One you hold yourself in the
+  same account is on the record of outside holdings, and the run then buys
+  none of it (`SKIP:outside_portfolio`). Name another of the table.
+
+To turn it on, put `PARK_CASH_IN=<symbol>` in `.env` and make a plan first:
+`parking.csv` in its directory has the order it would send. To stop buying,
+set `none`: the units stay, and go for later purchases. To be rid of them set
+`sell`, and leave it there until a snapshot without them is promoted, since
+under `none` what is left would again be sold for purchases. Take no fund out
+of the table: a portfolio may still have it.
+
 **Configuration is one validated object.** `settings.Settings` (ADR-007) holds
 every environment knob with its type, default and, where a wrong value is
 dangerous, its range. `main()` loads it once with `Settings.from_env()` and
@@ -788,10 +832,10 @@ what a run would see. Tests build one with `Settings.from_values(...)`; see
 `tests/conftest.py`.
 
 **No module-level mutable state.** Everything a run mutates lives on the
-`RunContext` (ADR-008): `ctx.portfolio` holds positions, cash and the names
-sold this run; `ctx.tokens` the instrument tokens. `run(ctx)` can be called
-as often as you like with fresh contexts, which is how the pipeline tests
-work.
+`RunContext` (ADR-008): `ctx.portfolio` holds positions, the units of a
+liquid fund, cash and the names sold this run; `ctx.tokens` the instrument
+tokens. `run(ctx)` can be called as often as you like with fresh contexts,
+which is how the pipeline tests work.
 
 **The store of NSE's files belongs to the backtest, and knows nothing of a
 later day** (ADR-039). Four things hold it together:
@@ -824,7 +868,7 @@ later day** (ADR-039). Four things hold it together:
 
 | File | Written by | Read by | Notes |
 | --- | --- | --- | --- |
-| `runs/current_portfolio.csv` | you | step 2 | `SYMBOL,QUANTITY`, no header |
+| `runs/current_portfolio.csv` | you | step 2 | `SYMBOL,QUANTITY`, no header. The units of a liquid fund are a row like any other (ADR-056) |
 | `runs/next_portfolio.csv` | step 12 | you | Copy over `current_portfolio.csv`, by hand or from the console's Promote page (ADR-031); it already holds the fills the broker confirmed (ADR-019) |
 | `runs/cash_ledger.csv` | you, or `ENV_CASHFLOW` | step 2 | `date,amount,note` |
 | `runs/trades_ledger.csv` | every confirmed fill | step 2 | Append-only; filled quantity and the broker's average price (ADR-019) |
@@ -834,7 +878,7 @@ later day** (ADR-039). Four things hold it together:
 | `.cache_candles/checked-<date>.txt` | `CandleStore`, after each file it has checked against Kite | `CandleStore`, on the same IST date | One token a line: the files already checked that date, served without a request (ADR-037); git-ignored, safe to delete, which makes the next run download again |
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |
 | `.cache_candles/price-bands.csv` | `NsePriceBands`, on every successful fetch, plan runs included | `NsePriceBands`, when NSE is unreachable | The last-good price-band list, dated with the file's own date on its first line (ADR-034); git-ignored, safe to delete |
-| `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019), `reconcile.csv` where the run compares (ADR-042) and `trims.csv` where it trims (ADR-043); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
+| `runs/<date>/<time>-<mode>/` | every step, as it completes | you | Eleven files per run (ADR-006; `orders.csv` since ADR-019), `reconcile.csv` where the run compares (ADR-042), `trims.csv` where it trims (ADR-043) and `parking.csv` where it trades a liquid fund or says why not (ADR-056); git-ignored; `runs/latest` is a symlink to the newest. A `-plan` run writes this and nothing else (ADR-022) |
 | `runs/backtests/<from>_<to>-<label>/` | `backtest run` | you, `backtest compare`, the console's Research page | One directory per replay (ADR-023, ADR-038): `equity.csv`, `equity_daily.csv`, `weekly.csv`, `trades.csv`, `refusals.csv`, `params.json`, `summary.json`, and a `state/` folder the replay carries its positions in. A replay of a store adds `events.csv`, what a holding received or was left with at a corporate action, and `closures.csv`, the holdings written down and written off (ADR-039). A `--weekdays` run adds one more directory, under the plain label, with the combined `summary.json` alone. Git-ignored with the rest of `runs/`, safe to delete |
 | `.cache_nse/prices/`, `.cache_nse/bundles/` | `nse_history fetch` | `nse_history build` | NSE's daily price files and PR bundles, each zip kept whole as the archive served it (ADR-039). Beside them `fetch_log.csv`, what the archive answered for each file, and `symbol-changes.csv`, NSE's list of renames. `NSE_FILES_DIR`; git-ignored, about 2 GB, safe to delete at the price of fetching again |
 | `.cache_nse/store/` | `nse_history build` | `backtest run --source nse` | The store (ADR-039): `coverage.csv`, the calendar; `index.csv`, the NIFTY 50 as NSE printed it; `companies.csv`, `links.csv` and `factors.csv`; `candles/`, one unadjusted file a company; what a build leaves for the owner to read, `link-notes.csv`, `record-notes.csv` and `records-waiting.csv`; and `manifest.json`, whose digest a summary names. Written whole and then renamed, so it is one build's files. A build that refuses leaves `coverage-refused.csv` beside it. Git-ignored; edit no file in it |
@@ -1274,7 +1318,9 @@ boundary, the vendored files' digests, and every page against a fixture
 tree assembled from the golden tables; `tests/test_outside.py`,
 `tests/test_outside_run.py` and `tests/test_confirm_outside.py` the record of
 outside holdings, what a run does with it and the command that writes it
-(ADR-053). To test a strategy function, take the `ctx` fixture
+(ADR-053); `tests/test_parking_*.py` the liquid funds (ADR-056), over
+`parking_kit.Bank`, an account that moves with the orders, and in
+`test_parking_diary.py` sixteen weeks of it. To test a strategy function, take the `ctx` fixture
 (a `RunContext` over `fakes.FakeBroker` with the clock frozen on a Wednesday,
 the three sizes of before ADR-055 and no rebalance on record, so one is due;
 `make_context(shipped=True)` has the defaults), add instruments with `broker.add_equity(...)` and
@@ -1349,6 +1395,7 @@ ADR-019's broker-confirmed fills.
 - **MA** Simple moving average: the mean of the last N closes (ADR-024; EMAs until then).
 - **Resize cadence** `RESIZE_AFTER_DAYS` or more days since `last_resize_date` in `runs/strategy_state.json`; 0, the default, is off (ADR-043, ADR-055).
 - **Trim** Selling a holding above `TRIM_ABOVE_WEIGHT` of equity, 0.15 by default, down to `MAX_WEIGHT` of it, on any run (ADR-043, ADR-055).
+- **Units** Shares of a liquid fund the strategy keeps idle cash in; cash that earns, and no position (ADR-056).
 - **LTP** Last traded price, from Kite's batched `ltp()` endpoint.
 - **Series** The NSE suffix on a tradingsymbol (`-BE`, `-BZ`). `EQ` is the normal rolling-settlement series and has no suffix.
 - **tradingsymbol / instrument_token** Kite's human-readable name and numeric id for an instrument. Candles are keyed by token, orders by tradingsymbol.
