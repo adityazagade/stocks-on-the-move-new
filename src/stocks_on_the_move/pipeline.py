@@ -60,7 +60,7 @@ from stocks_on_the_move.outside import beside_the_command
 from stocks_on_the_move.outside import needed as needed_record
 from stocks_on_the_move.ownership import ownership_of
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.parking import buy, park_cash, raise_cash, sell_all, spendable, unsettled
+from stocks_on_the_move.parking import buy, order_open, park_cash, raise_cash, sell_all, spendable
 from stocks_on_the_move.parking import record as record_parking
 from stocks_on_the_move.parking import start as start_parking
 from stocks_on_the_move.reconcile import read_account, read_listings, unsettled_orders
@@ -635,8 +635,9 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     """If cash < 0 (withdrawal > cash), sell units of a liquid fund and then the worst-ranked holdings to cover.
 
     What the units did not bring, by a confirmed fill, the holdings do. With
-    an order in a fund that has no verdict nothing is sold on top of it, and
-    the run says what it is short of (ADR-056).
+    an order in a fund that has no verdict, this run's or an earlier one's of
+    the day, nothing is sold on top of it, and the run says what it is short
+    of (ADR-056).
 
     A holding with no place goes first. One kept outside the most-traded
     names goes at the percentile it was judged at, before a ranked one that
@@ -652,7 +653,7 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     if pf.cash >= 0:
         return
     raise_cash(ctx, -pf.cash + 1e-6, "withdrawal", any_bid=True)
-    if pf.cash < 0 and unsettled(ctx, in_a_fund=True):
+    if pf.cash < 0 and order_open(ctx):
         logger.warning(
             "Short by %.2f for a withdrawal, and an order in a liquid fund has no verdict: no stock is sold on top "
             "of it. Kite's order book says what became of it",

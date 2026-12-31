@@ -64,14 +64,14 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
-from stocks_on_the_move.broker import Broker, Funds, Holding, Instrument
+from stocks_on_the_move.broker import TERMINAL_STATUSES, Broker, Funds, Holding, Instrument
 from stocks_on_the_move.context import RunContext
 from stocks_on_the_move.files import read_regular
 from stocks_on_the_move.funds import fund_of
@@ -496,14 +496,31 @@ def nothing_filled(row: Mapping[str, Any]) -> bool:
     return unfilled and str(row.get("status")).strip().upper() in NOTHING_FILLED
 
 
-def _may_have_filled(run_dir: Path) -> int:
-    """How many orders in the run's ``orders.csv`` may have filled; one for a table that cannot be read.
+def may_have_filled(row: Mapping[str, Any]) -> bool:
+    """Whether an order may have changed the account: without a final verdict, or filled and perhaps not booked."""
+    return not nothing_filled(row)
 
-    No table is no order: a live run sends none without its row. A row with
-    no final verdict may have filled, and one that filled may not have been
-    booked. A table that cannot be read is one that is no regular file (a
-    link, a pipe), is not text, has no header, names a column twice or
-    lacks the two columns read here.
+
+def open_in_a_fund(row: Mapping[str, Any]) -> bool:
+    """Whether an order is one in a liquid fund that has no verdict: no final status, or no filled quantity (ADR-056).
+
+    A row that cannot be read as an order counts as one.
+    """
+    if None in row or any(cell is None for cell in row.values()) or "symbol" not in row:
+        return True
+    if fund_of(str(row["symbol"]).strip()) is None:
+        return False
+    final = str(row.get("status")).strip().upper() in TERMINAL_STATUSES | {"REFUSED"}
+    return not final or not str(row.get("filled_qty")).strip()
+
+
+def _orders_that(run_dir: Path, counts: Callable[[Mapping[str, Any]], bool]) -> int:
+    """How many orders in the run's ``orders.csv`` ``counts`` says yes to; one for a table that cannot be read.
+
+    No table is no order: a live run sends none without its row. A table that
+    cannot be read is one that is no regular file (a link, a pipe), is not
+    text, has no header, names a column twice or lacks the two columns read
+    here.
     """
     try:
         text = read_regular(run_dir / "orders.csv")
@@ -516,13 +533,15 @@ def _may_have_filled(run_dir: Path) -> int:
         names = reader.fieldnames
         if names is None or len(set(names)) != len(names) or not {"status", "filled_qty"} <= set(names):
             return 1
-        return sum(1 for row in reader if not nothing_filled(row))
+        return sum(1 for row in reader if counts(row))
     except Exception:
         return 1
 
 
-def unsettled_orders(ctx: RunContext, day: date) -> int:
+def unsettled_orders(ctx: RunContext, day: date, counts: Callable[[Mapping[str, Any]], bool] = may_have_filled) -> int:
     """The orders of the earlier live runs of ``day`` that may have changed the account (ADR-042).
+
+    Or those that another ``counts`` picks out by their row.
 
     Read from the ``orders.csv`` each run left in its own directory under
     that date's, this run's own left out. A fill of today is not in the
@@ -549,7 +568,7 @@ def unsettled_orders(ctx: RunContext, day: date) -> int:
             count += 1
             continue
         if sent_orders(run_dir):
-            count += _may_have_filled(run_dir)
+            count += _orders_that(run_dir, counts)
     return count
 
 

@@ -575,6 +575,31 @@ def test_no_stock_is_sold_on_top_of_units_without_a_verdict(make_context, caplog
     assert "Short by 3875" in caplog.text and "has no verdict: no stock is sold on top" in caplog.text
 
 
+FUND_ROW = {"symbol": FUND, "side": "SELL"}
+
+
+@pytest.mark.parametrize(
+    "row, sold",
+    [
+        (order_row("OPEN", 0, **FUND_ROW), set()),
+        (order_row("SENDING", 0, **FUND_ROW), set()),
+        (order_row("COMPLETE", "", **FUND_ROW), set()),
+        (order_row("COMPLETE", 2, **FUND_ROW), {"AAA"}),  # it has its verdict: what is still short, stocks bring
+        (order_row("REFUSED", 0, **FUND_ROW), {FUND}),
+        (order_row("OPEN", 0), {"AAA"}),  # a stock's: a sale of it is booked or it is not, as before ADR-056
+    ],
+    ids=["open", "sending", "no quantity", "filled", "refused", "a stock's"],
+)
+def test_no_stock_is_sold_on_top_of_an_earlier_runs_units_without_a_verdict(make_context, row, sold):
+    shares = {FUND: 10, "AAA": 20}
+    broker = bank(shares, 2_000.0)
+    short = {"cash": 2_000.0, "env_cashflow": -4_000.0, "trim_above_weight": 1}
+    ctx = ready(make_context, broker, shares, reconcile="warn", max_positions=1, **short)
+    earlier_run(ctx, "091500-live", [row])
+    run(ctx)
+    assert {sym for sym, side, _ in broker.sent() if side == "SELL"} == sold
+
+
 def test_the_money_of_a_withdrawals_sale_waits_for_the_credit_before_it_pays_for_a_stock(make_context):
     broker = bank()
     broker.never = True

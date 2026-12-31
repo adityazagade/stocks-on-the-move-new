@@ -44,7 +44,7 @@ from stocks_on_the_move.execution import (
 )
 from stocks_on_the_move.funds import FUNDS, LiquidFund, fund_of
 from stocks_on_the_move.ledger import sides_today
-from stocks_on_the_move.reconcile import CASH_FIGURE, Account, unsettled_orders
+from stocks_on_the_move.reconcile import CASH_FIGURE, Account, open_in_a_fund, unsettled_orders
 from stocks_on_the_move.reporting import PARKING_COLUMNS
 
 logger = logging.getLogger(__name__)
@@ -129,6 +129,14 @@ def unsettled(ctx: RunContext, *, in_a_fund: bool = False) -> bool:
         for row in ctx.portfolio.orders
         if not in_a_fund or fund_of(row["symbol"]) is not None
     )
+
+
+def order_open(ctx: RunContext) -> bool:
+    """Whether an order in a fund has no verdict, one of this run's or of an earlier live run of the day (point 7)."""
+    if ctx.parking is None or not ctx.settings.allow_kite_execution:
+        return False
+    day = (ctx.started or ctx.now()).date()
+    return unsettled(ctx, in_a_fund=True) or unsettled_orders(ctx, day, open_in_a_fund) > 0
 
 
 def _against(ctx: RunContext, parking: Parking, fund: LiquidFund, side: Side) -> str | None:
