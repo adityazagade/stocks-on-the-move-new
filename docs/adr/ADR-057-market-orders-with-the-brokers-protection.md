@@ -1,6 +1,6 @@
 # ADR-057: Market orders with the broker's protection
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-31
 - **Last Updated**: 2026-12-31
 - **Author**: Aditya Zagade
@@ -165,6 +165,13 @@ A wider one, 3% say, would let an exit follow a fast fall.
 [mpp]: https://support.zerodha.com/category/trading-and-markets/charts-and-orders/order/articles/market-price-protection-on-the-order-window
 [orders]: https://kite.trade/docs/connect/v3/orders/
 [client]: https://github.com/zerodha/pykiteconnect/releases/tag/v5.1.0
+
+## Implementation Status
+
+Accepted on 2026-12-31. The owner left it to the reviewer: "Once codex
+approves, mark it accepted. Then go ahead and implement it." The reviewer,
+after one round of corrections: "I accept ADR-057 as revised on 31 December
+2026, with ADR-049's existing exception for HTTP 429 retries unchanged."
 
 ## Notes
 

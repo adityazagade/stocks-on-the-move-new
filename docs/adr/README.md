@@ -61,7 +61,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-054](ADR-054-the-checks-of-the-quantities-and-the-cash-still-owed.md) | The checks of the quantities and the cash still owed | Accepted | 2026-12-30 |
 | [ADR-055](ADR-055-an-account-that-is-invested-by-default.md) | An account that is invested by default | Implemented | 2026-12-30 |
 | [ADR-056](ADR-056-idle-cash-in-a-liquid-fund.md) | Idle cash in a liquid fund | Proposed | 2026-12-31 |
-| [ADR-057](ADR-057-market-orders-with-the-brokers-protection.md) | Market orders with the broker's protection | Proposed | 2026-12-31 |
+| [ADR-057](ADR-057-market-orders-with-the-brokers-protection.md) | Market orders with the broker's protection | Accepted | 2026-12-31 |
 
 ## Writing a new ADR
 
