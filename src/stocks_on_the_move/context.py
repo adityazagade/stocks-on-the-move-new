@@ -9,6 +9,7 @@ one order (ADR-019).
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from stocks_on_the_move.artifacts import Artifacts, NoArtifacts
-from stocks_on_the_move.broker import Broker, Side
+from stocks_on_the_move.broker import Broker, Side, describe
 from stocks_on_the_move.candles import CandleSource
 from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.indicators import Snapshot
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
     from stocks_on_the_move.parking import Parking
     from stocks_on_the_move.rules import Unplaced
     from stocks_on_the_move.universe import PriceBands, UniverseSource
+
+logger = logging.getLogger(__name__)
 
 # Timezone: run scheduling and the rebalance cadence in IST
 IST = ZoneInfo("Asia/Kolkata")
@@ -229,3 +232,21 @@ def token_of(ctx: RunContext, sym: str | None = None, exch: str | None = None) -
             ctx.tokens[key] = inst.token
             return inst.token
     raise KeyError(f"Cannot resolve instrument_token for {key}")
+
+
+def take_snapshot(ctx: RunContext, sym: str, token: int | None = None) -> Snapshot:
+    """The symbol's ``Snapshot``, read from the candle store once a run and kept in ``ctx.snapshots`` (ADR-021).
+
+    A fetch or a build that throws becomes a failed snapshot with the error
+    on it, and a WARNING.
+    """
+    if sym in ctx.snapshots:
+        return ctx.snapshots[sym]
+    params = strategy_params(ctx)
+    try:
+        known = token_of(ctx, sym, "NSE") if token is None else token
+        ctx.snapshots[sym] = Snapshot.from_candles(sym, known, ctx.candles.get(known, params.history_days), params)
+    except Exception as exc:
+        logger.warning("%s skipped – %s", sym, describe(exc))  # never an error's text that may be Kite's
+        ctx.snapshots[sym] = Snapshot.failed(sym, token or 0, exc)
+    return ctx.snapshots[sym]

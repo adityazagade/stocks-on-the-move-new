@@ -54,6 +54,7 @@ class Diary:
         self.day = FIRST
         self.cash = Decimal(0)
         self.shares: dict[str, int] = {}
+        self.sold: set[tuple[date, str]] = set()  # a DP charge is one a stock and a day, whichever run sold it
         self.bank = Bank(ISINS)
         last = FIRST + timedelta(weeks=RUNS)
         self.bank._instruments.append(NIFTY)
@@ -130,11 +131,10 @@ class Diary:
         return self.sent
 
     def _book(self, fills: list[tuple[str, str, int, float]]) -> None:
-        sold: set[str] = set()
         for symbol, side, qty, price in fills:
-            self.cash += booked(symbol, side, qty, price, first_sale=side == "SELL" and symbol not in sold)
+            self.cash += booked(symbol, side, qty, price, first_sale=(self.day, symbol) not in self.sold)
             if side == "SELL":
-                sold.add(symbol)
+                self.sold.add((self.day, symbol))
             self.shares[symbol] = self.shares.get(symbol, 0) + (qty if side == "BUY" else -qty)
             if not self.shares[symbol]:
                 del self.shares[symbol]

@@ -5,7 +5,8 @@ decides through the pure rules into ``TradeIntent``s, hands each to
 ``execution.trade``, which runs it through the context's executor and books
 what filled, and writes its table through the context's artifacts. Cash flows
 through the run in order: a step decides on the portfolio the previous step's
-fills left. ``gather_snapshots`` is the one place the candle store is read.
+fills left. ``gather_snapshots`` reads the candle store for a run, through
+``context.take_snapshot``, the one place that does.
 ``main()`` in ``momentum.py`` builds the context and calls ``run``.
 """
 
@@ -30,10 +31,12 @@ from stocks_on_the_move.context import (
     build_token_cache,
     filled_qty,
     strategy_params,
+    take_snapshot,
     token_of,
 )
 from stocks_on_the_move.execution import (
     gross_cost_for_buy,
+    held_prices,
     last_close_for,
     live_value,
     ltp_map,
@@ -42,6 +45,7 @@ from stocks_on_the_move.execution import (
     price_for,
     quantity_to_raise,
     trade,
+    worth,
     write_orders,
 )
 from stocks_on_the_move.funds import fund_of
@@ -60,7 +64,7 @@ from stocks_on_the_move.outside import beside_the_command
 from stocks_on_the_move.outside import needed as needed_record
 from stocks_on_the_move.ownership import ownership_of
 from stocks_on_the_move.params import StrategyParams
-from stocks_on_the_move.parking import buy, order_open, park_cash, raise_cash, sell_all, spendable
+from stocks_on_the_move.parking import buy, covered, order_open, park_cash, raise_cash, sell_all, spendable
 from stocks_on_the_move.parking import record as record_parking
 from stocks_on_the_move.parking import start as start_parking
 from stocks_on_the_move.reconcile import read_account, read_listings, unsettled_orders
@@ -114,11 +118,11 @@ def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None
 
     Symbols already gathered are left alone, so a step may call this with no
     instruments to be sure its holdings are covered. A fetch or a build that
-    throws becomes a failed snapshot with the error on it, and a WARNING.
-    A long gathering says how far it has got once a minute: the download
-    writes nothing else, and a log that stays silent reads as a dead run.
+    throws becomes a failed snapshot with the error on it, and a WARNING
+    (``take_snapshot``). A long gathering says how far it has got once a
+    minute: the download writes nothing else, and a log that stays silent
+    reads as a dead run.
     """
-    params = strategy_params(ctx)
     wanted: dict[str, int | None] = {i.tradingsymbol: i.token for i in instruments}
     for sym in ctx.portfolio.held:  # a liquid fund's candles too, for its last close and nothing else (ADR-056)
         wanted.setdefault(sym, None)
@@ -128,13 +132,7 @@ def gather_snapshots(ctx: RunContext, instruments: Iterable[Instrument]) -> None
         if ctx.now() - last_said >= PROGRESS_EVERY:
             logger.info("Candles: %d of %d names read", done, len(todo))
             last_said = ctx.now()
-        try:
-            token = token_of(ctx, sym, "NSE") if tok is None else tok
-            frame = ctx.candles.get(token, params.history_days)
-            ctx.snapshots[sym] = Snapshot.from_candles(sym, token, frame, params)
-        except Exception as exc:
-            logger.warning("%s skipped – %s", sym, describe(exc))  # never an error's text that may be Kite's
-            ctx.snapshots[sym] = Snapshot.failed(sym, tok or 0, exc)
+        take_snapshot(ctx, sym, tok)
 
 
 # ── the regime's index read: believed only when it passes four checks (ADR-041) ──
@@ -652,11 +650,15 @@ def raise_cash_if_needed(ctx: RunContext, ranks: list[RankItem]) -> None:
     pf = ctx.portfolio
     if pf.cash >= 0:
         return
-    raise_cash(ctx, -pf.cash + 1e-6, "withdrawal", any_bid=True)
-    if pf.cash < 0 and order_open(ctx):
+    if ctx.parking is not None:
+        raise_cash(ctx, -pf.cash, "withdrawal", any_bid=True)
+        if covered(-pf.cash):
+            logger.info("Raised cash for withdrawal. Cash now: %.2f", pf.cash)
+            return
+    if order_open(ctx):
         logger.warning(
-            "Short by %.2f for a withdrawal, and an order in a liquid fund has no verdict: no stock is sold on top "
-            "of it. Kite's order book says what became of it",
+            "Short by %.2f for a withdrawal, and an order of today in a liquid fund has no verdict, or an earlier "
+            "run's orders cannot be read: no stock is sold on top of it. Kite's order book says what became of it",
             -pf.cash,
         )
         return
@@ -809,15 +811,21 @@ def _write_snapshot(ctx: RunContext) -> None:
     write_portfolio(s.out_file, pf.held)
 
 
-def _finish(ctx: RunContext, status: str, equity_after: float) -> None:
-    """The closing artifacts: the portfolio after, this run's trades, the closing numbers, the status."""
+def _finish(ctx: RunContext, status: str, prices: Mapping[str, float | None]) -> None:
+    """The closing artifacts: the portfolio after, this run's trades, the closing numbers, the status.
+
+    ``prices`` is what each thing held is valued at, one valuation for the
+    equity and for the units the report names beside it (ADR-056).
+    """
     pf = ctx.portfolio
     ctx.artifacts.write_rows("portfolio_after", sorted(pf.held.items()))
     ctx.artifacts.write_table("trades", TRADE_COLUMNS, pf.trades)
     write_orders(ctx)  # whole or not at all, like every rewrite of this table (ADR-042)
-    record_parking(ctx)
+    record_parking(ctx, prices)
     ctx.artifacts.record(
-        cash_after=pf.cash, equity_after=equity_after, positions_after=dict(sorted(pf.positions.items()))
+        cash_after=pf.cash,
+        equity_after=pf.cash + worth(pf.held, prices),
+        positions_after=dict(sorted(pf.positions.items())),
     )
     ctx.artifacts.finish(status)
 
@@ -847,7 +855,8 @@ def _run(ctx: RunContext) -> None:
 
     # 3) Preload instrument tokens once (no quote() here)
     build_token_cache(ctx)
-    value_before = live_value(ctx)
+    prices_before = held_prices(ctx)
+    value_before = worth(pf.held, prices_before)
     logger.info("Portfolio value at start: %.2f", value_before)
     art.record(
         cash_before=pf.cash,
@@ -869,7 +878,7 @@ def _run(ctx: RunContext) -> None:
         liquidate_all(ctx)
         _write_snapshot(ctx)
         logger.warning("KILL SWITCH run finished. Final cash: %.2f", pf.cash)
-        _finish(ctx, "completed", equity_after=pf.cash + live_value(ctx))  # what could not be sold is still held
+        _finish(ctx, "completed", held_prices(ctx))  # what could not be sold is still held
         return
 
     # 4) The symbols the strategy may hold (NSE archives unless the context says otherwise)
@@ -889,7 +898,7 @@ def _run(ctx: RunContext) -> None:
     ctx.parking = start_parking(ctx, account)
     if not symbols:
         logger.error("Empty universe – aborting run to avoid accidental actions")
-        _finish(ctx, "aborted:empty_universe", equity_after=pf.cash + value_before)
+        _finish(ctx, "aborted:empty_universe", prices_before)
         return
 
     # 5) Determine index regime (bull/bear), on a read that passes its checks or ends the run here (ADR-041)
@@ -954,12 +963,12 @@ def _run(ctx: RunContext) -> None:
 
     # 12) Write next portfolio snapshot
     _write_snapshot(ctx)
-    equity_after = pf.cash + live_value(ctx, last_close=True)
+    prices_after = held_prices(ctx, last_close=True)
     art.record(unpriced=dict(sorted(pf.unpriced.items())))  # the holdings no quote came back for, if any (ADR-042)
     logger.info(
         "Done. Final → Equity: %.0f  | Cash: %.0f  | Holdings: %d",
-        equity_after,
+        pf.cash + worth(pf.held, prices_after),
         pf.cash,
         len(pf.positions),
     )
-    _finish(ctx, "completed", equity_after=equity_after)
+    _finish(ctx, "completed", prices_after)

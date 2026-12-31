@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal, Protocol
 
 from stocks_on_the_move.broker import Broker, Order, OrderStatus, OrderType, Side, refused
 from stocks_on_the_move.charges import buy_cost, dp_charge, rate, sell_proceeds
-from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
+from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params, take_snapshot
 from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.ledger import record_trade
 from stocks_on_the_move.outside import applies
@@ -62,7 +62,12 @@ def ltp_map(broker: Broker, syms: Iterable[str]) -> dict[str, float]:
 
 
 def live_value(ctx: RunContext, *, last_close: bool = False) -> float:
-    """Mark-to-market portfolio value using LTP (batched).
+    """Mark-to-market portfolio value using LTP (batched), by ``held_prices``."""
+    return worth(ctx.portfolio.held, held_prices(ctx, last_close=last_close))
+
+
+def held_prices(ctx: RunContext, *, last_close: bool = False) -> dict[str, float | None]:
+    """What each thing held is valued at now, by its symbol; ``None`` for one that counts for nothing.
 
     ``last_close`` is for the valuations from step 9 on, by when the rank
     step has read every holding's candles (ADR-042): a holding the broker
@@ -70,22 +75,28 @@ def live_value(ctx: RunContext, *, last_close: bool = False) -> float:
     at nothing, which shrank the account and every size cut from it. A
     quote that came back stands, nought included. Without ``last_close``,
     or with no close to go by, such a holding counts for nothing. The units
-    of a liquid fund count as a holding does (ADR-056).
+    of a liquid fund have their last close at any time (ADR-056).
     """
     held = ctx.portfolio.held
-    if not held:
-        return 0.0
-    prices = ltp_map(ctx.broker, held.keys())
-    if last_close:
-        for sym in held:
-            if sym not in prices:
-                prices[sym] = last_close_for(ctx, sym)
-    return float(sum(held[s] * prices.get(s, 0.0) for s in held))
+    prices: dict[str, float | None] = {**ltp_map(ctx.broker, held)}
+    for sym in held:
+        if sym not in prices:
+            prices[sym] = (last_close_for(ctx, sym) or None) if last_close or fund_of(sym) is not None else None
+    return prices
+
+
+def worth(held: Mapping[str, int], prices: Mapping[str, float | None]) -> float:
+    """What is held comes to at these prices, and nothing for one without."""
+    return float(sum(qty * (prices.get(sym) or 0.0) for sym, qty in held.items()))
 
 
 def last_close_for(ctx: RunContext, sym: str) -> float:
-    """What a holding without a quote is valued at: its snapshot's last close, or nothing; said once a run."""
-    snap = ctx.snapshots.get(sym)
+    """What a holding without a quote is valued at: its snapshot's last close, or nothing; said once a run.
+
+    A liquid fund's candles are read here where no step has read them: at
+    the start, on the kill switch's path and for units bought this run.
+    """
+    snap = take_snapshot(ctx, sym) if fund_of(sym) is not None else ctx.snapshots.get(sym)
     close = snap.last if snap is not None else math.nan
     usable = math.isfinite(close) and close > 0
     seen = ctx.portfolio.unpriced
@@ -128,6 +139,8 @@ def quantity_to_raise(
 
 # ── the executor: from an intent to what the broker did ─────────────────
 Checked = tuple[float, OrderType]  # the price and the type an order goes out with, once every test is passed
+
+PARK, UNPARK = "park", "unpark:"  # the reasons of an order in a liquid fund, the second with what it is sold for
 
 
 class Executor(Protocol):
@@ -260,6 +273,32 @@ def sendable(ctx: RunContext, intent: TradeIntent, *, budget: Callable[[], float
     return price_used, order_type
 
 
+def answer_for(ctx: RunContext, intent: TradeIntent, checked: Checked | None) -> Checked | str:
+    """What an executor goes by: the answer the caller has had from ``sendable``, or ``sendable``'s now.
+
+    An order in a liquid fund comes only with an answer, ``parking.py``'s,
+    and only as what that sends: a purchase to ``park`` and a sale to
+    ``unpark``, as a LIMIT order at a price (ADR-056).
+    """
+    if checked is None:
+        return sendable(ctx, intent)
+    if fund_of(intent.symbol) is None:
+        return checked
+    price, order_type = checked
+    side = "BUY" if intent.reason == PARK else "SELL" if intent.reason.startswith(UNPARK) else None
+    if intent.side == side and order_type == "LIMIT" and math.isfinite(price) and price > 0 and intent.quantity > 0:
+        return checked
+    logger.error(
+        "%s: no %s %s x%d is sent for %s: that is no order of the parking's (ADR-056)",
+        intent.symbol,
+        order_type,
+        intent.side,
+        intent.quantity,
+        intent.reason,
+    )
+    return "liquid_fund"
+
+
 def await_fill(ctx: RunContext, order_id: str) -> tuple[OrderStatus, int, float]:
     """Poll the broker until the order is terminal, cancelling what has not filled by the timeout (ADR-019).
 
@@ -355,7 +394,9 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
     stays ``SENDING``. The error itself leaves as it came. A verdict that
     gives no filled quantity that can be read leaves the row's quantity
     blank: what is booked is what was always booked (ADR-019), and the row
-    does not say that nothing filled.
+    does not say that nothing filled. Of an order in a liquid fund nothing is
+    booked then, nor of one that filled for more than was asked: only what is
+    confirmed moves the cash that pays for the next order (ADR-056).
     """
     pf = ctx.portfolio
     limit = price if order_type == "LIMIT" else None
@@ -410,16 +451,22 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
             qty,
             status.status,
         )
+    filled, known = status.filled_quantity, status.filled_known
+    doubted = fund_of(sym) is not None and not (known and 0 <= filled <= qty)
+    if doubted:
+        logger.error("%s: what came back as filled of %s x%d cannot be: nothing is booked for it", sym, side, qty)
+        filled, known = 0, False
     row.update(
         status=status.status,
-        filled_qty=status.filled_quantity if status.filled_known else None,  # blank: never a nought nobody gave
+        filled_qty=filled if known else None,  # blank: never a nought nobody gave
         average_price=status.average_price,
         polls=polls,
         waited_s=round(waited, 1),
     )
     _update_orders(ctx, order, status.status)
 
-    filled = status.filled_quantity
+    if doubted:
+        return Fill(sym, side, order_id, status.status, qty, 0, 0.0)
     if filled <= 0:
         # the status, and never Kite's sentence on it, which the run does not read (ADR-050)
         logger.warning(
@@ -431,7 +478,8 @@ def _place(ctx: RunContext, sym: str, side: Side, qty: int, price: float, order_
         )
         return Fill(sym, side, order_id, status.status, qty, 0, 0.0)
     book_price = status.average_price
-    if book_price <= 0:  # filled, but no average came back; the price seen is the best record there is
+    if not (math.isfinite(book_price) and book_price > 0):
+        # filled, but no average came back that is a price; the price seen is the best record there is
         logger.warning("%s %s: %d filled but no average price came back; booking at %.2f", side, sym, filled, price)
         book_price = price
     if filled < qty:
@@ -449,7 +497,7 @@ class BrokerExecutor:
         self._ctx = ctx
 
     def execute(self, intent: TradeIntent, checked: Checked | None = None) -> Fill | None:
-        answer = sendable(self._ctx, intent) if checked is None else checked
+        answer = answer_for(self._ctx, intent, checked)
         if isinstance(answer, str):
             self._ctx.portfolio.refusals[intent] = answer
             return None
@@ -465,7 +513,7 @@ class PlanExecutor:
 
     def execute(self, intent: TradeIntent, checked: Checked | None = None) -> Fill | None:
         ctx = self._ctx
-        answer = sendable(ctx, intent) if checked is None else checked
+        answer = answer_for(ctx, intent, checked)
         if isinstance(answer, str):
             ctx.portfolio.refusals[intent] = answer
             return None

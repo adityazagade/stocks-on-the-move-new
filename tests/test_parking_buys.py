@@ -15,11 +15,13 @@ import pytest
 
 from fakes import EVEN_WEEK_WEDNESDAY
 from parking_kit import FUND, ISIN, PRICE, Bank
+from stocks_on_the_move import files
 from stocks_on_the_move.charges import FUND_SCHEDULE
 from stocks_on_the_move.ledger import read_portfolio
 from stocks_on_the_move.outside import write_record
 from stocks_on_the_move.pipeline import run
 from stocks_on_the_move.reporting import PARKING_COLUMNS
+from stocks_on_the_move.universe import StaticUniverse
 from test_block_buys import earlier_run, order_row
 from test_outside_run import ISINS, on_record
 from test_parking_sales import bank, decisions, meta, parked, ready
@@ -27,6 +29,7 @@ from test_reconcile import LOG, read_table
 
 CASH = 60_000.0
 ASK = PRICE + 0.01
+OTHER = "LIQUIDADD"
 EMPTY: dict[str, int] = {}
 
 
@@ -136,6 +139,39 @@ def test_nothing_is_parked_on_a_day_with_a_sale_of_units(make_context):
     assert purchase(ctx)["decision"] == "SKIP:sold_today"
 
 
+def test_a_sale_of_one_fund_parks_nothing_in_another_that_day(make_context):
+    """The last unit goes for a withdrawal, and what it brings beyond that is not confirmed for a unit of the next."""
+    broker = bank({OTHER: 1}, 0.0).turn(bull=False).list_fund(OTHER, 9_002).list_fund(price=100.0)
+    broker.never = True
+    ctx = parks(make_context, broker, {OTHER: 1}, 0.0, env_cashflow=-300.0, reconcile="warn", park_min_value=0)
+    run(ctx)
+    assert broker.sent() == [(OTHER, "SELL", 1)] and ctx.portfolio.units == {} and ctx.portfolio.cash > 800
+    assert purchase(ctx)["decision"] == "SKIP:sold_today"
+
+
+def ledger_row(ctx, side: str, symbol: str) -> None:
+    with open(ctx.settings.trades_ledger_file, "w") as f:
+        f.write("timestamp,side,symbol,qty,price,fees_pct,slippage_pct,cash_delta\n")
+        f.write(f"{EVEN_WEEK_WEDNESDAY.isoformat()},{side},{symbol},5,1140,0,0,0.00\n")
+
+
+@pytest.mark.parametrize("symbol", [FUND, OTHER])
+def test_nor_does_one_that_an_earlier_run_of_the_day_booked(make_context, symbol):
+    ctx = parks(make_context, broker := bank(EMPTY, CASH).turn(bull=False), reconcile="warn")
+    ledger_row(ctx, "SELL", symbol)
+    run(ctx)
+    assert broker.sent() == [] and purchase(ctx)["decision"] == "SKIP:sold_today"
+
+
+@pytest.mark.parametrize("symbol", [FUND, OTHER])
+def test_and_no_fund_is_sold_on_a_day_one_was_bought(make_context, symbol):
+    broker = bank({FUND: 5}, 100.0).turn(bull=False)
+    ctx = parks(make_context, broker, {FUND: 5}, 100.0, park_cash_in="sell")
+    ledger_row(ctx, "BUY", symbol)
+    run(ctx)
+    assert broker.sent() == [] and ctx.portfolio.units == {FUND: 5}
+
+
 def test_nothing_is_parked_beside_units_of_another_fund(make_context):
     other = "LIQUIDADD"
     broker = bank({other: 3}, CASH).turn(bull=False).list_fund(other, 9_002, 1_100.0)
@@ -213,6 +249,26 @@ def test_a_part_that_fills_is_booked_and_the_rest_stays_cash(make_context):
     assert ctx.portfolio.cash == pytest.approx(CASH - 7 * ASK - FUND_SCHEDULE.charges("BUY", 7 * ASK))
 
 
+def test_a_second_write_of_the_snapshot_that_is_cut_short_leaves_the_first(make_context, monkeypatch):
+    broker = bank(EMPTY, CASH)
+    ctx = parks(make_context, broker)
+    real, written = files.os.replace, []
+
+    def replace(tmp, path):
+        if str(path).endswith("next_portfolio.csv"):
+            written.append(path)
+            if len(written) == 2:
+                raise OSError("the disk is gone")
+        real(tmp, path)
+
+    monkeypatch.setattr(files.os, "replace", replace)
+    with pytest.raises(OSError, match="the disk is gone"):
+        run(ctx)
+    bought = {sym: qty for sym, side, qty in broker.sent() if sym != FUND}
+    assert set(bought) == {"AAA", "BBB", "CCC"} and read_portfolio(ctx.settings.out_file) == bought
+    assert broker.sent()[-1][0] == FUND and not list(Path(ctx.settings.out_file).parent.glob("*.tmp"))
+
+
 def test_a_purchase_of_units_that_ends_the_run_does_not_cost_the_stocks_their_row(make_context):
     class Breaks(Bank):
         def place_order(self, order):
@@ -274,6 +330,91 @@ def test_units_without_a_price_are_written_down_as_such_and_the_run_still_ends(m
     got = meta(ctx)
     assert got["status"] == "completed" and got["parked"]["units_after"] == {FUND: 5}
     assert got["parked"]["value_after"] is None and got["unpriced"] == {FUND: None}  # not known, and never nought
+
+
+class Quoteless(Bank):
+    """No last price for the fund before ``back`` reads of it, or never."""
+
+    back, asked = 10**9, 0
+
+    def ltp(self, keys):
+        prices = super().ltp(keys)
+        if f"NSE:{FUND}" in prices:
+            self.asked += 1
+            if self.asked <= self.back:
+                del prices[f"NSE:{FUND}"]
+        return prices
+
+
+def quoteless(shares: dict[str, int], cash: float, closes: list[float] | None = None) -> Quoteless:
+    broker = Quoteless(ISINS)
+    broker.like(bank(EMPTY, CASH).turn(bull=False).list_fund(closes=closes)).has(shares, cash)
+    return broker
+
+
+def test_units_bought_this_run_have_their_last_close_too(make_context):
+    broker = quoteless(EMPTY, CASH, closes=[PRICE - 2.0] * 200)
+    ctx = parks(make_context, broker)
+    run(ctx)
+    units, got = ctx.portfolio.units[FUND], meta(ctx)
+    assert units > 50 and got["unpriced"] == {FUND: PRICE - 2.0}
+    assert got["parked"]["value_after"] == units * (PRICE - 2.0)
+    assert got["equity_after"] == pytest.approx(got["cash_after"] + units * (PRICE - 2.0))
+
+
+@pytest.mark.parametrize("more", [{}, {"kill_switch": True}], ids=["a run", "the kill switch"])
+def test_the_opening_and_the_kill_switch_have_the_last_close_of_the_units(make_context, more):
+    broker = quoteless({FUND: 5}, 900.0)
+    broker.quote_fund(None, None)  # so that none is sold
+    ctx = parks(make_context, broker, {FUND: 5}, 900.0, **more)
+    run(ctx)
+    got = meta(ctx)
+    assert got["equity_before"] == got["equity_after"] == pytest.approx(900.0 + 5 * PRICE)
+    assert got["parked"]["value_after"] == 5 * PRICE and got["unpriced"] == {FUND: PRICE}
+
+
+def test_a_run_that_ends_at_an_empty_list_says_what_the_units_were_worth_at_its_start(make_context):
+    broker = quoteless({FUND: 5}, 900.0)
+    ctx = parks(make_context, broker, {FUND: 5}, 900.0)
+    ctx.universe = StaticUniverse(set(), {})
+    run(ctx)
+    got = meta(ctx)
+    assert got["status"] == "aborted:empty_universe" and got["parked"]["value_after"] == 5 * PRICE
+    assert got["equity_after"] == got["equity_before"] == pytest.approx(900.0 + 5 * PRICE)
+
+
+@pytest.mark.parametrize("more", [{}, {"kill_switch": True}], ids=["a run", "the kill switch"])
+def test_the_units_are_worth_in_the_report_what_they_are_in_the_equity(make_context, more):
+    """One closing valuation: a price that comes back late, or moves between two reads, is one price."""
+    broker = quoteless({FUND: 5}, 900.0)
+    broker.candles[9_001] = []  # no close to fall back on: they count for nothing until the price is there
+    broker.quote_fund(None, None)
+    broker.back = 1 if more else 2  # the opening's read, and the one after the resize
+    ctx = parks(make_context, broker, {FUND: 5}, 900.0, **more)
+    run(ctx)
+    got = meta(ctx)
+    assert got["equity_before"] == 900.0 and got["parked"]["value_after"] == 5 * PRICE
+    assert got["equity_after"] == pytest.approx(900.0 + 5 * PRICE)
+
+    class Moves(Bank):
+        def ltp(self, keys):
+            self.ltps[f"NSE:{FUND}"] = self.ltps[f"NSE:{FUND}"] + 1.0
+            return super().ltp(keys)
+
+    moving = Moves(ISINS)
+    moving.like(bank(EMPTY, CASH).turn(bull=False)).has({FUND: 5}, 900.0).quote_fund(None, None)
+    ctx = parks(make_context, moving, {FUND: 5}, 900.0, **more)
+    run(ctx)
+    got = meta(ctx)
+    assert got["parked"]["value_after"] == pytest.approx(got["equity_after"] - got["cash_after"])
+    assert got["equity_after"] > got["equity_before"]
+
+
+def test_the_funds_candles_are_read_only_where_its_price_is_missing(make_context):
+    ctx = parks(make_context, broker := bank(EMPTY, CASH).turn(bull=False))
+    run(ctx)
+    reads = [what[0] for kind, what in broker.calls if kind == "historical_data"]
+    assert ctx.portfolio.units and 9_001 not in reads
 
 
 def test_the_stop_is_not_asked_of_units(make_context):

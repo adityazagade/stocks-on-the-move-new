@@ -30,6 +30,7 @@ import pandas as pd
 from stocks_on_the_move.broker import Instrument
 from stocks_on_the_move.context import RunContext, ist_now
 from stocks_on_the_move.files import locked, write_atomically
+from stocks_on_the_move.funds import fund_of
 from stocks_on_the_move.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -87,11 +88,14 @@ def base_symbol(ts: str) -> str:
 
 
 def get_universe(ctx: RunContext, symbols: set[str]) -> list[Instrument]:
-    """Universe = NSE equity instruments whose base symbols are in *symbols*."""
+    """Universe = NSE equity instruments whose base symbols are in *symbols*, and never a liquid fund (ADR-056)."""
     return [
         i
         for i in ctx.broker.instruments("NSE")
-        if i.instrument_type == "EQ" and i.segment == "NSE" and base_symbol(i.tradingsymbol) in symbols
+        if i.instrument_type == "EQ"
+        and i.segment == "NSE"
+        and (base := base_symbol(i.tradingsymbol)) in symbols
+        and fund_of(base) is None
     ]
 
 

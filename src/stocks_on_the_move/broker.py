@@ -324,11 +324,11 @@ def _order_status_from(order_id: str, row: Mapping[str, Any]) -> OrderStatus:
         filled_quantity=int(filled or 0),  # what is booked, as it always was (ADR-019)
         pending_quantity=int(row.get("pending_quantity") or 0),
         average_price=float(row.get("average_price") or 0.0),
-        filled_known=_is_share_count(filled),
+        filled_known=is_share_count(filled),
     )
 
 
-def _is_share_count(value: Any) -> bool:
+def is_share_count(value: Any) -> bool:
     """Whether Kite's field is a whole number of shares, nought included; absent, null or a part of a share is not."""
     if value is None or value == "":
         return False

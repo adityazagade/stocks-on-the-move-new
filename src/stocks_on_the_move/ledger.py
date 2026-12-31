@@ -8,6 +8,7 @@ record of what is not the strategy's, in ``outside.py`` (ADR-053).
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import os
@@ -48,10 +49,15 @@ def _ensure_parent(path: str) -> None:
 
 
 def write_portfolio(path: str, pf: dict[str, int]) -> None:
-    """Write the portfolio dict back to CSV (sorted for determinism)."""
+    """Write the portfolio dict back to CSV (sorted for determinism), whole or not at all.
+
+    A run that parks its cash writes the file twice, and the second write
+    must not cost the first one's stocks (ADR-056).
+    """
     _ensure_parent(path)
-    with open(path, "w", newline="") as f:
-        csv.writer(f).writerows(sorted(pf.items()))
+    text = io.StringIO(newline="")
+    csv.writer(text).writerows(sorted(pf.items()))
+    write_atomically(Path(os.path.realpath(path)), text.getvalue(), newline="")
     logger.info("Portfolio written → %s (%d lines)", path, len(pf))
 
 

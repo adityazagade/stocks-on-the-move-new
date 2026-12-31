@@ -98,7 +98,7 @@ from stocks_on_the_move.broker import (
 from stocks_on_the_move.candles import before, window
 from stocks_on_the_move.charges import buy_cost
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
-from stocks_on_the_move.execution import Checked, sendable
+from stocks_on_the_move.execution import Checked, answer_for
 from stocks_on_the_move.indicators import numbers
 from stocks_on_the_move.ledger import TRADE_COLUMNS, append_cashflow, save_state, write_portfolio
 from stocks_on_the_move.logging_setup import configure_logging
@@ -783,7 +783,7 @@ class ReplayExecutor:
             if pf.refusals[intent] == "no_price":
                 logger.warning("No price for %s; %s x%d skipped", intent.symbol, intent.side, intent.quantity)
             return None
-        answer = sendable(ctx, intent) if checked is None else checked  # a replay parks nothing: always the first
+        answer = answer_for(ctx, intent, checked)  # a replay parks nothing: always what ``sendable`` says
         if answer == "no_cash":  # the live test, at the flat SLIPPAGE_PCT: what the booking takes decides below
             quote = self._broker.price(intent.symbol)
             answer = (quote, "MARKET") if quote else "no_price"

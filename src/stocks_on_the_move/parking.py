@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any
@@ -34,13 +34,15 @@ from stocks_on_the_move.broker import TERMINAL_STATUSES, Side
 from stocks_on_the_move.charges import rate
 from stocks_on_the_move.context import Fill, RunContext, TradeIntent, strategy_params
 from stocks_on_the_move.execution import (
+    PARK,
+    UNPARK,
     gross_cost_for_buy,
-    live_value,
     net_proceeds_for_sell,
     ownership_refusal,
     quantity_to_raise,
     sendable,
     trade,
+    worth,
 )
 from stocks_on_the_move.funds import FUNDS, LiquidFund, fund_of
 from stocks_on_the_move.ledger import sides_today
@@ -122,18 +124,22 @@ def _doubt(ctx: RunContext, fund: LiquidFund, account: Account | None, earlier: 
 
 
 def unsettled(ctx: RunContext, *, in_a_fund: bool = False) -> bool:
-    """Whether an order of this run has no verdict: a status that is not final, or a filled quantity nobody gave."""
+    """Whether an order of this run has no verdict: a status that is not final, or no filled quantity it can have."""
     final = TERMINAL_STATUSES | {"REFUSED", "PLANNED"}
     return any(
-        row["status"] not in final or row["filled_qty"] is None
+        row["status"] not in final or row["filled_qty"] is None or not 0 <= row["filled_qty"] <= row["requested_qty"]
         for row in ctx.portfolio.orders
         if not in_a_fund or fund_of(row["symbol"]) is not None
     )
 
 
 def order_open(ctx: RunContext) -> bool:
-    """Whether an order in a fund has no verdict, one of this run's or of an earlier live run of the day (point 7)."""
-    if ctx.parking is None or not ctx.settings.allow_kite_execution:
+    """Whether an order in a fund has no verdict, one of this run's or of an earlier live run of the day (point 7).
+
+    An earlier run's counts whatever this one is set to and holds: its
+    settings and the snapshot may have changed since.
+    """
+    if not ctx.settings.allow_kite_execution:
         return False
     day = (ctx.started or ctx.now()).date()
     return unsettled(ctx, in_a_fund=True) or unsettled_orders(ctx, day, open_in_a_fund) > 0
@@ -145,7 +151,9 @@ def _against(ctx: RunContext, parking: Parking, fund: LiquidFund, side: Side) ->
         return parking.doubts[fund.symbol]
     if unsettled(ctx):
         return "order_unsettled"
-    booked = sides_today(ctx, fund.symbol)  # one direction a day, across its runs (point 9)
+    # one direction a day, across its runs and the funds (point 9): the money of one fund's sale is confirmed for a
+    # purchase of the other no more than for one of its own
+    booked = {done for symbol in FUNDS for done in sides_today(ctx, symbol)}
     if side == "SELL" and "BUY" in booked:
         return "bought_today"
     return "sold_today" if side == "BUY" and "SELL" in booked else None
@@ -157,7 +165,9 @@ def price_of(ctx: RunContext, fund: LiquidFund, side: Side, *, any_bid: bool = F
 
     The best ask for a purchase and the best bid for a sale, from a book
     that has both, in their order, and no further apart than ``MAX_SPREAD``.
-    ``any_bid`` asks for no more than a bid. The last price is never one.
+    ``any_bid`` asks for no more than a bid. The last price is never one. A
+    price off the fund's grid goes down for a sale and up for a purchase, and
+    what it becomes is asked the same.
     """
     key = f"NSE:{fund.symbol}"
     try:
@@ -173,25 +183,25 @@ def price_of(ctx: RunContext, fund: LiquidFund, side: Side, *, any_bid: bool = F
         return "empty_book"
     if any(not math.isfinite(price) or price <= 0 for price in needed if price is not None):
         return "no_price"
-    if not any_bid:
-        assert bid is not None and ask is not None
-        low, high = Fraction(repr(float(bid))), Fraction(repr(float(ask)))
-        if low > high:
-            return "crossed_book"
-        if (high - low) * 2 > MAX_SPREAD * (high + low):
-            return "spread"
-    price = bid if side == "SELL" else ask
-    assert price is not None
-    return _on_tick(price, fund.tick, side)
+    assert bid is not None
+    tick = _exact(fund.tick)
+    low = math.floor(_exact(bid) / tick) * tick
+    if low <= 0:
+        return "no_price"
+    if any_bid:
+        return float(low)
+    assert ask is not None
+    if bid > ask:
+        return "crossed_book"
+    high = math.ceil(_exact(ask) / tick) * tick
+    if (high - low) * 2 > MAX_SPREAD * (high + low):
+        return "spread"
+    return float(low if side == "SELL" else high)
 
 
-def _on_tick(price: float, tick: float, side: Side) -> float:
-    """The price on the fund's grid: one that is off it goes up for a purchase and down for a sale."""
-    steps = Fraction(repr(float(price))) / Fraction(repr(tick))
-    if steps.denominator == 1:
-        return price
-    whole = math.ceil(steps) if side == "BUY" else math.floor(steps)
-    return float(whole * Fraction(repr(tick)))
+def _exact(figure: float) -> Fraction:
+    """A finite figure as the decimal number it is written as."""
+    return Fraction(repr(float(figure)))
 
 
 # ── selling units ────────────────────────────────────────────────────────
@@ -208,12 +218,16 @@ def spendable(ctx: RunContext) -> float:
     return cash
 
 
-def _to_sell(ctx: RunContext, parking: Parking) -> list[tuple[LiquidFund, int]]:
-    """The funds a sale may go out in now, each with the whole lots of it that may be sold."""
-    lots = [
-        (FUNDS[symbol], units // FUNDS[symbol].lot * FUNDS[symbol].lot) for symbol, units in parking.sellable.items()
-    ]
-    return [(fund, units) for fund, units in lots if units > 0 and _against(ctx, parking, fund, "SELL") is None]
+def _to_sell(ctx: RunContext, parking: Parking) -> Iterator[tuple[LiquidFund, int]]:
+    """The funds a sale may go out in, each with the whole lots of it that may be sold.
+
+    One at a time, and each is asked about when its turn comes: what became
+    of the order in the one before may have left a doubt.
+    """
+    for fund in [FUNDS[symbol] for symbol in parking.sellable]:
+        units = parking.sellable[fund.symbol] // fund.lot * fund.lot
+        if units > 0 and _against(ctx, parking, fund, "SELL") is None:
+            yield fund, units
 
 
 def _dp_due(ctx: RunContext, fund: LiquidFund) -> bool:
@@ -226,12 +240,17 @@ def _proceeds(ctx: RunContext, fund: LiquidFund, price: float, units: int) -> fl
 
 def _sell(ctx: RunContext, parking: Parking, fund: LiquidFund, units: int, price: float, purpose: str) -> None:
     """One sale of units at ``price``, booked and written down. What may be sold shrinks by what filled."""
-    fill = trade(ctx, TradeIntent(fund.symbol, "SELL", units, f"unpark:{purpose}", price), checked=(price, "LIMIT"))
+    fill = trade(ctx, TradeIntent(fund.symbol, "SELL", units, UNPARK + purpose, price), checked=(price, "LIMIT"))
     filled = 0 if fill is None else fill.filled
     parking.sellable[fund.symbol] -= filled
     if filled or unsettled(ctx, in_a_fund=True):
         parking.sent = True
     _write(ctx, parking, fund.symbol, "SELL", purpose, units, price, _verdict(ctx, "SELL", units, fill))
+
+
+def covered(short: float) -> bool:
+    """Whether what is short is no more than two sums of rupees may differ by."""
+    return short <= CENT
 
 
 def raise_cash(ctx: RunContext, need: float, purpose: str, *, any_bid: bool = False) -> None:
@@ -240,13 +259,14 @@ def raise_cash(ctx: RunContext, need: float, purpose: str, *, any_bid: bool = Fa
     if parking is None:
         return
     for fund, units in _to_sell(ctx, parking):
-        if need <= 0:
+        if covered(need):
             return
         price = price_of(ctx, fund, "SELL", any_bid=any_bid)
         if isinstance(price, str):
             _write(ctx, parking, fund.symbol, "SELL", purpose, 0, None, f"SKIP:{price}")
             continue
-        n = quantity_to_raise(ctx.settings, price, units, need, dp_due=_dp_due(ctx, fund), symbol=fund.symbol)
+        # a hair less than what is needed covers it, and never costs a unit more
+        n = quantity_to_raise(ctx.settings, price, units, need - CENT, dp_due=_dp_due(ctx, fund), symbol=fund.symbol)
         n = min(units, -(-n // fund.lot) * fund.lot)
         if n <= 0:  # what there is would bring in nothing after its charges
             continue
@@ -291,7 +311,7 @@ def buy(ctx: RunContext, intent: TradeIntent, *, target: int | None = None) -> t
     if isinstance(checked, str):
         return _refuse(ctx, intent, checked)
     short = _cost(ctx, intent, checked[0]) - pf.cash
-    if short > CENT:
+    if not covered(short):
         raise_cash(ctx, short, intent.symbol)
     elif not parking.sent:
         return intent, trade(ctx, intent, checked=checked)
@@ -384,7 +404,7 @@ def park_cash(ctx: RunContext, held_back: Sequence[str] = ()) -> None:
         logger.info("PARKING %s: the cash the run leaves stays cash (%s)", fund.symbol, reason)
         _write(ctx, parking, fund.symbol, "BUY", "park", units, price, f"SKIP:{reason}")
         return
-    fill = trade(ctx, TradeIntent(fund.symbol, "BUY", units, "park", price), checked=(price, "LIMIT"))
+    fill = trade(ctx, TradeIntent(fund.symbol, "BUY", units, PARK, price), checked=(price, "LIMIT"))
     _write(ctx, parking, fund.symbol, "BUY", "park", units, price, _verdict(ctx, "BUY", units, fill))
 
 
@@ -401,7 +421,7 @@ def _to_buy(
         return 0, None, "other_fund"
     if (reason := _against(ctx, parking, fund, "BUY")) is not None:
         return 0, None, reason
-    if cash <= 0 or cash < s.park_min_value:  # no number of units is worth more than the cash that pays for it
+    if not (cash > 0 and cash >= s.park_min_value):  # no number of units is worth more than the cash that pays for it
         return 0, None, "below_minimum"
     price = price_of(ctx, fund, "BUY")
     if isinstance(price, str):
@@ -443,26 +463,22 @@ def _write(
     ctx.artifacts.write_table("parking", PARKING_COLUMNS, parking.rows)
 
 
-def record(ctx: RunContext) -> None:
-    """``parked`` in ``run.json``: the units before and after, what they are worth, and what kept them as they are."""
+def record(ctx: RunContext, prices: Mapping[str, float | None]) -> None:
+    """``parked`` in ``run.json``: the units before and after, what they are worth, and what kept them as they are.
+
+    Worth it at ``prices``, the run's closing valuation. Units without a
+    price count for nothing in the equity, and here their value is ``null``.
+    """
     parking, pf = ctx.parking, ctx.portfolio
     if parking is None:
         return
-    value: float | None = 0.0
-    if pf.units:
-        try:
-            value = live_value(replace(ctx, portfolio=replace(pf, positions={})), last_close=True)
-        except Exception as exc:  # the run is over but for its report
-            logger.warning("PARKING: the units could not be valued for the report (%s)", type(exc).__name__)
-            value = None
-        if any(pf.unpriced.get(symbol, 0.0) is None for symbol in pf.units):
-            value = None  # they counted for nothing for want of a price, and that is not what they are worth
+    unknown = any(prices.get(symbol) is None for symbol in pf.units)
     ctx.artifacts.record(
         parked={
             "setting": ctx.settings.park_cash_in,
             "units_before": dict(sorted(parking.before.items())),
             "units_after": dict(sorted(pf.units.items())),
-            "value_after": value,
+            "value_after": None if unknown else worth(pf.units, prices),
             "doubts": dict(parking.doubts),
             "not_credited": parking.not_credited,
         }

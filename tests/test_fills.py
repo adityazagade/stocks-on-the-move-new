@@ -216,10 +216,11 @@ def test_kites_sentence_on_a_rejected_order_is_in_no_line_and_in_no_file_of_the_
     assert "SECRET-MARKER" not in caplog.text and "SECRET-MARKER" not in files
 
 
-def test_a_fill_without_an_average_price_is_booked_at_the_price_seen(make_context, caplog):
+@pytest.mark.parametrize("average", [0.0, -1.0, float("nan"), float("inf")], ids=str)
+def test_a_fill_without_an_average_price_is_booked_at_the_price_seen(make_context, caplog, average):
     ctx = make_context()
     funded(ctx, TCS=100.0)
-    ctx.broker.script_fills("TCS", ("COMPLETE", 10, 0.0))
+    ctx.broker.script_fills("TCS", ("COMPLETE", 10, average))
 
     with caplog.at_level(logging.WARNING, logger=LOG):
         fill = sent(safe_buy(ctx, "TCS", 10))

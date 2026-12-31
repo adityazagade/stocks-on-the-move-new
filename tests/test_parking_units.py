@@ -13,14 +13,16 @@ import pytest
 
 from fakes import LAST_SESSION, FakeBroker, trending_closes
 from stocks_on_the_move import confirm_outside as cmd
+from stocks_on_the_move import files
 from stocks_on_the_move.broker import Holding
 from stocks_on_the_move.context import Fill, Portfolio
-from stocks_on_the_move.execution import live_value, ownership_refusal
+from stocks_on_the_move.execution import held_prices, live_value, ownership_refusal
 from stocks_on_the_move.funds import FUNDS
-from stocks_on_the_move.ledger import read_portfolio
+from stocks_on_the_move.ledger import read_portfolio, write_portfolio
 from stocks_on_the_move.ownership import Ownership
 from stocks_on_the_move.pipeline import gather_snapshots, run, trim_positions
 from stocks_on_the_move.reconcile import compare
+from stocks_on_the_move.universe import get_universe
 from test_block_buys import EVERYTHING, POSITIONS, agreeing, decisions, live_run, sent
 from test_confirm_outside import YESTERDAY, Desk
 from test_outside_run import LISTINGS, on_record
@@ -66,7 +68,49 @@ def test_the_units_count_in_the_accounts_value_as_a_holding_does(make_context):
     ctx.portfolio.take({"TCS": 3, FUND: 40})
     assert live_value(ctx) == 300.0 + 40 * PRICE
     broker.ltps.pop(f"NSE:{FUND}")
-    assert live_value(ctx) == 300.0
+    assert live_value(ctx) == 300.0  # with no candles either
+    assert held_prices(ctx) == {"TCS": 100.0, FUND: None}
+
+
+def test_a_fund_has_its_last_close_at_any_time_and_a_stock_only_when_asked(make_context):
+    broker = FakeBroker()
+    for token, symbol in ((1, "TCS"), (9_001, FUND)):
+        broker.add_equity(symbol, token, [PRICE] * 30, end=LAST_SESSION)
+    broker.ltps.clear()
+    ctx = make_context(broker)
+    ctx.portfolio.take({"TCS": 3, FUND: 40})
+    assert held_prices(ctx) == {"TCS": None, FUND: PRICE} and "TCS" not in ctx.snapshots
+    gather_snapshots(ctx, ())
+    assert held_prices(ctx) == {"TCS": None, FUND: PRICE} and live_value(ctx) == 40 * PRICE
+    assert held_prices(ctx, last_close=True) == {"TCS": PRICE, FUND: PRICE}
+
+
+def test_no_fund_is_a_stock_of_the_universe_whatever_the_source_supplies(make_context):
+    broker = FakeBroker()
+    for token, symbol in enumerate(["TCS", "INFY-BE", *FUNDS, "LIQUID1-BE"], start=1):
+        broker.add_equity(symbol, token, [100.0] * 5, end=LAST_SESSION)
+    ctx = make_context(broker)
+    assert [i.tradingsymbol for i in get_universe(ctx, {"TCS", "INFY", *FUNDS})] == ["TCS", "INFY-BE"]
+
+
+def test_the_portfolio_file_is_replaced_whole_or_not_at_all(tmp_path, monkeypatch):
+    path = tmp_path / "next_portfolio.csv"
+    write_portfolio(str(path), {"TCS": 3, FUND: 40, "ABB": 1})
+    assert path.read_bytes() == f"ABB,1\r\n{FUND},40\r\nTCS,3\r\n".encode()  # as the csv module has always written it
+
+    def full(fd):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as m:
+        m.setattr(files.os, "fsync", full)
+        with pytest.raises(OSError, match="no space left"):
+            write_portfolio(str(path), {"TCS": 4})
+    assert read_portfolio(str(path)) == {"TCS": 3, FUND: 40, "ABB": 1} and [*tmp_path.iterdir()] == [path]
+
+    link = tmp_path / "link.csv"
+    link.symlink_to(path)
+    write_portfolio(str(link), {"TCS": 5})
+    assert link.is_symlink() and read_portfolio(str(path)) == {"TCS": 5}
 
 
 # ── whole runs: what sees the units ──────────────────────────────────────

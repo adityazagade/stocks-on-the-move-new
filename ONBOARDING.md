@@ -218,13 +218,13 @@ behind each step.
 | 2 | Load state | `outside.needed`, `read_portfolio`, `init_cash_balance` | First step of `run(ctx)`. Before anything else, a live run and a plan of one read the record of outside holdings, and end here if there was one and it cannot be relied on (ADR-053). Cash is reconstructed from ledgers, never stored |
 | 3 | Token cache | `build_token_cache` | One `instruments("NSE")` call into `ctx.tokens`, then everything is a dict lookup |
 | 3.2 | Account | `reconcile.read_account` | Where the run compares, a live run and a plan of one unless `RECONCILE=off`: the account's holdings and funds, two reads through the `Broker` protocol. A read that fails is an ERROR, and the comparison's entry in `run.json` then has the status `failed` and names the read. It never stops the run, which goes on and can still end well (ADR-042) |
-| 3.5 | Kill switch | `liquidate_all` | Tries to sell every holding of the ledger, writes `OUT_FILE` with what remains, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and no cause holds a sale back (ADR-042). Units of a liquid fund go last (ADR-056). A holding that is on the record of outside holdings, or cannot be told from what is, is not sold and stays in `OUT_FILE`; NSE's list is read for that alone, where the broker's rows leave a holding without an ISIN (ADR-053) |
+| 3.5 | Kill switch | `liquidate_all` | Tries to sell every holding of the ledger, writes `OUT_FILE` with what remains, returns; with `PLAN_ONLY=1` it plans the liquidation and sells nothing. It compares first, by trading symbol alone since it has read no list, and no cause holds a sale back (ADR-042). Units of a liquid fund go last, and stay where section 4 says no order in a fund goes out: a doubt holds this run back too (ADR-056). A holding that is on the record of outside holdings, or cannot be told from what is, is not sold and stays in `OUT_FILE`; NSE's list is read for that alone, where the broker's rows leave a holding without an ISIN (ADR-053) |
 | 4 | Universe | `NseArchives.symbols`, or the `UniverseSource` on the context | Public CSVs from NSE archives, no auth, with a last-good copy under `CACHE_DIR` for the day NSE is down (ADR-020); tests inject a `StaticUniverse`. Empty universe aborts the run |
 | 4.5 | Compare | `reconcile.report` (`compare`, `unsettled_orders`) | The ledger against the broker, as soon as the list is read: each holding's quantity, matched by the ISIN NSE's list gives it, the cash, the day's booked trades and the orders of the day's earlier live runs. It writes `reconcile.csv`, an entry in `run.json` and one WARNING per difference, and corrects nothing. Under `RECONCILE=block_buys`, the default, a run that finds a difference, or cannot look, sends no buy and no top-up. The comparison holds back no sale (ADR-042; section 4); whose the holding is gets asked of every order all the same (ADR-053). What is on record as the owner's own is counted apart and is no difference (ADR-053) |
 | 5 | Regime | `index_regime` (`index_snapshot`, `regime`) | Index close vs its 200-day simple moving average (ADR-024). Only gates buys, never sells. The read asks for 260 candles and is believed only when it is answered, enough, complete and recent; a read that fails a check ends the run here as `failed:RegimeReadError`, before anything is ranked or sold (ADR-041) |
 | 6 | Bands, rank | `NsePriceBands.bands`, `get_universe`, `rank_step` (`gather_snapshots`, `evaluate`, `rank`) | The price bands first: NSE's daily list with a last-good copy, or the lookup on the context (ADR-034); then one candle read per instrument and holding into `ctx.snapshots`; scores, then qualifies; places every name by its rupee turnover and, with `UNIVERSE_MOST_TRADED` set, ranks only the first of them (`by_turnover`, `most_traded`, ADR-044); writes `universe.csv` and `ranking.csv`; see section 4 |
 | 7 | Exits | `prune_portfolio` (`decide_exits`, then `trade`) | Runs every week, bull or bear. What sells a holding is below, under "Exit rules". A holding below `MIN_PRICE_BAND_PCT` is held and named: a WARNING, the `band` column, `stranded` in `run.json` (ADR-034). A holding that has left the most-traded names is judged at its own percentile while it is within the hold rank, and sold as `unranked:turnover` beyond it (ADR-044). With `PARK_CASH_IN=sell` every unit of a liquid fund is sold after them, `sell_all` (ADR-056) |
-| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Units of a liquid fund first (ADR-056), then the worst-ranked holding first, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
+| 8 | Raise cash | `raise_cash_if_needed` | Only when a withdrawal drove cash negative. Units of a liquid fund first (ADR-056), then the worst-ranked holding first; no stock while an order of the day in a fund has no verdict, one kept outside the most-traded names at its own percentile (ADR-044); each sale is sized on the whole sale, at the price its order goes out at, with the DP charge counted once (ADR-040) |
 | 9 | Resize | `resize_positions`, `size` | Off by default: with `RESIZE_AFTER_DAYS=0` only `FORCE_RESIZE=1` makes a rebalance (ADR-043, ADR-055). Above 0, when `strategy_state.json` records none or one that many days ago or more. It saves the date first, and makes none it cannot save (ADR-053). An increase into a disqualified name is skipped, a decrease is not held back for it (ADR-034). An increase at a price below the trailing stop is not sent, `SKIP:below_stop`, and a holding the ranking does not hold is asked here about its stop at the last close (ADR-046). With `UNIVERSE_MOST_TRADED` set, a holding the ranking does not hold is never increased, whatever keeps it out, and is decreased like any other: the refused increase reads `SKIP:disqualified:turnover`, `:price`, `:history` and so on (ADR-044). A holding this run tried to exit is not increased either, whether the exit's order was refused, went unfilled or filled in part: `SKIP:exit_wanted` in `sizing.csv` (ADR-047). Nor is one with a sale booked on the run's date, the withdrawal sale of step 8 for one: `SKIP:sold_today` (ADR-048). Nor is a ranked one beyond `CUT_OFF_PCT`, which the run keeps and would not buy: `SKIP:beyond_cutoff` (ADR-045). And no holding is increased when the comparison holds back the buys: `SKIP:reconcile` (ADR-042). An increase the cash does not cover is paid with units of a liquid fund, whole or not at all (ADR-056) |
 | 9.5 | Trim | `trim_positions` | On every run that gets here, unless `TRIM_ABOVE_WEIGHT` is 0 or 1. A holding worth more than that fraction of equity, 0.15 by default (ADR-055), is sold down to `MAX_WEIGHT` of it, in any regime and with an empty ranking; every holding has a row in `trims.csv`. What it leaves alone is in section 3 (ADR-043) |
 | 10 | Mark to market | `live_value` | Batched `ltp()` |
@@ -463,9 +463,10 @@ backtest inject `NO_BANDS`, the permissive lookup, as they inject
 `StaticUniverse`.
 
 **Rules are pure functions of a snapshot and the parameters** (ADR-021).
-`gather_snapshots` in `pipeline.py` is the one place the candle store is read:
-one frame per instrument and per holding, turned into a `Snapshot` with every
-derived value a rule needs. `evaluate`, `rank`, `exit_check`, `trailing_stop`,
+`take_snapshot` in `context.py` is the one place the candle store is read, and
+`gather_snapshots` in `pipeline.py` calls it for a run: one frame per
+instrument and per holding, turned into a `Snapshot` with every derived value
+a rule needs. `evaluate`, `rank`, `exit_check`, `trailing_stop`,
 `size` and `regime` in `rules.py` take a snapshot and a `StrategyParams` and
 nothing else, which is what lets a backtest call them. Do not give a rule the
 context, the broker or the settings back.
@@ -801,7 +802,11 @@ goes to `ctx.portfolio.units`, whatever the settings say. So:
   else's and unpledged, and no earlier run of the day may have an order that
   filled or may have. The doubt it finds is a WARNING and stands under
   `parked` in `run.json`. From then on an order of the run's own without a
-  verdict stops every further one.
+  verdict stops every further one. This holds for the kill switch too: it
+  names the units it leaves, and they are yours to sell in Kite.
+- **A fund's fill is booked only when it can be one.** A filled quantity that
+  is no whole number, or is more than was asked, books nothing and leaves the
+  order without a verdict. A stock's is booked as ADR-019 and ADR-042 say.
 - **After a sale of units a stock is bought only with money the account
   shows.** A live run sells the fewest units that cover a purchase, once
   every other test has let it through. It then reads the account's funds
@@ -809,8 +814,12 @@ goes to `ctx.portfolio.units`, whatever the settings say. So:
   and prices and tests the stock again. Where the money does not show it
   buys nothing more in that run. A plan and a paper run take the money as
   there at once.
-- **Units are bought and sold on different days.** A day with a sale parks
-  nothing: what is left over waits for the next run.
+- **Units are bought and sold on different days**, whichever fund they are
+  of. A day with a sale parks nothing: what is left over waits for the next
+  run, and so does a change to another fund.
+- **Without a last price units count at the fund's last close**, at the start
+  and on the kill switch's path too, where a stock counts for nothing. The
+  equity a run ends with and `value_after` under `parked` are one valuation.
 - **The fund must be the strategy's alone.** One you hold yourself in the
   same account is on the record of outside holdings, and the run then buys
   none of it (`SKIP:outside_portfolio`). Name another of the table.

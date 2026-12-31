@@ -18,13 +18,16 @@ import pytest
 from fakes import EVEN_WEEK_WEDNESDAY
 from parking_kit import FUND, ISIN, PRICE, Bank
 from stocks_on_the_move import parking as pk
-from stocks_on_the_move.broker import Funds, Holding, Quote
+from stocks_on_the_move.broker import Funds, Holding, OrderStatus, Quote
 from stocks_on_the_move.charges import FUND_SCHEDULE
-from stocks_on_the_move.execution import gross_cost_for_buy, net_proceeds_for_sell, safe_buy, safe_sell
+from stocks_on_the_move.context import TradeIntent
+from stocks_on_the_move.execution import gross_cost_for_buy, net_proceeds_for_sell, safe_buy, safe_sell, trade
 from stocks_on_the_move.funds import FUNDS
 from stocks_on_the_move.ledger import read_portfolio, write_portfolio
 from stocks_on_the_move.outside import write_record
-from stocks_on_the_move.pipeline import run
+from stocks_on_the_move.ownership import Ownership
+from stocks_on_the_move.pipeline import raise_cash_if_needed, run
+from stocks_on_the_move.reconcile import open_in_a_fund
 from stocks_on_the_move.universe import StaticUniverse
 from test_block_buys import earlier_run, order_row
 from test_outside_run import ISINS, LISTINGS, on_record
@@ -33,6 +36,7 @@ from test_reconcile import DRIFTS, LOG, bull_market, entry, read_table
 UNITS = 87
 CASH = 500.0
 SELLS_FUND = (FUND, "SELL")
+OTHER = "LIQUIDADD"
 
 
 def bank(shares: dict[str, int] | None = None, cash: float = CASH) -> Bank:
@@ -572,7 +576,7 @@ def test_no_stock_is_sold_on_top_of_units_without_a_verdict(make_context, caplog
     )
     run(ctx)
     assert broker.sent() == [(FUND, "SELL", 5)]
-    assert "Short by 3875" in caplog.text and "has no verdict: no stock is sold on top" in caplog.text
+    assert "Short by 3875" in caplog.text and "no stock is sold on top of it" in caplog.text
 
 
 FUND_ROW = {"symbol": FUND, "side": "SELL"}
@@ -584,20 +588,153 @@ FUND_ROW = {"symbol": FUND, "side": "SELL"}
         (order_row("OPEN", 0, **FUND_ROW), set()),
         (order_row("SENDING", 0, **FUND_ROW), set()),
         (order_row("COMPLETE", "", **FUND_ROW), set()),
+        (order_row("COMPLETE", "x", **FUND_ROW), set()),
+        (order_row("COMPLETE", "1.5", **FUND_ROW), set()),
+        (order_row("COMPLETE", "-1", **FUND_ROW), set()),
+        (order_row("COMPLETE", "nan", **FUND_ROW), set()),
         (order_row("COMPLETE", 2, **FUND_ROW), {"AAA"}),  # it has its verdict: what is still short, stocks bring
         (order_row("REFUSED", 0, **FUND_ROW), {FUND, "AAA"}),  # its unit, and what one does not bring
         (order_row("OPEN", 0), {"AAA"}),  # a stock's: a sale of it is booked or it is not, as before ADR-056
     ],
-    ids=["open", "sending", "no quantity", "filled", "refused", "a stock's"],
+    ids=[
+        "open",
+        "sending",
+        "no quantity",
+        "no number",
+        "a part of a unit",
+        "below nought",
+        "nan",
+        "filled",
+        "refused",
+        "a stock's",
+    ],
 )
-def test_no_stock_is_sold_on_top_of_an_earlier_runs_units_without_a_verdict(make_context, row, sold):
-    shares = {FUND: 1, "AAA": 20}
+@pytest.mark.parametrize("units", [1, 0])  # with none left and parking off, the earlier run's order is as open
+def test_no_stock_is_sold_on_top_of_an_earlier_runs_units_without_a_verdict(make_context, row, sold, units):
+    shares = {FUND: units, "AAA": 20} if units else {"AAA": 20}
     broker = bank(shares, 2_000.0)
     short = {"cash": 2_000.0, "env_cashflow": -4_000.0, "trim_above_weight": 1}
     ctx = ready(make_context, broker, shares, reconcile="warn", max_positions=1, **short)
     earlier_run(ctx, "091500-live", [row])
     run(ctx)
-    assert {sym for sym, side, _ in broker.sent() if side == "SELL"} == sold
+    assert (ctx.parking is None) == (units == 0)
+    assert {sym for sym, side, _ in broker.sent() if side == "SELL"} == (sold if units else sold - {FUND})
+
+
+@pytest.mark.parametrize("units", [1, 0])
+def test_no_stock_is_sold_on_top_of_an_earlier_table_nobody_can_read(make_context, caplog, units):
+    shares = {FUND: units, "AAA": 20} if units else {"AAA": 20}
+    broker = bank(shares, 2_000.0)
+    short = {"cash": 2_000.0, "env_cashflow": -4_000.0, "trim_above_weight": 1}
+    ctx = ready(make_context, broker, shares, reconcile="warn", max_positions=1, **short)
+    (earlier_run(ctx, "091500-live", []) / "orders.csv").write_text("no,such,table\n")
+    run(ctx)
+    assert broker.sent() == [] and "Short by 2000" in caplog.text
+
+
+# a withdrawal of exactly what whole units bring: no charge, no cushion, and nothing for a hair's sake
+FREE: dict[str, Any] = {"charge_model": "flat", "fees_pct": 0.0, "slippage_pct": 0.0}
+
+
+@pytest.mark.parametrize("units, short, sold", [(2, PRICE, 1), (1, PRICE, 1), (2, 2 * PRICE, 2), (3, PRICE + 0.01, 2)])
+def test_a_withdrawal_sells_not_a_unit_and_not_a_stock_too_many(make_context, units, short, sold):
+    shares = {FUND: units, "AAA": 20}
+    broker = bank(shares, 0.0)
+    more = {"env_cashflow": -short, "reconcile": "warn", "max_positions": 1, "trim_above_weight": 1}
+    ctx = ready(make_context, broker, shares, cash=0.0, **(FREE | more))
+    run(ctx)
+    assert broker.sent() == [(FUND, "SELL", sold)]
+    assert ctx.portfolio.cash == pytest.approx(sold * PRICE - short, abs=1e-6)
+
+
+@pytest.mark.parametrize("units", [5, 1])  # nor a unit of the next fund
+@pytest.mark.parametrize("costs", [FREE, {"slippage_pct": 0.0}], ids=["free", "with charges"])
+def test_a_sum_that_is_a_hair_off_is_one_that_is_covered(make_context, units, costs):
+    """0.1 + 0.2 is no 0.3: what floats add to what is short, or leave of it, costs no unit and no stock."""
+    shares = {FUND: units, OTHER: 5, "AAA": 20}
+    broker = bank(shares, 0.0).list_fund(OTHER, 9_002)
+    ctx = ready(make_context, broker, shares, cash=0.0, reconcile="warn", trim_above_weight=1, **costs)
+    ctx.portfolio.take(shares)
+    ctx.parking = pk.Parking({}, {FUND: units, OTHER: 5})
+    ctx.ownership = Ownership(None, (), {})
+    ctx.portfolio.cash = -(net_proceeds_for_sell(ctx.settings, PRICE, 1, dp_due=True, symbol=FUND) + 5e-7)
+    raise_cash_if_needed(ctx, [])
+    assert broker.sent() == [(FUND, "SELL", 1)] and pk.covered(-ctx.portfolio.cash)
+
+
+# ── one order's doubt stops the next, whichever fund (point 5) ───────────
+
+
+@pytest.mark.parametrize("purpose", PURPOSES, ids=str)
+def test_after_an_order_without_a_verdict_no_other_fund_is_sold_either(make_context, purpose):
+    shares = {FUND: 5, OTHER: 5}
+    broker = bank(shares, 100.0).list_fund(OTHER, 9_002)
+    broker.script_fills(FUND, ("COMPLETE", None, PRICE)).script_fills(OTHER, ("COMPLETE", None, PRICE))
+    ctx = ready(make_context, broker, shares, cash=100.0, **PURPOSES[purpose])
+    run(ctx)
+    assert [sym for sym, _, _ in broker.sent()] in ([FUND], [OTHER])  # the first, and never the second
+    assert ctx.portfolio.units == shares and ctx.parking.sent
+
+
+# ── what a fill has to say to be booked (points 5, 6) ────────────────────
+class Odd(Bank):
+    """An account whose answer on an order in the fund is what a test makes it."""
+
+    answer: tuple[int, bool, float] = (0, True, 0.0)
+
+    def order_status(self, order_id: str) -> OrderStatus:
+        order = self._placed[order_id]
+        if order.symbol != FUND:
+            return super().order_status(order_id)
+        filled, known, price = self.answer
+        return OrderStatus(order_id, "COMPLETE", filled, 0, price, filled_known=known)
+
+
+def odd(filled: int, known: bool, average: float) -> Odd:
+    """Five units and Rs 100 in a bear market, and what is answered on an order for the units."""
+    broker = Odd(ISINS)
+    broker.like(bank().turn(bull=False)).has({FUND: 5}, 100.0)
+    broker.answer = (filled, known, average)
+    return broker
+
+
+@pytest.mark.parametrize("filled, known", [(1, False), (0, False), (-1, True), (6, True), (10**9, True)], ids=str)
+def test_a_quantity_that_cannot_be_books_nothing_and_leaves_the_order_open(make_context, caplog, filled, known):
+    """``1, False`` is what the broker's reader makes of a unit and a half; five units are asked for at the most."""
+    broker = odd(filled, known, PRICE)
+    ctx = ready(make_context, broker, {FUND: 5}, cash=100.0, park_cash_in="sell", reconcile="warn")
+    run(ctx)
+    assert broker.sent() == [(FUND, "SELL", 5)] and ctx.portfolio.units == {FUND: 5}
+    assert ctx.portfolio.cash == 100.0 and read_table(Path(ctx.settings.trades_ledger_file)) == []
+    assert ctx.parking.sellable == {FUND: 5} and ctx.parking.sent and pk.unsettled(ctx, in_a_fund=True)
+    [row] = read_table(ctx.artifacts.path / "orders.csv")
+    assert (row["status"], row["filled_qty"]) == ("COMPLETE", "") and open_in_a_fund(row)
+    assert parked(ctx) == [("SELL", "sell", "SKIP:no_fill:unsettled")]
+    assert "nothing is booked for it" in caplog.text
+
+
+@pytest.mark.parametrize("average", [math.nan, math.inf, 0.0, -1.0], ids=str)
+def test_an_average_that_is_no_price_is_booked_at_the_price_the_order_went_out_at(make_context, average):
+    broker = odd(5, True, average)
+    ctx = ready(make_context, broker, {FUND: 5}, cash=100.0, park_cash_in="sell", reconcile="warn")
+    run(ctx)
+    [row] = read_table(Path(ctx.settings.trades_ledger_file))
+    assert (row["symbol"], row["qty"], float(row["price"])) == (FUND, "5", PRICE) and ctx.portfolio.units == {}
+    worth = 5 * PRICE - FUND_SCHEDULE.charges("SELL", 5 * PRICE) - 15.34
+    assert ctx.portfolio.cash == pytest.approx(100.0 + worth, abs=0.01)
+
+
+def test_a_stock_filled_for_more_than_was_asked_is_no_verdict_to_trade_a_fund_on(make_context):
+    held_before = {FUND: UNITS, "EEE": 7}
+    broker = bank(held_before)
+    broker.settled["EEE"] = 9
+    broker.script_fills("EEE", ("COMPLETE", 8, 100.0))  # seven were
+    ctx = ready(make_context, broker, held_before, reconcile="warn")
+    run(ctx)
+    assert broker.sent() == [("EEE", "SELL", 7)] and pk.unsettled(ctx) and not pk.unsettled(ctx, in_a_fund=True)
+    # and what is booked of a stock is what ADR-019 and ADR-042 say, as before
+    assert [row["qty"] for row in read_table(Path(ctx.settings.trades_ledger_file))] == ["8"]
+    assert [row["filled_qty"] for row in read_table(ctx.artifacts.path / "orders.csv")] == ["8"]
 
 
 def test_the_money_of_a_withdrawals_sale_waits_for_the_credit_before_it_pays_for_a_stock(make_context):
@@ -655,6 +792,9 @@ BOOKS = [
     (math.nan, 1_140.00, "no_price", "no_price"),
     (-1.0, 1_140.00, "no_price", "no_price"),
     (1_139.995, 1_140.005, 1_139.99, 1_140.01),  # off the grid: down for a sale, up for a purchase
+    (1_140.004, 1_140.001, "crossed_book", "crossed_book"),  # and on the grid they would not cross
+    (10.009, 10.011, "spread", "spread"),  # two hundredths of a per cent off the grid, and two tenths on it
+    (0.009, 0.009, "no_price", "no_price"),  # there is nothing below a paisa to go out at
 ]
 
 
@@ -671,6 +811,10 @@ def test_a_sale_that_takes_any_bid_asks_for_nothing_but_the_bid(make_context):
     for bid, ask in ((1_000.0, None), (1_000.0, 1_140.0), (1_150.0, 1_140.0), (1_000.0, math.nan)):
         broker.quote_fund(bid, ask)
         assert pk.price_of(ctx, FUNDS[FUND], "SELL", any_bid=True) == bid
+    broker.quote_fund(1_000.009, None)
+    assert pk.price_of(ctx, FUNDS[FUND], "SELL", any_bid=True) == 1_000.0
+    broker.quote_fund(0.009, None)
+    assert pk.price_of(ctx, FUNDS[FUND], "SELL", any_bid=True) == "no_price"
     broker.quotes.clear()
     assert pk.price_of(ctx, FUNDS[FUND], "SELL", any_bid=True) == "no_price"
 
@@ -696,3 +840,38 @@ def test_a_fund_never_goes_out_from_the_way_a_stock_does(make_context, caplog):
     assert safe_sell(ctx, FUND, 1) is None and safe_buy(ctx, FUND, 1) is None  # it would be a MARKET order
     assert broker.orders == [] and "a liquid fund is traded by the parking alone" in caplog.text
     assert [*ctx.portfolio.refusals.values()] == ["liquid_fund"] * 2
+
+
+NOT_THE_PARKINGS = [
+    ("SELL", "unpark:sell", 1, (PRICE, "MARKET")),
+    ("BUY", "park", 1, (PRICE, "MARKET")),
+    ("BUY", "unpark:sell", 1, (PRICE, "LIMIT")),
+    ("SELL", "park", 1, (PRICE, "LIMIT")),
+    ("SELL", "direct", 1, (PRICE, "LIMIT")),
+    ("SELL", "kill_switch", 1, (PRICE, "LIMIT")),
+    ("SELL", "unpark:sell", 1, (0.0, "LIMIT")),
+    ("SELL", "unpark:sell", 1, (math.nan, "LIMIT")),
+    ("SELL", "unpark:sell", 1, (math.inf, "LIMIT")),
+    ("SELL", "unpark:sell", 0, (PRICE, "LIMIT")),
+]
+
+
+@pytest.mark.parametrize("plan", [False, True], ids=["live", "plan"])
+@pytest.mark.parametrize("side, reason, units, checked", NOT_THE_PARKINGS)
+def test_what_is_no_order_of_the_parkings_does_not_go_out(make_context, caplog, plan, side, reason, units, checked):
+    broker = bank()
+    ctx = ready(make_context, broker, plan_only=plan)
+    ctx.portfolio.take({FUND: UNITS})
+    intent = TradeIntent(FUND, side, units, reason, PRICE)
+    assert trade(ctx, intent, checked=checked) is None
+    assert broker.orders == [] and ctx.portfolio.orders == [] and ctx.portfolio.units == {FUND: UNITS}
+    assert ctx.portfolio.refusals == {intent: "liquid_fund"} and "no order of the parking's" in caplog.text
+
+
+@pytest.mark.parametrize("side, reason", [("SELL", "unpark:withdrawal"), ("BUY", "park")])
+def test_what_is_one_goes_out_as_it_is(make_context, side, reason):
+    broker = bank()
+    ctx = ready(make_context, broker)
+    fill = trade(ctx, TradeIntent(FUND, side, 2, reason, PRICE), checked=(PRICE, "LIMIT"))
+    assert fill is not None and fill.filled == 2
+    assert [(o.order_type, o.limit_price) for o in broker.orders] == [("LIMIT", PRICE)]
