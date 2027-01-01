@@ -1526,7 +1526,7 @@ def test_promote_copies_the_bytes_once_and_then_has_nothing_to_offer(client, set
     assert _ledger_bytes(settled) == before
     html = client.get("/promote", params={"done": "true"}).text
     assert "Portfolio promoted." in html
-    assert "nothing new to promote" in html and 'action="/promote"' not in html
+    assert "Nothing to do: the current portfolio is what this run left." in html and 'action="/promote"' not in html
     assert client.post("/promote", data={"_token": "tok"}).status_code == 409
 
 

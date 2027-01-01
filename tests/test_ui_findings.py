@@ -390,6 +390,17 @@ def test_a_booking_run_with_something_to_look_at_is_said_to_have_it_before_anoth
     assert "See to it" not in html
 
 
+def test_a_day_that_was_booked_is_said_to_be_before_it_is_booked_again(page, root):
+    _run(root, "2026-09-09/092000-live", orders=[])
+    client, _ = page(live=True)
+    assert "Booked today" not in client.get("/").text
+    _run(root, "2026-09-16/092000-live", orders=[])
+    html = client.get("/").text
+    assert "Another run decides again and sends new orders." in _part(html, "Booked today", "</li>")
+    assert "disabled" not in _booking_button(html)  # it is the owner's to decide
+    assert "sends new orders" not in page()[0].get("/").text
+
+
 def test_a_plan_of_another_day_is_said_to_be_one(page, root):
     _run(root, "2026-09-15/184000-plan", orders=PLANNED)
     html = page()[0].get("/").text
@@ -581,6 +592,7 @@ def test_promote_has_the_verdicts_before_the_button_and_claims_nothing_of_the_br
     assert head[:6] == list(findings.LEADING) and set(head) == set(ORDER_COLUMNS)
     assert html.index("Order turned down") < html.index('action="/promote"') and "simulated" not in html
     done = client.post("/promote", data={"_token": "tok"}).text
+    assert "before you copy it" in html and "before you copy it" not in done
     assert "Portfolio promoted." in done and "The next run starts from it." in done and 'action="/promote"' not in done
     for claim in ("matches", "in sync", "reconciled"):
         assert claim not in done

@@ -7,8 +7,8 @@
 
 {% if newest %}<section class="card source"><h2>From {{ 'a live run' if real else 'a run whose mode is not on record' if real is none else 'a paper run' }} {{ ui.badge('mode', newest.mode) }} <small><a href="/runs/{{ newest.id }}">{{ newest.id }}</a>, the newest completed booking run, finished {{ ui.stamp(newest.finished) }}</small></h2>
 {% if real is false %}<p>Its fills were <strong>simulated</strong>: no order of it went to Kite. To promote it changes what the next run takes as the portfolio.</p>
-{% else %}<p>Compare the next portfolio below with Kite's positions and holdings for this account, and look at every order that is not complete, before you copy it.</p>{% endif %}
-<p class="{{ 'quiet' if check.allowed or check.kind == 'done' }}">{% if check.allowed %}{{ ui.file(files.next) }} is what that run left.{% elif check.kind == 'done' %}Nothing to do: {{ check.reason }}.{% else %}<strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.{% endif %}</p>
+{% elif check.kind != 'done' %}<p>Compare the next portfolio below with Kite's positions and holdings for this account, and look at every order that is not complete, before you copy it.</p>{% endif %}
+<p class="{{ 'quiet' if check.allowed or check.kind == 'done' }}">{% if check.allowed %}{{ ui.file(files.next) }} is what that run left.{% elif check.kind == 'done' %}Nothing to do: the current portfolio is what this run left.{% else %}<strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.{% endif %}</p>
 </section>
 {% if real is false and band.booking_mode == 'live' and not done %}<p class="note bad"><strong>A simulated portfolio, and the console is live.</strong> The next live run would take these shares as held, and Kite does not have them.</p>{% endif %}
 {{ ui.findings(findings, newest) }}

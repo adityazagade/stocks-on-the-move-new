@@ -275,6 +275,7 @@ def create_app(
             "plan": run_view(plan) if plan else None,
             "plan_is_of_today": plan is not None and plan.day == today.date().isoformat(),
             "newest_booking": booking,
+            "booked_today": booking is not None and booking.day == today.date().isoformat(),
             "booking_found": len(findings.findings(booking)) if booking else 0,
             "booking_is_older": plan and booking and (booking.day, booking.name) < (plan.day, plan.name),
             "check": promotion(c, every, launch["child"]),
