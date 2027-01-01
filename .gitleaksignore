@@ -4,3 +4,12 @@
 # The request-token constant in the ADR-005 tests as first committed; test data, not a
 # credential. Replaced by a low-entropy value in the ADR-012 commit; this covers history.
 32b9849b352d3162e925341465e61a60f5765e4f:tests/test_kite_auth.py:generic-api-key:26
+
+# The placeholder keys of the .env lines in the ADR-061 tests: "{KEY}" in an f-string, and
+# the letter "a" with the next line of the file behind it. Test data, not a credential.
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:44
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:156
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:157
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:158
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:181
+548200eb82743e27d096ece3d0057f23a3a756bf:tests/test_ui_env.py:kite-credential-assignment:258
