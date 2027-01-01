@@ -31,6 +31,7 @@ from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.reporting import EXIT_COLUMNS, PARKING_COLUMNS, TRIM_COLUMNS
 from stocks_on_the_move.settings import EXAMPLE_SECTIONS
 from stocks_on_the_move.ui import display, nse_files, writes
+from stocks_on_the_move.ui import launcher as launcher_mod
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
 from stocks_on_the_move.ui.launcher import UPDATE_COMMAND, Launcher, LauncherBusy
@@ -886,6 +887,7 @@ def test_the_names_the_console_reads_nse_s_files_by_are_the_module_s_own():
     """The console does not import ``nse_history`` (ADR-039), so what it has written out again is held here."""
     for name in ("LOG_FILE", "STORE_DIR", "COVERAGE_FILE", "MANIFEST_FILE", "REFUSED_FILE", "SETTLE_DAYS"):
         assert getattr(nse_files, name) == getattr(nh, name)
+    assert nh.get_args(nh.Kind) == nse_files.KINDS and nh.get_args(nh.Answer) == nse_files.ANSWERS
     assert set(nse_files.SETTLED_STATES) < set(nh.get_args(nh.State))
     assert nh.gaps([_traded(NSE_FIRST), _nothing(NSE_FIRST)]) == []
     assert UPDATE_COMMAND[1:] == ("-m", "stocks_on_the_move.nse_history", "update")
@@ -895,7 +897,7 @@ def test_the_data_page_says_what_was_asked_for_and_what_the_store_holds(data_pag
     client, _ = data_page()
     html = client.get("/data").text
     assert f"{NSE_FIRST} to {YESTERDAY}" in html and f"last asked on {NOW.date()}" in html
-    assert f"yes <small>yesterday, {YESTERDAY}, was asked for" in html
+    assert f"Asked through yesterday</dt><dd>yes <small>yesterday was {YESTERDAY}</small>" in html
     assert f"{NSE_FIRST} to {NSE_FIRST + timedelta(days=6)}" in html and "5 sessions" in html
     assert f'title="{nh.digest_of(nse / "store" / "manifest.json")}"' in html  # what a summary names the store by
     assert "stands only when it is asked for once that day is 7 days old" in html  # the store ends before the files
@@ -904,11 +906,17 @@ def test_the_data_page_says_what_was_asked_for_and_what_the_store_holds(data_pag
 
     # a line that is still being written is passed over, and so is a row that does not read
     with (nse / nh.LOG_FILE).open("a") as log:
-        log.write("gone,new,held,2026-09-14,\n2027-01-01,new,held,2027-01-0")
+        log.write("gone,new,held,2026-09-14,\n2027-01-01,newer,held,2027-01-02,\n2027-01-01,new,kept,2027-01-02,\n")
+        log.write("2027-01-01,new,held,2027-01-0")
+    assert f"{NSE_FIRST} to {YESTERDAY}" in client.get("/data").text
+    with (nse / nh.LOG_FILE).open("ab") as log:
+        log.write(b"2,\xe2\x82")  # and the cut can be inside a character
     assert f"{NSE_FIRST} to {YESTERDAY}" in client.get("/data").text
 
-    lines = (nse / nh.LOG_FILE).read_text().splitlines(keepends=True)
-    (nse / nh.LOG_FILE).write_text("".join(lines[:5]))
+    lines = (nse / nh.LOG_FILE).read_bytes().splitlines(keepends=True)
+    (nse / nh.LOG_FILE).write_bytes(b"".join(lines[:5]))
+    assert f"no <small>yesterday was {YESTERDAY}</small>" in client.get("/data").text
+    nh.append_log(nse / nh.LOG_FILE, nh.Asked(NOW.date(), "new", "absent", NOW.date()))  # a day past yesterday
     assert f"no <small>yesterday was {YESTERDAY}</small>" in client.get("/data").text
 
 
@@ -935,7 +943,7 @@ def test_a_calendar_its_manifest_does_not_name_is_read_once_more_and_then_not_sh
 @pytest.mark.parametrize(
     ("path", "body", "said"),
     [
-        ("fetch_log.csv", b"\xff\xfe", "fetch_log.csv does not read as a table."),
+        ("fetch_log.csv", b"\xff\xfe\n", "fetch_log.csv does not read as a table."),
         ("fetch_log.csv", b"when,what\n1,2\n", "fetch_log.csv does not have the columns it is known by."),
         ("fetch_log.csv", None, "Nothing was ever fetched."),
         ("store/coverage.csv", None, "The store is being replaced, or is not whole"),
@@ -1011,11 +1019,17 @@ def test_an_update_waits_for_a_run_and_a_run_waits_for_no_update(data_page, sett
     assert _start(client, mode="plan").status_code == 303 and launcher.busy and launcher.updating
 
 
-def test_no_update_is_offered_before_the_first_fetch(data_page, nse):
+@pytest.mark.parametrize("row", [None, "2026-09-13,bad,held,2026-09-14,", "2026-09-13,new,bad,2026-09-14,"])
+def test_no_update_is_offered_before_the_first_fetch(data_page, nse, row):
+    """Nor over a log in which the command reads no row: it would end at once, and say that nothing was fetched."""
     client, launcher = data_page()
     (nse / nh.LOG_FILE).unlink()
+    if row is not None:
+        (nse / nh.LOG_FILE).write_text(",".join(nh.LOG_COLUMNS) + f"\n{row}\n")
+    assert nh.fetched_range(nse) is None
     html = client.get("/data").text
     assert 'action="/data/update"' not in html and "nse_history fetch --from 2010-01-01" in html
+    assert 'action="/data/update"' not in client.get("/data/update").text  # the part that is asked for alone
     refused = _update(client)
     assert refused.status_code == 409 and "Nothing was ever fetched." in refused.text and launcher.update is None
 
@@ -1271,12 +1285,35 @@ def test_a_page_looks_at_a_child_once(launched, monkeypatch):
     client, launcher = launched()
     assert _start(client, mode="plan").status_code == 303
     assert launcher.current is not None and launcher.current.wait(20) == 0
-    looks = iter([None, 0, 0, 0])
-    monkeypatch.setattr(launcher.current.process, "poll", lambda: next(looks))
-    panel = client.get("/launch", headers={"HX-Request": "true"})
-    assert (
-        'hx-trigger="every 2s"' in panel.text and "status-running" in panel.text and "HX-Redirect" not in panel.headers
-    )
+    for path in ("/", "/launch"):
+        looks = iter([None, 1, 0, 0])
+        monkeypatch.setattr(launcher.current.process, "poll", lambda looks=looks: next(looks))
+        panel = client.get(path, headers={"HX-Request": "true"})
+        assert 'hx-trigger="every 2s"' in panel.text and "exited" not in panel.text
+        assert next(looks) == 1 and "HX-Redirect" not in panel.headers  # it looked no second time
+
+
+def test_an_ended_child_is_shown_with_what_it_said_last_and_waited_for_once(launched, monkeypatch):
+    """Its end is known before its last lines are copied, and nothing asks for them after the page that says so."""
+    client, launcher = launched()
+    assert _start(client, mode="plan").status_code == 303
+    child = launcher.current
+    assert child is not None and child.wait(20) == 0
+
+    def copies_late():
+        time.sleep(0.3)
+        child.lines.append("the last line")
+
+    child.pump = threading.Thread(target=copies_late, daemon=True)
+    child.pump.start()
+    assert "the last line" in client.get("/launch").text
+
+    held_open = threading.Event()  # by a browser that the child opened, say
+    child.pump = threading.Thread(target=held_open.wait, daemon=True)
+    child.pump.start()
+    monkeypatch.setattr(launcher_mod, "LAST_WORDS", 0.1)
+    assert child.seen().returncode == 0 and child.pump is None
+    held_open.set()
 
 
 def test_today_page_without_a_session(launched):

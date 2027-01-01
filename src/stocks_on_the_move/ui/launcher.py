@@ -26,6 +26,7 @@ OVERLAY: dict[str, dict[str, str]] = {"plan": {"PLAN_ONLY": "1"}, "book": {"PLAN
 DEFAULT_COMMAND: tuple[str, ...] = (sys.executable, "-m", "stocks_on_the_move")
 UPDATE_COMMAND: tuple[str, ...] = (sys.executable, "-m", "stocks_on_the_move.nse_history", "update")
 KEEP_LINES = 400  # of the child's output, the last this many are shown
+LAST_WORDS = 2.0  # seconds to wait for what an ended child said last
 
 
 class LauncherBusy(RuntimeError):
@@ -63,14 +64,22 @@ class Child:
         return self.process.poll() is None
 
     def seen(self) -> Seen:
-        code = self.process.poll()  # before the lines, so that what an ended child last said is among them
+        """The child now. Of one that has ended, with its last lines: nothing asks for them again.
+
+        They are waited for once and not for ever: a browser that the child
+        opened can hold the pipe open long after it.
+        """
+        code, pump = self.process.poll(), self.pump
+        if code is not None and pump is not None:
+            pump.join(LAST_WORDS)
+            self.pump = None
         return Seen(self.mode, self.started, tuple(self.lines), code)
 
     def wait(self, timeout: float | None = None) -> int:
         """Block until the child exits and its output is fully copied; the exit code."""
-        code = self.process.wait(timeout)
-        if self.pump is not None:
-            self.pump.join(timeout)
+        code, pump = self.process.wait(timeout), self.pump
+        if pump is not None:
+            pump.join(timeout)
         return code
 
 

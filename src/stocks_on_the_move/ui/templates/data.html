@@ -8,7 +8,7 @@
 
 <dl class="tiles">
   <div><dt>Days asked for</dt><dd>{% if held.fetched %}{{ held.fetched.first }} to {{ held.fetched.last }} <small>last asked on {{ held.fetched.asked_on }}</small>{% else %}none <small>{{ held.fetched_said }}</small>{% endif %}</dd></div>
-  <div><dt>Up to date</dt><dd>{% if not held.fetched %}no{% elif up_to_date %}yes <small>yesterday, {{ yesterday }}, was asked for</small>{% else %}no <small>yesterday was {{ yesterday }}</small>{% endif %}</dd></div>
+  <div><dt>Asked through yesterday</dt><dd>{% if asked_through %}yes{% else %}no{% endif %} <small>yesterday was {{ yesterday }}</small></dd></div>
   <div><dt>The store's days</dt><dd>{% if held.store %}{{ held.store.first }} to {{ held.store.last }} <small>{{ '{:,}'.format(held.store.sessions) }} sessions</small>{% else %}none <small>{{ held.store_said }}</small>{% endif %}</dd></div>
   <div><dt>Built</dt><dd>{% if held.store %}{{ held.store.built.strftime('%Y-%m-%d %H:%M') }} <small>named <code title="{{ held.store.digest }}">{{ held.store.digest[:12] }}</code> by its digest</small>{% else %}–{% endif %}</dd></div>
 </dl>

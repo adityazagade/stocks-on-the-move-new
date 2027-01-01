@@ -40,7 +40,7 @@ from stocks_on_the_move.ledger import last_resize_date, load_state
 from stocks_on_the_move.settings import Settings, SettingsError
 from stocks_on_the_move.ui import display, nse_files, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
-from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy, Seen
+from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy, Seen
 from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
 from stocks_on_the_move.ui.settings_view import settings_groups
 
@@ -153,12 +153,19 @@ def create_app(
             raise HTTPException(status_code=404, detail="no such run")
         return run
 
-    def run_created_by(child: Seen | None) -> RunInfo | None:
+    def look(child: Child | None) -> Seen | None:
+        """One look at a child, for the whole of a page, and before the page's files are read.
+
+        One that ends meanwhile is then shown as going, and the page asks again.
+        """
+        return child.seen() if child is not None else None
+
+    def run_created_by(child: Seen | None, every: list[RunInfo]) -> RunInfo | None:
         """The oldest run directory that started after the child did: the one it made."""
         if child is None:
             return None
         created = None
-        for run in runs_mod.list_runs(runs_dir, now()):  # newest first
+        for run in every:  # newest first
             try:
                 started = datetime.fromisoformat(run.started)
             except ValueError:
@@ -167,18 +174,14 @@ def create_app(
                 created = run
         return created
 
-    def promotion(every: list[RunInfo]) -> writes.Promotion:
+    def promotion(every: list[RunInfo], child: Seen | None) -> writes.Promotion:
         """``promotion_check``, and not while the console's own booking run has yet to make its directory."""
-        if launcher.busy and launcher.current is not None and launcher.current.mode == "book":
+        if child is not None and child.running and child.mode == "book":
             return writes.Promotion(False, writes.RUN_GOING, "not_yet")
         return writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every)
 
-    def launch_context() -> dict[str, Any]:
-        child = launcher.current.seen() if launcher.current is not None else None
-        return {"child": child, "created": run_created_by(child)}
-
     def today_context() -> dict[str, Any]:
-        today = now()
+        today, child = now(), look(launcher.current)
         record = load_session(Path(settings.kite_session_file))
         session = {  # the record's identity and age; never its token
             "user_id": record.user_id if record else "",
@@ -191,13 +194,14 @@ def create_app(
             "nav": "today",
             "newest_plan": next((r for r in every if r.mode == "plan"), None),
             "newest_booking": next((r for r in every if r.books), None),  # whatever became of it
-            "check": promotion(every),
+            "check": promotion(every, child),
             "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
             "today": today,
             "weekday_ok": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
             "session": session,
-            **launch_context(),
+            "child": child,
+            "created": run_created_by(child, every),
         }
 
     # -- today and the launcher -----------------------------------------------
@@ -207,10 +211,10 @@ def create_app(
 
     @app.get("/launch", response_class=HTMLResponse)
     def launch_panel(request: Request) -> Response:
-        context = launch_context()
-        child = context["child"]
+        child = look(launcher.current)
+        created = run_created_by(child, runs_mod.list_runs(runs_dir, now()))
         going = child is not None and child.running
-        return render_polled(request, "partials/launch.html", going=going, page="/", **context)
+        return render_polled(request, "partials/launch.html", going=going, page="/", child=child, created=created)
 
     @app.post("/runs/start", response_class=HTMLResponse)
     def start_run(
@@ -372,6 +376,7 @@ def create_app(
             return RedirectResponse("/account", status_code=303)
 
     def promote_context(*, done: bool = False, error: str = "") -> dict[str, Any]:
+        child = look(launcher.current)
         every = runs_mod.list_runs(runs_dir, now())
         newest = runs_mod.newest_booking_run(every)
         current, following = Path(settings.portfolio_file), Path(settings.out_file)
@@ -384,7 +389,7 @@ def create_app(
             "done": done,
             "error": error,
             "rows": rows,
-            "check": promotion(every),
+            "check": promotion(every, child),
             "newest": newest,
             "orders": runs_mod.read_table(newest, "orders") if newest else None,
             "files": {"current": settings.portfolio_file, "next": settings.out_file},
@@ -401,7 +406,8 @@ def create_app(
         with acting:
             require_token(request, form_token)
             current, following = Path(settings.portfolio_file), Path(settings.out_file)
-            check = promotion(runs_mod.list_runs(runs_dir, now()))
+            child = look(launcher.current)
+            check = promotion(runs_mod.list_runs(runs_dir, now()), child)
             if not check.allowed:
                 return render(request, "promote.html", status_code=409, **promote_context(error=check.reason))
             writes.promote(current, following)
@@ -456,36 +462,34 @@ def create_app(
         return render(request, "backtest.html", **context)
 
     # -- NSE's files --------------------------------------------------------------
-    def update_refused(updating: bool) -> str:
+    def update_refused(run: Seen | None, update: Seen | None, held: nse_files.Held) -> str:
         """Why an update cannot start now, or nothing. A run that is going waits for no update, so it is looked for."""
-        if updating:
+        if update is not None and update.running:
             return "An update is already going."
-        if launcher.busy:
+        if run is not None and run.running:
             return "A run is going. Start the update when it has ended."
         going = next((r for r in runs_mod.list_runs(runs_dir, now()) if r.display_status == "running"), None)
         if going is not None:
             return f"The run {going.id} is going. Start the update when it has ended."
-        return ""
+        return held.fetched_said
 
-    def update_context() -> dict[str, Any]:
-        update = launcher.update.seen() if launcher.update is not None else None
-        return {"update": update, "refused_now": update_refused(update is not None and update.running)}
-
-    def data_context(error: str = "") -> dict[str, Any]:
+    def data_context() -> dict[str, Any]:
         today = now()
+        run, update = look(launcher.current), look(launcher.update)
         files_dir = Path(settings.nse_files_dir)
         held = nse_files.held(files_dir)
+        yesterday = today.date() - timedelta(days=1)
         return {
             "nav": "data",
-            "error": error,
             "files_dir": files_dir,
             "held": held,
-            "yesterday": today.date() - timedelta(days=1),
-            "up_to_date": held.up_to_date(today.date()),
+            "yesterday": yesterday,
+            "asked_through": held.asked_through(yesterday),
             "settle_days": nse_files.SETTLE_DAYS,
             "run_day": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
-            **update_context(),
+            "update": update,
+            "refused_now": update_refused(run, update, held),
         }
 
     @app.get("/data", response_class=HTMLResponse)
@@ -494,7 +498,7 @@ def create_app(
 
     @app.get("/data/update", response_class=HTMLResponse)
     def update_panel(request: Request) -> Response:
-        context = update_context()
+        context = data_context()
         update = context["update"]
         going = update is not None and update.running
         return render_polled(request, "partials/update.html", going=going, page="/data", **context)
@@ -505,10 +509,9 @@ def create_app(
     ) -> Response:
         with acting:
             require_token(request, form_token)
-            held = nse_files.held(Path(settings.nse_files_dir))
-            why = update_refused(launcher.updating) or held.fetched_said
-            if why:
-                return render(request, "data.html", status_code=409, **data_context(error=why))
+            context = data_context()
+            if why := context["refused_now"]:
+                return render(request, "data.html", status_code=409, **{**context, "error": why})
             launcher.start_update()
             return RedirectResponse("/data", status_code=303)
 

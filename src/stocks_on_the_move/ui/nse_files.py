@@ -1,7 +1,7 @@
 """What is in hand of NSE's daily files and of the store built from them, read as plain files (ADR-060).
 
 The console does not import ``nse_history``, which makes these files: the
-names and the two words of it that are needed here are written out again, and
+names and the words of it that are needed here are written out again, and
 ``tests/test_ui.py`` holds them to the module's own.
 
 A build takes the store away and puts the new one in its place, so a read can
@@ -16,7 +16,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 from stocks_on_the_move.context import IST
@@ -26,6 +26,8 @@ STORE_DIR = "store"
 COVERAGE_FILE = "coverage.csv"
 MANIFEST_FILE = "manifest.json"
 REFUSED_FILE = "coverage-refused.csv"
+KINDS = ("old", "new", "bundle")  # what a row of the log can be about, and what the archive can have answered
+ANSWERS = ("held", "absent", "failed")
 SETTLED_STATES = ("session", "holiday")  # the two that a build takes; any other day is one it refuses
 SETTLE_DAYS = 7  # how old a day is when the archive's "no such file" for it stands
 NAMED = 20  # refused days named on the page before it says how many more
@@ -75,8 +77,9 @@ class Held:
     refused: Refused | None
     refused_said: str
 
-    def up_to_date(self, today: date) -> bool:
-        return self.fetched is not None and self.fetched.last >= today - timedelta(days=1)
+    def asked_through(self, yesterday: date) -> bool:
+        """Whether yesterday was asked for. What the archive answered is the log's to say, and the store's."""
+        return self.fetched is not None and self.fetched.last == yesterday
 
     @property
     def store_is_behind(self) -> bool:
@@ -120,9 +123,8 @@ def _read(path: Path) -> bytes | None:
 def _rows(path: Path, body: bytes, needed: tuple[str, ...]) -> list[dict[str, str]]:
     """The rows of a CSV. A last line with no end to it is still being written, and is passed over."""
     try:
-        text = body.decode("utf-8")
-        whole = text[: text.rfind("\n") + 1]
-        reader = csv.DictReader(whole.splitlines())
+        whole = body[: body.rfind(b"\n") + 1]  # cut as bytes: the end can fall inside a character
+        reader = csv.DictReader(whole.decode("utf-8").splitlines())
         rows = [{key: value or "" for key, value in row.items() if key is not None} for row in reader]
         names = reader.fieldnames or []
     except (ValueError, csv.Error):
@@ -138,7 +140,9 @@ def _fetched(path: Path) -> Fetched | None:
         return None
     days: list[date] = []
     asked: list[date] = []
-    for row in _rows(path, body, ("day", "asked_on")):
+    for row in _rows(path, body, ("day", "kind", "answer", "asked_on")):
+        if row["kind"] not in KINDS or row["answer"] not in ANSWERS:
+            continue
         try:
             day, asked_on = date.fromisoformat(row["day"]), date.fromisoformat(row["asked_on"])
         except ValueError:
