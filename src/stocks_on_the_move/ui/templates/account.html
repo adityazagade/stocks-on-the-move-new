@@ -33,17 +33,18 @@
   {% if recorded %}<div class="note good" role="status"><strong>{{ 'Withdrawal' if recorded.amount.startswith('-') else 'Deposit' }} recorded.</strong> Row {{ recorded_at }} of the ledger: {{ recorded.date }} · <b>{{ recorded.amount }}</b> · {{ recorded.note }}
   <p>The next run counts it. The figures at the top stay as they are until a booking run has completed: they are what the last one left.</p></div>{% endif %}
   {% if error %}<div class="note bad" role="alert" id="cash-error"><strong>Not recorded.</strong> {{ error }}
-  {% if moved and cash_ledger.rows %}{% set last = cash_ledger.rows[-1] %}<p>Its last row now, {{ cash_ledger.rows | length }} of {{ cash_ledger.rows | length }}: {{ last.date }} · <b>{{ last.amount }}</b> · {{ last.note }}. If that is this one, there is nothing more to do.</p>{% endif %}</div>{% endif %}
+  {% if wrong == 'ledger' and cash_ledger.rows %}{% set last = cash_ledger.rows[-1] %}<p>Its last row now, {{ cash_ledger.rows | length }} of {{ cash_ledger.rows | length }}: {{ last.date }} · <b>{{ last.amount }}</b> · {{ last.note }}. If that is this one, there is nothing more to do.</p>{% endif %}</div>{% endif %}
+  {% macro told(field) %}{% if wrong == field %} aria-invalid="true"{% endif %}{% endmacro %}
   <form method="post" action="/account/cashflow#cash" class="row">
     <input type="hidden" name="{{ token_field }}" value="{{ token }}">
     <input type="hidden" name="over" value="{{ cash_ledger.rows | length }}">
-    <label>Date <input type="date" name="day" value="{{ typed.day }}"></label>
-    <label>Amount <input type="text" name="amount" inputmode="text" autocomplete="off" value="{{ typed.amount }}" aria-describedby="cash-how{{ ' cash-error' if error }}"{% if error %} aria-invalid="true"{% endif %}></label>
-    <label class="grow">Note <input type="text" name="note" value="{{ typed.note }}" autocomplete="off"></label>
+    <label>Date <input type="date" name="day" value="{{ typed.day }}"{{ told('day') }}{% if wrong == 'day' %} aria-describedby="cash-error"{% endif %}></label>
+    <label>Amount <input type="text" name="amount" inputmode="text" autocomplete="off" value="{{ typed.amount }}" aria-describedby="cash-how{{ ' cash-error' if wrong == 'amount' }}"{{ told('amount') }}></label>
+    <label class="grow">Note <input type="text" name="note" value="{{ typed.note }}" autocomplete="off"{{ told('note') }}{% if wrong == 'note' %} aria-describedby="cash-error"{% endif %}></label>
     <button type="submit" class="btn"{% if file_changed %} disabled{% endif %}>Record it</button>
   </form>
   <p class="hint" id="cash-how">A deposit is above nought, a withdrawal below: <code>25000</code>, <code>1,25,000.50</code>, <code>-1500</code>. The note is required. One row is appended and none is edited; every run reconstructs its cash from this ledger and the trades.</p>
-  {% with table=cash_ledger, empty_text='no cash flows', plain_id='cash-ledger', mark_row=(recorded_at if recorded else cash_ledger.rows | length if moved else 0) %}{% include "partials/plain_table.html" %}{% endwith %}
+  {% with table=cash_ledger, empty_text='no cash flows', plain_id='cash-ledger', mark_row=(recorded_at if recorded else cash_ledger.rows | length if wrong == 'ledger' else 0) %}{% include "partials/plain_table.html" %}{% endwith %}
 </section>
 
 <section class="card">

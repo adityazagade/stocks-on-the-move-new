@@ -25,22 +25,25 @@ from typing import Any, get_args
 import pytest
 from fastapi.testclient import TestClient
 
-from stocks_on_the_move import artifacts, egress, logging_setup, ownership, parking, reconcile
-from stocks_on_the_move.broker import TERMINAL_STATUSES
+from stocks_on_the_move import artifacts, egress, logging_setup, momentum, ownership, parking, pipeline, reconcile
+from stocks_on_the_move.broker import TERMINAL_STATUSES, Funds
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.execution import ORDER_COLUMNS
 from stocks_on_the_move.reporting import EXIT_COLUMNS
+from stocks_on_the_move.settings import SettingsError
 from stocks_on_the_move.ui import display, findings, research, writes
 from stocks_on_the_move.ui import launcher as launcher_mod
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import DRAWN_UNDER, create_app
 from stocks_on_the_move.ui.configuration import Configuration
 from stocks_on_the_move.ui.launcher import Launcher
+from test_reconcile import DRIFTS, A, bull_market, held, plan_of_a_live_run
 
 WEDNESDAY = datetime(2026, 9, 16, 9, 21, tzinfo=IST)
 MONDAY = datetime(2026, 9, 14, 12, 0, tzinfo=IST)
 IP, CLIENT = "198.51.100.23", "ZZ9876"  # of no page
-AGREES = {"mode": "block_buys", "status": "compared", "buys_held_back": False, "causes": []}
+WITHIN = {"cash_difference": -12.5, "cash_tolerance": 100.0, "holdings_compared": 5}
+AGREES = {"mode": "block_buys", "status": "compared", "buys_held_back": False, "causes": []} | WITHIN
 
 
 # ── the run's words, held to the run ─────────────────────────────────────────
@@ -93,6 +96,52 @@ def test_the_address_s_verdicts_and_the_ways_a_run_stops_are_the_run_s():
     assert stops == {f"aborted:{why}" for why in findings.STOPPED if why.startswith("egress")}
     source = (Path(artifacts.__file__).parent / "pipeline.py").read_text()
     assert set(re.findall(r'"aborted:(\w+)"', source)) == {w for w in findings.STOPPED if not w.startswith("egress")}
+
+
+@pytest.mark.parametrize(
+    ("more_cash", "ledger", "agrees"),
+    [
+        (40.0, {"AAA": 10}, True),
+        (100.01, {"AAA": 10}, False),  # a surplus: the run has no cause for it, and warns of it
+        (-100.01, {"AAA": 10}, False),
+        (None, {"AAA": 10}, False),  # Kite gave no such figure
+        (0.0, {"AAA": 9}, False),
+        (0.0, {}, False),
+    ],
+)
+def test_the_ledger_and_kite_agree_on_a_page_only_where_the_run_said_so(
+    make_context, caplog, more_cash, ledger, agrees
+):
+    broker, cash = bull_market(DRIFTS), 100_000.0
+    net = None if more_cash is None else cash + more_cash
+    broker.set_account([held("AAA", 10, isin=A)], Funds(net=net, cash=cash, opening_balance=cash, live_balance=net))
+    ctx = plan_of_a_live_run(make_context, broker, ledger)
+    with caplog.at_level("INFO"):
+        pipeline.run(ctx)
+    assert any("the ledger and the broker agree" in line for line in caplog.messages) is agrees
+    path = ctx.artifacts.path
+    run = runs_mod.load_run(path.parent.parent, path.parent.name, path.name, now=WEDNESDAY)
+    assert run is not None
+    of_it = [f for f in findings.findings(run) if f.title.startswith(("The ledger", "Kite had", "Not compared"))]
+    assert (findings.checks(run)[1].state == "ok") is agrees and (not of_it) is agrees
+
+
+def test_what_ends_a_start_before_a_run_is_what_the_command_says_and_ends_with(monkeypatch, caplog):
+    monkeypatch.setattr(momentum.Settings, "from_env", lambda: SimpleNamespace(log_level="INFO"))
+    monkeypatch.setattr(momentum, "is_trading_day", lambda *_: False)
+    monkeypatch.setattr(momentum, "configure_logging", lambda _: None)
+    with caplog.at_level("INFO"):
+        momentum.main()
+    assert findings.made_no_run(caplog.messages, 0) and not findings.made_no_run([], 0)
+    assert not findings.made_no_run(caplog.messages, None)  # it goes on
+
+    def refuses():
+        raise SettingsError("no such value")
+
+    monkeypatch.setattr(momentum.Settings, "from_env", refuses)
+    with pytest.raises(SystemExit) as ended:
+        momentum.main()
+    assert ended.value.code == findings.NO_RUN_CODE and findings.made_no_run([], 2) and not findings.made_no_run([], 1)
 
 
 # ── what is made of a run's files ────────────────────────────────────────────
@@ -193,7 +242,35 @@ def test_a_cause_is_said_also_where_nothing_was_held_back_for_it(root):
     assert found[1].text.startswith("Kite had less cash than the ledger; a_new_one.")  # one it has no words for, too
     _run(root, "2026-09-16/084100-plan", orders=[], reconcile=held | {"buys_held_back": False})
     (found,) = findings.findings(_read(root, "2026-09-16/084100-plan"))
-    assert found.level == "look" and "No order was held back" in found.text
+    assert found.level == "look" and "holds back no buy for it" in found.text
+    unsaid = {k: v for k, v in held.items() if k != "buys_held_back"}
+    _run(root, "2026-09-16/084200-plan", orders=[], reconcile=unsaid)
+    (found,) = findings.findings(_read(root, "2026-09-16/084200-plan"))
+    assert "does not say here whether it held back the buys" in found.text and "no buy" not in found.text
+    for causes, title in ((["traded_today"], "Not compared in full"), (["broker_only"], "The ledger and Kite differ")):
+        name = f"2026-09-16/0843{len(title)}-plan"
+        _run(root, name, orders=[], reconcile=AGREES | {"causes": causes})
+        assert [f.title for f in findings.findings(_read(root, name))] == [title]
+
+
+@pytest.mark.parametrize(
+    ("said", "state", "title"),
+    [
+        ({"cash_difference": 100.01}, "look", "Kite had more cash than the ledger"),
+        ({"cash_difference": 100.0}, "ok", None),
+        ({"cash_difference": -100.01}, "look", "Kite had less cash than the ledger"),  # and no cause for it on record
+        ({"moved": [{"from": "OLD", "to": "NEW", "quantity": 5}]}, "look", "A holding has another symbol"),
+        ({"cash_tolerance": None}, "none", None),  # as an older run left it
+        ({"cash_difference": None}, "none", None),
+        ({"holdings_compared": None}, "none", None),
+        ({"causes": None}, "none", None),
+    ],
+)
+def test_a_comparison_is_clean_only_by_what_is_on_record_of_it(root, said, state, title):
+    _run(root, "2026-09-16/084000-plan", orders=[], reconcile=AGREES | said)
+    run = _read(root, "2026-09-16/084000-plan")
+    assert findings.checks(run)[1].state == state
+    assert [f.title for f in findings.findings(run)] == ([title] if title else [])
 
 
 def test_a_clean_run_has_nothing_to_look_at(root):
@@ -369,25 +446,46 @@ def test_today_shows_the_newest_plan_s_findings_and_says_a_booking_run_is_older(
     client, _ = page(live=True)
     html = client.get("/").text
     steps = _text(_part(html, '<ol class="steps">', "</ol>"))
-    assert "2 to look at before you book" in steps and "Older than the latest plan." in steps
+    assert "2 warnings to read before you book" in steps and "Older than the latest plan." in steps
     assert "Buys and top-ups held back" in html and "Proposed sells" in html and "trailing_stop;below_ma100" in html
     assert IP not in html and CLIENT not in html
     _run(root, "2026-09-16/092000-live", orders=[])
     assert "Older than the latest plan." not in client.get("/").text
 
 
-def test_a_booking_run_with_something_to_look_at_is_said_to_have_it_before_another_is_started(page, root):
+def test_an_order_without_a_verdict_is_said_on_today_also_after_a_later_plan(page, root):
     _run(root, "2026-09-16/084000-plan", orders=PLANNED, reconcile=AGREES, egress={"verdict": "match"})
     _run(root, "2026-09-16/092000-live", "failed:NetworkException", orders=BAD_WEEK)
     client, _ = page(live=True)
+    states = r'<li class="(\w+)">\s*<h2><span class="n">'
+    for later in (False, True):  # a plan cannot tell what became of the order
+        if later:
+            _run(root, "2026-09-16/094000-plan", orders=PLANNED)
+        html = client.get("/").text
+        assert re.findall(states, html)[:2] == ["done", "look"]
+        step = _text(_part(html, "Latest booking run</h2>", "</li>"))
+        assert "Order outcome uncertain. Look in Kite before you start another booking run." in step
+        assert ("Older than the latest plan." in step) is later
+        card = _text(_part(html, "Start a live run</h2>", "</ul>"))
+        assert "Order outcome uncertain in 2026-09-16/092000-live . Look in Kite before you start another." in card
+
+
+def test_what_else_a_booking_run_warns_of_is_said_until_a_later_plan(page, root):
+    _run(root, "2026-09-16/084000-plan", orders=PLANNED)
+    _run(root, "2026-09-16/092000-live", orders=[BAD_WEEK[0], BAD_WEEK[3]])
+    client, _ = page(live=True)
     html = client.get("/").text
-    assert re.findall(r'<li class="(\w+)">\s*<h2><span class="n">', html)[:2] == ["done", "look"]
-    assert "4 to look at." in _text(_part(html, "Latest booking run</h2>", "</li>"))
-    assert "See to it before you start another." in _part(html, "Start a live run</h2>", "</ul>")
-    _run(root, "2026-09-16/094000-plan", "failed:BrokerError")  # and a later plan, which failed
+    assert "1 warning." in _text(_part(html, "Latest booking run</h2>", "</li>"))
+    assert "1 warning to read before you start another." in _text(_part(html, "Start a live run</h2>", "</ul>"))
+    _run(root, "2026-09-16/094000-plan", orders=PLANNED)
     html = client.get("/").text
-    assert re.findall(r'<li class="(\w+)">\s*<h2><span class="n">', html)[:2] == ["look", "open"]
-    assert "See to it" not in html
+    assert "before you start another" not in html and "Older than the latest plan." in html
+
+
+def test_a_simulated_order_without_a_verdict_sends_nobody_to_kite(page, root):
+    _run(root, "2026-09-16/092000-paper", "failed:OSError", orders=BAD_WEEK[1:2])
+    _run(root, "2026-09-16/094000-plan", orders=PLANNED)
+    assert "Look in Kite before you start another" not in page(live=True)[0].get("/").text
 
 
 def test_a_day_that_was_booked_is_said_to_be_before_it_is_booked_again(page, root):
@@ -506,6 +604,7 @@ def test_the_run_a_start_made_is_shown_as_it_goes_and_its_login_once_as_a_button
     _until(lambda: "established" in child.lines[-1])
     html = client.get("/").text
     assert 'id="login"' not in html and "Kite waits for your login" not in html
+    assert shown not in html and "the address of the login, which is over" in html
     assert "Kite session established" in _part(html, 'class="said"', "</p>")
 
 
@@ -524,7 +623,7 @@ def test_a_start_that_ends_without_a_run_says_so_and_names_no_other(page, root):
     assert _start(client, "book").status_code == 303
     assert launcher.current is not None and launcher.current.wait(20) == 0
     ended = _text(_part(client.get("/").text, 'aria-label="The run started last">', "</section>"))
-    assert "ended without a run" in ended and "named no directory of a run" in ended
+    assert "ended without a run" in ended and "cannot tell" not in ended
     assert "It said last: Not scheduled trading weekday" in ended and "092000-paper" not in ended
 
 
@@ -534,6 +633,20 @@ def test_a_start_that_fails_says_with_which_code(page):
     assert launcher.current is not None and launcher.current.wait(20) == 2
     ended = _text(_part(client.get("/").text, 'aria-label="The run started last">', "</section>"))
     assert "It stopped with exit code 2" in ended and "no such setting" in ended and "exited 2" in ended
+    assert "ended without a run" in ended
+
+
+@pytest.mark.parametrize("mode", ["plan", "book"])
+def test_a_start_that_names_no_run_is_not_said_to_have_made_none(page, root, mode):
+    """A run names its directory at INFO: under LOG_LEVEL=WARNING it can have sent its orders and not have said so."""
+    client, launcher = page(command="print('2026-09-16 09:30:00 WARNING  a rally')", live=True)
+    _run(root, "2026-09-16/092100-live", orders=[_order("BUY", "AAA", 5, "COMPLETE")])
+    assert _start(client, mode, "LIVE").status_code == 303
+    assert launcher.current is not None and launcher.current.wait(20) == 0
+    ended = _text(_part(client.get("/").text, 'aria-label="The run started last">', "</section>"))
+    assert "run not identified" in ended and "ended without a run" not in ended
+    assert "the console cannot tell which run it made" in ended and "092100-live" not in ended
+    assert ("and in Kite, before you start another" in ended) is (mode == "book")
 
 
 # ── a run's page ─────────────────────────────────────────────────────────────
@@ -543,7 +656,9 @@ def test_the_first_page_of_a_run_has_its_findings_its_checks_and_its_orders(page
     html = client.get("/runs/2026-09-16/092000-live").text
     assert html.index('class="strip"') < html.index("Order outcome uncertain") < html.index('class="rail"')
     assert "90 of 134 filled" in _text(html) and "not on record" in html and "Real orders." in html
-    assert "3 to look at" in client.get("/runs/2026-09-16/092000-live/log").text
+    assert "SELL LOST 150 requested, fill unknown · SENDING" in _text(html) and "0 of 150" not in html
+    assert re.search(r'<td class="num unsure"[^>]*>unknown</td>', html) and "answered" not in html
+    assert "3 warnings" in client.get("/runs/2026-09-16/092000-live/log").text
     _run(root, "2026-09-16/090000-paper", orders=BAD_WEEK[:1])
     html = client.get("/runs/2026-09-16/090000-paper").text
     assert "Simulated" in html and "Real orders." not in html
@@ -603,7 +718,8 @@ def test_promote_says_that_a_paper_run_is_one_and_louder_where_the_console_is_li
     html = page()[0].get("/promote").text
     assert "From a paper run" in html and "no order of it went to Kite" in html and "the console is live" not in html
     html = page(live=True)[0].get("/promote").text
-    assert "A simulated portfolio, and the console is live." in html and "Kite does not have them" in html
+    assert "This portfolio is simulated, and the console is live." in html
+    assert "They may differ from what you hold in Kite." in html and "does not have them" not in html
 
 
 # ── the cash ledger ──────────────────────────────────────────────────────────
@@ -655,9 +771,29 @@ def test_a_row_is_shown_as_it_was_recorded_and_the_same_form_appends_it_once(pag
         "Its last row now, 2 of 2: 2026-09-16 · 125000.50" in _text(again.text) and 'value="1,25,000.50"' in again.text
     )
     assert _record(client, "2", amount="-500", note="out").status_code == 200 and len(_cash(root)) == 3
-    assert "Withdrawal recorded." in client.get("/account", params={"recorded": 3}).text
+    assert "Withdrawal recorded." in client.get("/account", params={"recorded": 3, "under": "drawn"}).text
     for old in (0, -1, 4, 99):
-        assert "recorded.</strong>" not in client.get("/account", params={"recorded": old}).text
+        assert "recorded.</strong>" not in client.get("/account", params={"recorded": old, "under": "drawn"}).text
+    for under in ({}, {"under": "other settings"}):  # with them the ledger can be another one
+        assert "recorded.</strong>" not in client.get("/account", params={"recorded": 3, **under}).text
+
+
+@pytest.mark.parametrize(
+    ("field", "typed"),
+    [
+        ("amount", {"amount": "2,50,00", "note": ""}),
+        ("note", {"amount": "100", "note": " "}),
+        ("day", {"amount": "100", "note": "x", "day": "16/09/2026"}),
+        ("", {"amount": "100", "note": "x", "over": "7"}),  # the ledger has changed: no field is wrong
+    ],
+)
+def test_the_field_that_was_refused_is_the_one_that_is_marked(page, root, field, typed):
+    (root / "cash_ledger.csv").write_text("date,amount,note\n2026-06-01,250000.00,seed\n")
+    form = {"over": "1"} | typed
+    html = _record(page()[0], form.pop("over"), **form).text
+    marked = [tag for tag in re.findall(r"<input[^>]*>", html) if 'aria-invalid="true"' in tag]
+    assert [re.findall(r'name="(\w+)"', tag) for tag in marked] == ([[field]] if field else [])
+    assert all("cash-error" in tag for tag in marked) and 'id="cash-error"' in html and len(_cash(root)) == 1
 
 
 def test_a_refused_row_keeps_what_was_typed_and_a_form_that_does_not_say_its_rows_appends_none(page, root):

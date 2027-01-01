@@ -1,9 +1,8 @@
 {% import "partials/parts.html" as ui %}
 {# What goes now, and what the run started last came to (ADR-064). Asked for again while it goes. #}
 {% macro output() %}<details id="launch-output" class="output"><summary id="launch-output-head">Output of the run</summary>
-<pre class="log child" id="launch-log" tabindex="0" data-follow>{% for line in child.lines %}{% if line.strip().startswith('http') %}{% if login %}<span>(the login: the button above)
-</span>{% else %}<a href="{{ line.strip() }}" target="_blank" rel="noopener">open the Kite login in the browser</a>
-{% endif %}{% else %}{{ ui.log_line(line) }}{% endif %}{% endfor %}</pre>
+<pre class="log child" id="launch-log" tabindex="0" data-follow>{% for line in child.lines %}{% if line.strip().startswith('http') %}<span>({{ 'the login: the button above' if login else 'the address of the login, which is over' }})
+</span>{% else %}{{ ui.log_line(line) }}{% endif %}{% endfor %}</pre>
 <button type="button" class="btn small" id="launch-to-end" data-to-end="launch-log" hidden>Jump to the end</button></details>{% endmacro %}
 <div id="launch" {% if going %}hx-get="/launch" hx-trigger="every 2s" hx-swap="outerHTML"{% elif elsewhere %}hx-get="/launch?of=found" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% if going %}
@@ -20,9 +19,10 @@
 {% elif child %}
 <section class="card ended" aria-label="The run started last">
   <h2>{{ child.label }} of {{ child.started.strftime('%H:%M') }}
-  {% if created %}{{ ui.badge('status', created.display_status) }}{% else %}<span class="badge">ended without a run</span>{% endif %}</h2>
-  {% if created %}<p>{% if made.findings %}<strong>{{ made.findings | length }} to look at.</strong> {% endif %}{% if created_here %}<a href="/runs/{{ created.id }}">{{ 'Review the plan' if created.mode == 'plan' else 'Review its orders' }}</a>{% else %}{{ created.id }} under {{ ui.path(child.runs_dir) }}{% endif %}</p>
-  {% else %}<p>{% if child.returncode == 0 %}It ended by itself and named no directory of a run{% else %}It stopped with exit code {{ child.returncode }} and named no directory of a run{% endif %}{% if last_said %}. It said last: <q>{{ last_said | message_of }}</q>{% endif %}</p>{% endif %}
+  {% if created %}{{ ui.badge('status', created.display_status) }}{% else %}<span class="badge{{ '' if no_run else ' looks' }}">{{ 'ended without a run' if no_run else 'run not identified' }}</span>{% endif %}</h2>
+  {% if created %}<p>{% if made.findings %}<strong>{{ made.findings | warnings }}.</strong> {% endif %}{% if created_here %}<a href="/runs/{{ created.id }}">{{ 'Review the plan' if created.mode == 'plan' else 'Review its orders' }}</a>{% else %}{{ created.id }} under {{ ui.path(child.runs_dir) }}{% endif %}</p>
+  {% else %}{% if not no_run %}<p><strong>The process ended, and the console cannot tell which run it made, if any.</strong> {% if child.mode == 'plan' %}<a href="/runs">Look in Runs</a>.{% else %}<a href="/runs">Look in Runs</a>, and in Kite, before you start another.{% endif %}</p>{% endif %}
+  <p>{% if child.returncode == 0 %}It ended by itself{% else %}It stopped with exit code {{ child.returncode }}{% endif %}{% if last_said %}. It said last: <q>{{ last_said | message_of }}</q>{% endif %}</p>{% endif %}
   {{ output() }}
   <p class="hint">exited {{ child.returncode }}</p>
 </section>

@@ -38,7 +38,7 @@
 {# What a run found (ADR-064), the worst first. ``run`` is linked where the page is not its own. #}
 {% macro findings(found, run) %}{% if found %}<ul class="findings">
 {% for f in found %}<li class="{{ f.level }}">{{ icon('stop' if f.level == 'bad' else 'look') }}<div><strong>{{ f.title }}</strong><p>{{ f.text }}</p>
-{% if f.orders %}<ul class="rows">{% for o in f.orders %}<li><b>{{ o.side }} {{ o.symbol }}</b> {{ o.filled_qty or '?' }} of {{ o.requested_qty }} filled · {{ o.status or 'no status' }}{% if o.order_id %} · order <code>{{ o.order_id }}</code>{% endif %}{% if o.status_message %} · {{ o.status_message }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if f.orders %}<ul class="rows">{% for o in f.orders %}<li><b>{{ o.side }} {{ o.symbol }}</b> {{ o | fill }} · {{ o.status or 'no status' }}{% if o.order_id %} · order <code>{{ o.order_id }}</code>{% endif %}{% if o.status_message %} · {{ o.status_message }}{% endif %}</li>{% endfor %}</ul>{% endif %}
 {% if f.tab %}<a href="/runs/{{ run.id }}/{{ f.tab }}">{{ 'Read the log' if f.tab == 'log' else 'Open ' ~ f.tab }}</a>{% endif %}</div></li>
 {% endfor %}</ul>{% endif %}{% endmacro %}
 
@@ -49,7 +49,9 @@
 <h3>{{ group.title }} <span class="tally">{{ group.table.rows | length }}</span></h3>
 <div class="table-wrap" id="{{ id }}" tabindex="0" role="region" aria-label="{{ group.title }}"><table class="data">
 <thead><tr>{% for c in columns_of(group.table) %}<th class="{{ ('num ' if c.numeric) ~ ('key' if c.name == 'symbol') }}">{{ c.name }}</th>{% endfor %}</tr></thead>
-<tbody>{% for row, cells in cells_of(group.table) %}<tr>{% for cell in cells %}{{ td(cell, key=group.table.columns[loop.index0] == 'symbol') }}{% endfor %}</tr>
+<tbody>{% for row, cells in cells_of(group.table) %}<tr>{% for cell in cells %}{% set name = group.table.columns[loop.index0] %}
+{%- if name == 'filled_qty' and row | unsettled %}<td class="num unsure" title="{{ row.filled_qty or 'nothing' }} in the file, without a final verdict">{{ row | so_far ~ ' so far' if row | so_far else 'unknown' }}</td>
+{%- else %}{{ td(cell, key=name == 'symbol') }}{% endif %}{% endfor %}</tr>
 {% endfor %}</tbody></table></div>
 </section>{% endmacro %}
 
@@ -57,7 +59,7 @@
 {% macro order_view(run, orders, real, id) %}
 <p class="basis">{% if run.mode == 'plan' %}<strong>Plan only.</strong> No order was sent.{% if orders.groups %} The plan reckons that each order fills in full, at <code>average_price</code>.{% endif %}
 {%- elif real is none %}<strong>{{ run.mode }}</strong>: whether its orders went to Kite is not on record.
-{%- elif real %}<strong>Real orders.</strong> What Kite answered, as the run wrote it down.
+{%- elif real %}<strong>Real orders.</strong> What the run recorded of them.
 {%- else %}<strong>Simulated.</strong> No order went to Kite, and the fills are the run's own.{% endif %}
 {% if orders.pending %} <strong>{{ orders.pending }} still on the way.</strong>{% endif %}</p>
 {% if orders.groups %}{% set filled = orders.groups | selectattr('table.rows') | list %}

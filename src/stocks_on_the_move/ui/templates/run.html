@@ -2,7 +2,7 @@
 {% block title %}Run {{ run.id }}{% endblock %}
 {% block content %}
 <header class="page"><p class="crumb"><a href="/runs">Runs</a></p>
-<h1>{{ run.day }} / {{ run.name }} {{ ui.badge('mode', run.mode) }} {{ ui.badge('status', run.display_status) }}{% if found and tab != 'summary' %} <a class="badge looks" href="/runs/{{ run.id }}">{{ found }} to look at</a>{% endif %}</h1>
+<h1>{{ run.day }} / {{ run.name }} {{ ui.badge('mode', run.mode) }} {{ ui.badge('status', run.display_status) }}{% if found and tab != 'summary' %} <a class="badge looks" href="/runs/{{ run.id }}">{{ found | warnings }}</a>{% endif %}</h1>
 <p class="sub">started {{ ui.stamp(run.started or '?') }}{% if run.finished %} · finished {{ ui.stamp(run.finished) }}{% endif %}</p>
 <details class="about"><summary>Run details</summary><p>status <code>{{ run.status }}</code>{% if run.meta.commit %} · commit <code>{{ run.meta.commit }}</code>{% endif %}{% if run.meta.version %} · version {{ run.meta.version }}{% endif %} · {{ ui.path(run.path) }}</p></details></header>
 {% include "partials/progress.html" %}

@@ -9,7 +9,7 @@ title, and ``static/app.js`` can put it in the cell's place.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Context, Decimal
@@ -97,6 +97,11 @@ def message_of(line: str) -> str:
     """
     found = re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+[A-Z]+\s+(?:\S+ \S+:\d+ )?(.*)", line)
     return found[1] if found else line
+
+
+def warnings(found: int | Sequence[object]) -> str:
+    count = found if isinstance(found, int) else len(found)
+    return f"{count} warning{'' if count == 1 else 's'}"
 
 
 def short_path(path: object) -> str:

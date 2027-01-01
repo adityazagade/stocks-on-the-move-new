@@ -140,6 +140,10 @@ def promote(current_path: Path, next_path: Path) -> None:
 AMOUNT = re.compile(r"[+-]?(?:\d+|\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", re.ASCII)
 
 
+class NoNote(ValueError):
+    """A cash flow that says nothing of what it is."""
+
+
 class LedgerMoved(RuntimeError):
     """The cash ledger has not the rows that the form was drawn over."""
 
@@ -165,7 +169,7 @@ def record_cashflow(path: Path, day: date, amount: str, note: str, *, over: int)
     """
     value = amount_of(amount)
     if not note.strip():
-        raise ValueError("a note is required: it is all that explains the row")
+        raise NoNote("a note is required: it is all that explains the row")
     if len(read_csv(path).rows) != over:
         raise LedgerMoved
     append_cashflow(str(path), day, value, note.strip())

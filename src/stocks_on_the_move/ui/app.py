@@ -131,6 +131,10 @@ def create_app(
         time_of=display.time_of,
         message_of=display.message_of,
         short_path=display.short_path,
+        warnings=display.warnings,
+        fill=findings.fill,
+        so_far=findings.so_far,
+        unsettled=findings.unsettled,
     )
     state = State(configuration)
     acting = threading.RLock()  # every POST that acts holds it from before its first check until it has acted
@@ -253,6 +257,7 @@ def create_app(
             "made": run_view(created) if created is not None else None,
             "login": login_asked(child, created),
             "last_said": said[-1] if said else "",
+            "no_run": child is not None and findings.made_no_run(child.lines, child.returncode),
             "elsewhere": [r for r in every if r.display_status == "running" and r.id != own],
         }
 
@@ -269,6 +274,7 @@ def create_app(
         }
         plan = next((r for r in every if r.mode == "plan"), None)
         booking = next((r for r in every if r.books), None)  # whatever became of it
+        found = findings.findings(booking) if booking else []
         return {
             "nav": "today",
             "newest_plan": plan,
@@ -276,7 +282,8 @@ def create_app(
             "plan_is_of_today": plan is not None and plan.day == today.date().isoformat(),
             "newest_booking": booking,
             "booked_today": booking is not None and booking.day == today.date().isoformat(),
-            "booking_found": len(findings.findings(booking)) if booking else 0,
+            "booking_found": found,
+            "booking_open": next((f.title for f in found if f.open), ""),  # a later plan settles nothing of it
             "booking_is_older": plan and booking and (booking.day, booking.name) < (plan.day, plan.name),
             "check": promotion(c, every, launch["child"]),
             "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
@@ -441,10 +448,13 @@ def create_app(
         error: str = "",
         *,
         typed: Mapping[str, str] | None = None,
-        moved: bool = False,
+        wrong: str = "",
         recorded: int = 0,
     ) -> dict[str, Any]:
-        """``typed`` is a refused form as it was sent, and ``recorded`` the number of the row just appended."""
+        """``typed`` is a refused form as it was sent, ``wrong`` the field it was refused for, or ``ledger``.
+
+        ``recorded`` is the number of the row just appended.
+        """
         settings = c.settings
         every = runs_mod.list_runs(settings.runs_dir, now())
         newest = runs_mod.newest_booking_run(every)
@@ -465,7 +475,7 @@ def create_app(
             "nav": "account",
             "error": error,
             "typed": typed or {"day": now().date().isoformat()},
-            "moved": moved,
+            "wrong": wrong,
             "recorded": rows_of_cash[recorded - 1] if 0 < recorded <= len(rows_of_cash) else None,
             "recorded_at": recorded,
             "newest": newest,
@@ -487,9 +497,10 @@ def create_app(
         }
 
     @app.get("/account", response_class=HTMLResponse)
-    def account_page(request: Request, recorded: int = 0) -> Response:
-        c = in_force()
-        return render(request, c, "account.html", **account_context(c, recorded=recorded))
+    def account_page(request: Request, recorded: int = 0, under: str = "") -> Response:
+        c = in_force()  # a receipt is of the ledger that was written: under other settings it can be another one
+        context = account_context(c, recorded=recorded if under == c.identity else 0)
+        return render(request, c, "account.html", **context)
 
     @app.post("/account/cashflow", response_class=HTMLResponse)
     def cashflow_action(
@@ -504,21 +515,25 @@ def create_app(
             c = in_force()
             require_token(request, c, form_token)
 
-            def refuse(status: int, why: str, *, moved: bool = False) -> Response:
+            def refuse(status: int, why: str, wrong: str = "") -> Response:
                 typed = {"amount": amount, "note": note, "day": day}
-                context = account_context(c, error=why, typed=typed, moved=moved)
+                context = account_context(c, error=why, typed=typed, wrong=wrong)
                 return render(request, c, "account.html", status_code=status, **context)
 
             if c.file_changed:
                 return refuse(409, CHANGED_BY_HAND)
             try:
-                when = date.fromisoformat(day) if day.strip() else now().date()
+                when = date.fromisoformat(day.strip()) if day.strip() else now().date()
+            except ValueError:
+                return refuse(400, f"{day!r} is no date. Write it like {now().date().isoformat()}.", "day")
+            try:
                 number = writes.record_cashflow(Path(c.settings.cash_ledger_file), when, amount, note, over=over)
             except writes.LedgerMoved:
-                return refuse(409, LEDGER_MOVED, moved=True)
+                return refuse(409, LEDGER_MOVED, "ledger")
             except ValueError as exc:
-                return refuse(400, f"{str(exc)[:1].upper()}{str(exc)[1:]}.")
-            return RedirectResponse(f"/account?recorded={number}#cash", status_code=303)
+                wrong = "note" if isinstance(exc, writes.NoNote) else "amount"
+                return refuse(400, f"{str(exc)[:1].upper()}{str(exc)[1:]}.", wrong)
+            return RedirectResponse(f"/account?recorded={number}&under={c.identity}#cash", status_code=303)
 
     def promote_context(c: Configuration, *, done: bool = False, error: str = "") -> dict[str, Any]:
         settings, child = c.settings, look(launcher.current)

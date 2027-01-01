@@ -131,8 +131,10 @@ or live is the `.env` that the console goes by; `KILL_SWITCH=1` gets no
 booking button at all. While the child goes, the page opens with its twelve
 steps, its last line and its output, and with a button to the Kite login for
 as long as it waits for one. The run a start made is known by the line `Run
-artifacts → <path>` that it prints, so that line has to stay. A booking run
-that was started elsewhere is named and linked, and is to be waited for.
+artifacts → <path>` that it prints, so that line has to stay. It is printed at
+INFO: under `LOG_LEVEL=WARNING` a run can send its orders and not be known,
+and the page then says "run not identified", never that there was none. A
+booking run that was started elsewhere is named and linked, and is to be waited for.
 
 The Settings page edits that `.env` (ADR-061). The `--env-file` at the end of
 the command is the console's own: it reads the file, and `--no-env-file` keeps

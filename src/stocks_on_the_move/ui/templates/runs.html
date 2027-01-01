@@ -10,13 +10,13 @@
   <div class="segments" role="group" aria-label="Status"><span>Status</span>
   <a href="/runs?mode={{ mode }}{{ also }}" class="{{ 'active' if not status }}">all</a>
   {% for s in statuses %}<a href="/runs?mode={{ mode }}&status={{ s }}{{ also }}" class="{{ 'active' if status == s }}">{{ s }}</a>{% endfor %}</div>
-  <div class="segments"><a href="/runs?mode={{ mode }}&status={{ status }}{{ '' if look else '&look=true' }}" class="{{ 'active' if look }}"{% if look %} aria-current="true"{% endif %}>with something to look at</a></div>
+  <div class="segments"><a href="/runs?mode={{ mode }}&status={{ status }}{{ '' if look else '&look=true' }}" class="{{ 'active' if look }}"{% if look %} aria-current="true"{% endif %}>with warnings</a></div>
 </div>
 <section class="card flush">
 {{ ui.tools('runs', runs | length) }}
 <div class="table-wrap" id="runs">
 <table class="data runs">
-<thead><tr><th>day</th><th>run</th><th>mode</th><th>status</th><th>started</th><th>finished</th><th class="num">equity after</th><th class="num">positions</th><th>to look at</th><th title="A step is filled where the run left its file or its figure. An older run can have completed and left fewer.">recorded steps</th></tr></thead>
+<thead><tr><th>day</th><th>run</th><th>mode</th><th>status</th><th>started</th><th>finished</th><th class="num">equity after</th><th class="num">positions</th><th>warnings</th><th title="A step is filled where the run left its file or its figure. An older run can have completed and left fewer.">recorded steps</th></tr></thead>
 <tbody>
 {% for r in runs %}
 <tr>

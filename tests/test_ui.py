@@ -1342,10 +1342,8 @@ def test_a_plan_is_started_from_the_page_and_the_run_it_made_appears(launched):
     html = client.get("/").text
     assert "PLAN_ONLY=1 ALLOW_KITE_EXECUTION=0" in html and "exited 0" in html
     assert "2026-09-14/120500-plan" in html
-    # the login URL is a link, never text
-    assert 'href="https://kite.zerodha.com/connect/login?api_key=KEY123&amp;v=3"' in html
-    assert html.count("api_key=KEY123") == 1
-    assert "open the Kite login" in html
+    assert "api_key=KEY123" not in html  # the login was for the run, and the run has ended
+    assert "the address of the login, which is over" in html
     assert 'hx-trigger="every 2s"' not in html  # nothing left to poll
 
 
@@ -1560,7 +1558,9 @@ def test_a_cashflow_row_is_appended_through_the_ledger_module(client, runs_tree)
     trades_before, cash_before = _ledger_bytes(runs_tree)
     rows = len(_rows(runs_tree / "cash_ledger.csv"))
     response = _cashflow(client, amount="25,000", note="  September deposit ", day="")
-    assert response.status_code == 303 and response.headers["location"] == f"/account?recorded={rows + 1}#cash"
+    assert (
+        response.status_code == 303 and response.headers["location"] == f"/account?recorded={rows + 1}&under=drawn#cash"
+    )
     trades_after, cash_after = _ledger_bytes(runs_tree)
     assert trades_after == trades_before
     assert cash_after == cash_before + b"2026-09-14,25000.00,September deposit\r\n"

@@ -33,6 +33,8 @@ CAUSES: dict[str, str] = {
     "traded_today": "a trade was booked earlier that day, and Kite shows it on the next trading day",
     "orders_today": "an order of an earlier live run that day may have filled",
 }
+# What of these is a difference that was found. The rest is what could not be compared, or not yet
+DIFFERS = frozenset({"cash_shortfall", "quantity_differs", "broker_only", "ownership_conflict"})
 DOUBTS: dict[str, str] = {
     "not_compared": "its units were not compared with Kite, by RECONCILE=off",
     "holdings_not_read": "the holdings could not be read",
@@ -48,7 +50,12 @@ STOPPED: dict[str, str] = {
     "empty_universe": "the list of stocks came back empty",
 }
 
+NOT_ASKED_YET = frozenset({"SENDING", "PLACED"})  # its filled quantity is the nought the run began the row with
+# What a start says, or ends with, that never came to a run: the weekday guard, and a setting that is refused
+NO_RUN_SAYS, NO_RUN_CODE = "Not scheduled trading weekday", 2
+
 Level = Literal["bad", "look"]
+UNCERTAIN = "Order outcome uncertain"
 PROPOSED = ("symbol", "requested_qty", "average_price", "order_type", "limit_price", "status")
 RESULTS = ("symbol", "side", "requested_qty", "filled_qty", "status", "average_price", "status_message")
 LEADING = ("symbol", "side", "requested_qty", "filled_qty", "status", "average_price")  # on Promote, the rest after
@@ -62,6 +69,7 @@ class Finding:
     text: str
     orders: tuple[Mapping[str, str], ...] = ()  # the rows it is about
     tab: str = ""  # where the rest of it is
+    open: bool = False  # an order that Kite may have, and nobody has said what became of it
 
 
 @dataclass(frozen=True)
@@ -129,6 +137,29 @@ def short_filled(order: Mapping[str, str]) -> bool:
     return float(order["filled_qty"]) < float(order["requested_qty"])
 
 
+def fill(order: Mapping[str, str]) -> str:
+    """What is known of how much of it was filled: a quantity without a verdict is the last that was recorded."""
+    if not unsettled(order):
+        return f"{order['filled_qty']} of {order['requested_qty']} filled"
+    asked = f"{order.get('requested_qty') or 'an unknown number'} requested"
+    return (
+        f"{asked}, {'fill' if so_far(order) is None else f'{so_far(order)} filled when last seen, final fill'} unknown"
+    )
+
+
+def so_far(order: Mapping[str, str]) -> str | None:
+    """Of an order without a verdict: the quantity that came back for it, where one did."""
+    return None if order.get("status") in NOT_ASKED_YET else order.get("filled_qty") or None
+
+
+def made_no_run(said: Sequence[str], returncode: int | None) -> bool:
+    """Whether a start that has ended is known to have come to no run. That it named none does not say so.
+
+    A run names its directory at INFO, and under another ``LOG_LEVEL`` it can have sent its orders without.
+    """
+    return returncode == NO_RUN_CODE or (returncode == 0 and any(NO_RUN_SAYS in line for line in said))
+
+
 # -- the two checks -------------------------------------------------------------
 def checks(run: RunInfo) -> tuple[Check, Check]:
     return _address(run), _comparison(run)
@@ -155,11 +186,25 @@ def _comparison(run: RunInfo) -> Check:
         return Check(name, "none", why.get(str(said.get("reason")), "not compared"))
     if status == "failed":
         return Check(name, "look", "could not be made in full")
-    if status == "compared" and isinstance(causes, list):
-        return Check(name, "look", "compared: something differs") if causes else Check(name, "ok", "compared: agree")
     if status == "compared":
-        return Check(name, "none", "compared; what it found is not on record")
+        cash = _cash(said)
+        if causes or cash in ("less", "more") or said.get("moved"):
+            return Check(name, "look", "compared: something differs")
+        if causes == [] and cash == "within" and isinstance(said.get("holdings_compared"), int):
+            return Check(name, "ok", "compared: agree")
+        return Check(name, "none", "compared; not all it found is on record")
     return Check(name, "none", "not on record")
+
+
+def _cash(said: Mapping[str, Any]) -> Literal["within", "less", "more", "not on record"]:
+    """Kite's cash against the ledger's, by the difference and the tolerance that the run recorded.
+
+    The run has no cause for a surplus, since it holds nothing back for one, and warns of it all the same.
+    """
+    difference, tolerance = said.get("cash_difference"), said.get("cash_tolerance")
+    if not isinstance(difference, int | float) or not isinstance(tolerance, int | float):
+        return "not on record"
+    return "within" if abs(difference) <= tolerance else "less" if difference < 0 else "more"
 
 
 # -- the findings ---------------------------------------------------------------
@@ -188,7 +233,8 @@ def _ending(run: RunInfo) -> list[Finding]:
 def _of_the_orders(run: RunInfo) -> list[Finding]:
     table = _table(run, "orders")
     if table is None:
-        return [Finding("bad", "orders.csv does not read", "Look at the file, and in Kite, before anything else.")]
+        text = "Look at the file, and in Kite, before anything else."
+        return [Finding("bad", "orders.csv does not read", text, open=real_orders(run) is not False)]
     found = []
     left = tuple(row for row in table.rows if unsettled(row))
     if left and run.display_status != "running":  # while it goes, an order is on its way through these
@@ -197,7 +243,7 @@ def _of_the_orders(run: RunInfo) -> list[Finding]:
         else:
             them = "it" if len(left) == 1 else "each of them"
             text = f"Look for {them} in Kite before you do anything else. The run wrote down no final verdict."
-        found.append(Finding("bad", "Order outcome uncertain", text, left, "orders"))
+        found.append(Finding("bad", UNCERTAIN, text, left, "orders", open=real_orders(run) is not False))
     down = tuple(row for row in table.rows if turned_down(row))
     if down:
         found.append(Finding("bad", "Order turned down", "Nothing was filled.", down, "orders"))
@@ -223,17 +269,37 @@ def _of_the_address(run: RunInfo) -> list[Finding]:
 
 def _of_the_comparison(run: RunInfo) -> list[Finding]:
     said = _mapping(run.meta.get("reconcile"))
-    causes = said.get("causes")
-    if not isinstance(causes, list) or not causes:
-        failed = said.get("status") == "failed"
+    found, causes = [], said.get("causes")
+    if isinstance(causes, list) and causes:
+        why = "; ".join(CAUSES.get(str(cause), str(cause)) for cause in causes)
+        why = f"{why[:1].upper()}{why[1:]}."
+        held = said.get("buys_held_back")
+        if held is True:
+            text = f"{why} The comparison holds back no sell and no reduction."
+            found.append(Finding("bad", "Buys and top-ups held back", text, tab="log"))
+        else:
+            then = "holds back no buy for it" if held is False else "does not say here whether it held back the buys"
+            title = "The ledger and Kite differ" if DIFFERS & set(map(str, causes)) else "Not compared in full"
+            found.append(Finding("look", title, f"{why} The comparison {then}.", tab="log"))
+    elif said.get("status") == "failed":
         text = "A read of the account failed. The log says which."
-        return [Finding("look", "Not compared in full", text, tab="log")] if failed else []
-    why = "; ".join(CAUSES.get(str(cause), str(cause)) for cause in causes)
-    why = f"{why[:1].upper()}{why[1:]}."
-    if said.get("buys_held_back") is True:
-        text = f"{why} Sells and reductions were not held back."
-        return [Finding("bad", "Buys and top-ups held back", text, tab="log")]
-    return [Finding("look", "The ledger and Kite differ", f"{why} No order was held back for it.", tab="log")]
+        found.append(Finding("look", "Not compared in full", text, tab="log"))
+    cash = _cash(said)
+    if cash == "less" and "cash_shortfall" not in (causes if isinstance(causes, list) else []):
+        text = "By more than the tolerance. The run did not write down what it did about it."
+        found.append(Finding("look", "Kite had less cash than the ledger", text, tab="log"))
+    if cash == "more":
+        text = (
+            "By more than the tolerance. A deposit that the cash ledger does not have looks like this, and so does "
+            "cash that is not the strategy's. No buy is held back for it."
+        )
+        found.append(Finding("look", "Kite had more cash than the ledger", text, tab="log"))
+    moved = said.get("moved")
+    if isinstance(moved, list) and moved:
+        names = ", ".join(f"{_mapping(move).get('from')} is {_mapping(move).get('to')} now" for move in moved)
+        text = f"{names}. The run went on with it under the new symbol."
+        found.append(Finding("look", "A holding has another symbol", text, tab="log"))
+    return found
 
 
 def _of_holdings(run: RunInfo) -> list[Finding]:

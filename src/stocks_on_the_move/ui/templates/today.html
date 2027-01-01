@@ -13,14 +13,15 @@
     <li class="{{ 'open' if not newest_plan else 'look' if plan.findings else 'done' if newest_plan.display_status == 'completed' else 'open' }}">
       <h2><span class="n">1</span> Latest plan</h2>
       {% if newest_plan %}<p>{{ newest_plan.started | day_of }}, {{ newest_plan.started | time_of }} {{ ui.badge('status', newest_plan.display_status) }}</p>
-      <p>{% if plan.findings %}<strong>{{ plan.findings | length }} to look at</strong> before you book.{% else %}<span class="quiet">{{ 'Made today.' if plan_is_of_today else 'Not of today.' }}</span>{% endif %}</p>
+      <p>{% if plan.findings %}<strong>{{ plan.findings | warnings }}</strong> to read before you book.{% else %}<span class="quiet">{{ 'Made today.' if plan_is_of_today else 'Not of today.' }}</span>{% endif %}</p>
       <p class="more"><a href="/runs/{{ newest_plan.id }}">Review the plan</a></p>
       {% else %}<p class="quiet">No plan yet.</p>{% endif %}
     </li>
-    <li class="{{ 'look' if booking_found and not booking_is_older else 'done' if newest_booking and newest_booking.display_status == 'completed' else 'open' }}">
+    <li class="{{ 'look' if booking_open or (booking_found and not booking_is_older) else 'done' if newest_booking and newest_booking.display_status == 'completed' else 'open' }}">
       <h2><span class="n">2</span> Latest booking run</h2>
       {% if newest_booking %}<p>{{ newest_booking.started | day_of }}, {{ newest_booking.started | time_of }} {{ ui.badge('mode', newest_booking.mode) }} {{ ui.badge('status', newest_booking.display_status) }}</p>
-      {% if booking_is_older %}<p><strong class="older">Older than the latest plan.</strong></p>{% elif booking_found %}<p><strong>{{ booking_found }} to look at.</strong></p>{% endif %}
+      {% if booking_is_older %}<p><strong class="older">Older than the latest plan.</strong></p>{% endif %}
+      {% if booking_open %}<p><strong>{{ booking_open }}.</strong> Look in Kite before you start another booking run.</p>{% elif booking_found and not booking_is_older %}<p><strong>{{ booking_found | warnings }}.</strong></p>{% endif %}
       <p class="more"><a href="/runs/{{ newest_booking.id }}">Review its orders</a></p>
       {% else %}<p class="quiet">No booking run yet.</p>{% endif %}
     </li>
@@ -38,7 +39,7 @@
 
 <div class="desk">
 <section id="plan" class="desk-main">
-  <h2 class="over">Latest plan {% if newest_plan %}<small>{{ newest_plan.started | day_of }}, {{ newest_plan.started | time_of }}{% if not plan_is_of_today %} · not of today{% endif %} · <a href="/runs/{{ newest_plan.id }}">all of it</a></small>{% endif %}</h2>
+  <h2 class="over">Latest plan {% if newest_plan %}<small>{{ newest_plan.started | day_of }}, {{ newest_plan.started | time_of }}{% if not plan_is_of_today %} · not of today{% endif %} · <a href="/runs/{{ newest_plan.id }}">the full plan</a></small>{% endif %}</h2>
   {% if newest_plan %}{{ ui.checks_strip(plan.checks) }}{{ ui.findings(plan.findings, newest_plan) }}
   {{ ui.order_view(newest_plan, plan.orders, plan.real, 'plan-orders') }}
   {% else %}<p class="nothing">No plan under {{ ui.path(band.runs_dir) }} yet. It shows what a booking run would sell and buy, and sends nothing.</p>{% endif %}
@@ -62,10 +63,11 @@
     {% if mode == 'kill' %}{% call ui.check(false, 'KILL_SWITCH=1') %}a booking run would sell what the strategy holds, {{ 'with real orders to Kite' if band.real_orders else 'on paper' }}, on any day. The console does not start one: use the command.{% endcall %}{% endif %}
     {% if mode != 'kill' %}{% call ui.check(weekday_ok, 'Booking day') %}{% if weekday_ok %}is today, {{ weekday_name }}.{% else %}is {{ weekday_name }}, and today is {{ today.strftime('%A') }}.{% endif %} <small>TRADING_WEEKDAY={{ band.trading_weekday }}</small>{% endcall %}{% endif %}
     {% call ui.check(session.live, 'Kite login') %}{% if session.live %}good until 06:00 IST, for <code>{{ session.user_id }}</code>. <small>issued {{ ui.stamp(session.issued_at) }} via {{ session.source }}</small>{% elif session.user_id %}expired: the next run asks for it. <small>issued {{ ui.stamp(session.issued_at) }}</small>{% else %}needed: the next run asks for it.{% endif %}{% endcall %}
-    {% if mode == 'live' %}{% call ui.check(plan_is_of_today and not plan.findings and newest_plan.display_status == 'completed', 'Latest plan') %}{% if not newest_plan %}none yet.{% else %}of {{ 'today' if plan_is_of_today else newest_plan.started | day_of }}, {{ newest_plan.started | time_of }}{% if plan.findings %}, with <a href="#plan">{{ plan.findings | length }} to look at</a>{% elif plan.checks | selectattr('state', 'equalto', 'none') | list %}; not all of its checks are on record{% endif %}.{% endif %}{% endcall %}{% endif %}
+    {% if mode == 'live' %}{% call ui.check(plan_is_of_today and not plan.findings and newest_plan.display_status == 'completed', 'Latest plan') %}{% if not newest_plan %}none yet.{% else %}of {{ 'today' if plan_is_of_today else newest_plan.started | day_of }}, {{ newest_plan.started | time_of }}{% if plan.findings %}, with <a href="#plan">{{ plan.findings | warnings }}</a>{% elif plan.checks | selectattr('state', 'equalto', 'none') | list %}; not all of its checks are on record{% endif %}.{% endif %}{% endcall %}{% endif %}
     {% set other = elsewhere | selectattr('books') | first %}
     {% if other %}{% call ui.check(false, 'Another booking run') %}is going: <a href="/runs/{{ other.id }}">{{ other.id }}</a>. Start none before it has ended.{% endcall %}{% endif %}
-    {% if booking_found and not booking_is_older %}{% call ui.check(false, 'Latest booking run') %}has <a href="/runs/{{ newest_booking.id }}">{{ booking_found }} to look at</a>. See to it before you start another.{% endcall %}
+    {% if booking_open %}{% call ui.check(false, booking_open) %}in <a href="/runs/{{ newest_booking.id }}">{{ newest_booking.id }}</a>. Look in Kite before you start another.{% endcall %}
+    {% elif booking_found and not booking_is_older %}{% call ui.check(false, 'Latest booking run') %}has <a href="/runs/{{ newest_booking.id }}">{{ booking_found | warnings }}</a> to read before you start another.{% endcall %}
     {% elif booked_today and newest_booking.display_status == 'completed' %}{% call ui.check(false, 'Booked today') %}already, by <a href="/runs/{{ newest_booking.id }}">{{ newest_booking.id }}</a>. Another run decides again{{ ' and sends new orders' if mode == 'live' }}.{% endcall %}{% endif %}
     {% if band.env_cashflow %}{% call ui.check(false, 'ENV_CASHFLOW') %}<strong>{{ band.env_cashflow }}</strong> is set: every booking run appends that row to the cash ledger. Unset it after one run.{% endcall %}{% endif %}
     {% if band.plan_only_env %}{% call ui.check(false, 'PLAN_ONLY') %}is 1 in the environment: a run from the shell is a plan{% if mode != 'kill' %}; the button here overrides it for that one run{% endif %}.{% endcall %}{% endif %}
@@ -85,7 +87,7 @@
 </div>
 
 <section>
-  <h2 class="over">Account {% if account_run %}<small>as {{ account_run.mode }} run <a href="/runs/{{ account_run.id }}">{{ account_run.id }}</a> left it · <a href="/account">all of it</a></small>{% endif %}</h2>
+  <h2 class="over">Account {% if account_run %}<small>as {{ account_run.mode }} run <a href="/runs/{{ account_run.id }}">{{ account_run.id }}</a> left it · <a href="/account">the account</a></small>{% endif %}</h2>
   {% if account_run %}{% with newest=account_run %}{% include "partials/account_tiles.html" %}{% endwith %}
   {% else %}<p class="empty">No completed booking run under {{ ui.path(band.runs_dir) }} yet.</p>{% endif %}
 </section>

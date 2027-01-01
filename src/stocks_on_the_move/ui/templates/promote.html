@@ -10,7 +10,7 @@
 {% elif check.kind != 'done' %}<p>Compare the next portfolio below with Kite's positions and holdings for this account, and look at every order that is not complete, before you copy it.</p>{% endif %}
 <p class="{{ 'quiet' if check.allowed or check.kind == 'done' }}">{% if check.allowed %}{{ ui.file(files.next) }} is what that run left.{% elif check.kind == 'done' %}Nothing to do: the current portfolio is what this run left.{% else %}<strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.{% endif %}</p>
 </section>
-{% if real is false and band.booking_mode == 'live' and not done %}<p class="note bad"><strong>A simulated portfolio, and the console is live.</strong> The next live run would take these shares as held, and Kite does not have them.</p>{% endif %}
+{% if real is false and band.booking_mode == 'live' and not done %}<p class="note bad"><strong>This portfolio is simulated, and the console is live.</strong> Promoting it makes the next live run take these shares as held. They may differ from what you hold in Kite. Look there before you go on.</p>{% endif %}
 {{ ui.findings(findings, newest) }}
 {% else %}<p class="note"><strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.</p>{% endif %}
 
@@ -27,7 +27,7 @@
 </table></div>{% endif %}
 </section>
 <section class="card">
-<h2>Orders of that run <small>{{ 'simulated' if real is false else 'what Kite answered' if real }}</small></h2>
+<h2>Orders of that run <small>{{ 'simulated' if real is false else 'as the run recorded them' if real }}</small></h2>
 {% if orders %}{% with table=orders, empty_text='no orders', plain_id='orders', plain_filter=false %}{% include "partials/plain_table.html" %}{% endwith %}{% else %}<p class="empty">No completed booking run.</p>{% endif %}
 </section>
 </div>

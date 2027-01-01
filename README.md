@@ -105,7 +105,8 @@ run as a child of the console, the same command with `PLAN_ONLY` set and
 nothing else; a live environment asks for the word `LIVE` first, and on
 another day than the trading weekday the booking button is off. While a run
 goes, the page opens with its steps, what it said last and, when Kite waits
-for one, a button to the login. A run's own page opens with the same findings
+for one, a button to the login. An order without a verdict stays on the page
+after a later plan, until the next booking run. A run's own page opens with the same findings
 and with its orders. The Promote page says whether the portfolio comes from a
 live or a paper run, shows current against next beside that run's order
 verdicts, and copies the file; the Account page records a deposit or withdrawal as
