@@ -668,7 +668,7 @@ def create_app(
             if child_is_going():
                 return refuse(409, "something that the console started is going. Save when it has ended.")
             if review.needs_the_word and confirm != LIVE_WORD:
-                return refuse(403, f"a booking run would send real orders after this. Type {LIVE_WORD} in the field.")
+                return refuse(403, f"a run would send real orders after this. Type {LIVE_WORD} in the field.")
             assert review.after.file is not None
             try:
                 writes.env_file(c.file.path, review.after.file.text.text, over=review.over)

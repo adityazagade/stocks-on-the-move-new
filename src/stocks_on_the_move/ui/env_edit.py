@@ -18,7 +18,7 @@ from stocks_on_the_move.settings import EXAMPLE_SECTIONS
 from stocks_on_the_move.ui import envfile
 from stocks_on_the_move.ui.configuration import SETTING_NAMES, Band, Configuration, made_from
 
-Stands = Literal["there", "nothing", "no directory"]
+Stands = Literal["there", "nothing", "unclear", "no directory"]
 
 CREDENTIALS = ("KITE_API_KEY", "KITE_API_SECRET")  # on no form and in no answer; the page says whether each is set
 FOR_ONE_RUN = ("KILL_SWITCH", "FORCE_RESIZE", "ENV_CASHFLOW", "CASHFLOW_NOTE")  # to be taken out, and never put in
@@ -88,13 +88,19 @@ class Review:
 
     @property
     def needs_the_word(self) -> bool:
-        """A booking run would send real orders and does not now, or would rotate for real and only sells now.
+        """A run would send real orders and does not now, or would rotate for real and only sells now.
 
-        With the kill switch on as well: it sells on paper or for real by
+        However it is started: a booking run of the console leaves
+        ``PLAN_ONLY`` out of account, and one from the shell goes by it. With
+        the kill switch on as well: it sells on paper or for real by
         ``ALLOW_KITE_EXECUTION``, as any run does.
         """
-        now_live = self.band.booking_mode == "live" and self.before.booking_mode != "live"
-        return now_live or (self.band.real_orders and not self.before.real_orders)
+        was, will = self.before, self.band
+        return (
+            (will.booking_mode == "live" and was.booking_mode != "live")
+            or (will.real_orders and not was.real_orders)
+            or (will.shell_is_real and not was.shell_is_real)
+        )
 
     @property
     def pinned(self) -> list[str]:
@@ -143,7 +149,10 @@ def _stands(directory: Path) -> Stands:
     try:
         return "there" if stat.S_ISDIR(directory.stat().st_mode) else "no directory"
     except FileNotFoundError:
-        return "no directory" if directory.is_symlink() else "nothing"
+        if directory.is_symlink():
+            return "no directory"
+        # A run makes what is missing on the way, and with that in place ".." can lead to a directory that is there.
+        return "unclear" if ".." in directory.parts else "nothing"
     except NotADirectoryError:
         return "no directory"
     except OSError as exc:

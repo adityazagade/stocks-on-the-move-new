@@ -13,6 +13,7 @@
 
 {% if review.account %}<section class="card"><h2>The account's files</h2>
 {% if review.runs_dir == 'nothing' %}<p class="note"><strong>The directory is not there.</strong> A run makes it{% if not review.pinned %}, and starts in it with no portfolio, no ledger and no state{% elif review.pinned | length < 6 %}. Of the files below, those in RUNS_DIR start empty{% endif %}.</p>
+{% elif review.runs_dir == 'unclear' %}<p class="note"><strong>The directory is not there as it is written.</strong> A run makes what is missing on the way, and by the <code>..</code> in it that can lead to a directory that is there, with files in it. Write it without <code>..</code> to be told which.</p>
 {% elif review.runs_dir == 'no directory' %}<p class="note bad"><strong>What is there is not a directory.</strong> A run could write nothing in it.</p>{% endif %}
 {% if review.pinned %}<p class="note"><strong>{{ review.pinned | join(', ') }}</strong> {{ 'stays' if review.pinned | length == 1 else 'stay' }} where {{ 'it is' if review.pinned | length == 1 else 'they are' }}, by {{ 'a setting of its own' if review.pinned | length == 1 else 'settings of their own' }}. A run goes on using {{ 'that file' if review.pinned | length == 1 else 'those files' }}, whatever RUNS_DIR says.</p>{% endif %}
 <div class="table-wrap"><table class="data wrap files"><thead><tr><th>file</th><th>now</th><th>after</th><th></th></tr></thead><tbody>
@@ -28,10 +29,11 @@
 {% set was, will = review.before, review.band %}
 <p>{% if was.booking_mode == will.booking_mode %}Stays <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% else %}Goes from <span class="badge mode-{{ was.booking_mode }}">{{ was.booking_mode }}</span> to <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% endif %}
 {% if will.booking_mode == 'live' %} It sends real orders to Kite.{% elif will.booking_mode == 'paper' %} It sends no order, and still writes the ledgers.{% elif will.real_orders %} It sells what the strategy holds, <strong>with real orders to Kite</strong>.{% if not was.real_orders %} Until now it would have done so on paper.{% endif %}{% else %} It sells what the strategy holds on paper: no order is sent, and the ledgers are written.{% endif %}</p>
+{% if was.plan_only_env != will.plan_only_env %}<p>A run from the shell {% if will.plan_only_env %}becomes a plan, by PLAN_ONLY=1.{% else %}was a plan, by PLAN_ONLY=1, and is one no longer{% if will.shell_is_real %}: it sends <strong>real orders to Kite</strong>{% endif %}.{% endif %}</p>{% endif %}
 <form method="post" action="/settings/save" class="save">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
   <input type="hidden" name="review" value="{{ review.identity }}">
-  {% if review.needs_the_word %}<label class="confirm">After this, {{ 'a run sells with real orders' if will.booking_mode == 'kill' else 'a booking run sends real orders' }}. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
+  {% if review.needs_the_word %}<label class="confirm">After this, {{ 'a run sells with real orders' if will.booking_mode == 'kill' else 'a run sends real orders' }}. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
   <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and put in force</button>
   <a class="btn" href="/settings?again={{ review.identity }}">Back to the fields</a>
 </form></section>

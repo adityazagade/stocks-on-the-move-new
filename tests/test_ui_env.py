@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from html import unescape
 from pathlib import Path
@@ -19,7 +21,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from stocks_on_the_move import files
+from stocks_on_the_move import files, momentum
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.settings import Settings, SettingsError
 from stocks_on_the_move.ui import app as app_mod
@@ -167,8 +169,9 @@ def test_a_path_and_a_home_that_the_file_gives_are_to_the_console_what_they_are_
         except SettingsError:
             settings = None
         assert settings == answer, environment
-    with pytest.raises(SettingsError, match="home directory"):  # a child takes ~ for a name here, and so would put it
-        conf.settings_from({**whose, "HOME": "./~", "RUNS_DIR": "~"})  # in full twice: refused, and not guessed at
+    for home in ("./~", "~", "~/x", "~root"):  # a home that is a ~ itself is refused, also where no path needs one
+        with pytest.raises(SettingsError, match="HOME: a home directory does not begin with ~"):
+            conf.settings_from({**whose, "HOME": home, "KITE_SESSION_FILE": "/x/session.json"})
     assert conf.PATH_SETTINGS == ("kite_session_file", "runs_dir", "cache_dir", "nse_files_dir")
 
 
@@ -633,10 +636,13 @@ def test_what_stands_at_a_new_runs_dir_is_told_apart(console: Make, tmp_path):
         (file, "What is there is not a directory."),
         (file / "below", "What is there is not a directory."),
         (tmp_path / "to nothing", "What is there is not a directory."),
+        (tmp_path / "gone" / ".." / "runs", "The directory is not there as it is written."),  # it is the account's own
     ):
         assert _review(one, RUNS_DIR=str(path)).status_code == 303
         html = one.page(one.review)
-        assert said in html and "go on using" not in html and ("The directory is not there." in html) == ("no " in said)
+        assert (
+            said in html and "goes on using" not in html and ("The directory is not there." in html) == ("no " in said)
+        )
     refused = _review(one, RUNS_DIR=str(tmp_path / ("x" * 300)))
     assert (
         refused.status_code == 400 and "RUNS_DIR: what is there cannot be looked at: File name too long" in refused.text
@@ -718,6 +724,47 @@ def test_whatever_makes_a_booking_run_live_asks_for_the_word(console: Make, env,
         assert refused.status_code == 403 and "Type LIVE in the field" in refused.text
     assert one.path.read_bytes() == before
     assert _save(one, confirm="LIVE").status_code == 303 and ">live<" in one.page()
+
+
+def test_the_word_is_asked_for_wherever_a_run_becomes_real_however_it_is_started(tmp_path):
+    """Every state of the three settings that decide it, to every other, by what the command itself makes of them."""
+    states = list(itertools.product("01", repeat=3))  # PLAN_ONLY, KILL_SWITCH, ALLOW_KITE_EXECUTION
+    names = ("PLAN_ONLY", "KILL_SWITCH", "ALLOW_KITE_EXECUTION")
+    path, asked = tmp_path / ".env", 0
+
+    def does(settings: Settings, **overlay: bool) -> tuple[str, bool]:
+        it = settings.model_copy(update=overlay)
+        return momentum.run_mode(it), it.allow_kite_execution and not it.plan_only
+
+    for before, after in itertools.product(states, states):
+        path.write_text("".join(f"{name}={value}\n" for name, value in zip(names, before, strict=True)))
+        c = conf.load({"KITE_API_KEY": KEY, "KITE_API_SECRET": SECRET, "HOME": str(tmp_path)}, path)
+        changes = {n: new for n, old, new in zip(names, before, after, strict=True) if old != new}
+        if not changes or changes.get("KILL_SWITCH") == "1":  # which the page takes out and never puts in
+            continue
+        review = env_edit.review(c, changes)
+        ways = [(does(s), does(s, plan_only=False)) for s in (c.settings, review.after.settings)]  # shell, console
+        real = any(will[1] and will != was for was, will in zip(*ways, strict=True))
+        assert review.needs_the_word == real, (before, after)
+        asked += real
+    assert asked == 7 + 3 + 6 + 2  # to live, to a real kill, and to each of them under PLAN_ONLY=1
+
+
+def test_a_plan_from_the_shell_that_would_send_orders_asks_for_the_word(console: Make):
+    one = console("PLAN_ONLY=1\nKILL_SWITCH=1\nALLOW_KITE_EXECUTION=1\n")
+    assert _review(one, PLAN_ONLY="").status_code == 303
+    html = one.page(one.review)
+    assert "was a plan, by PLAN_ONLY=1, and is one no longer: it sends <strong>real orders to Kite</strong>." in html
+    assert "Type <code>LIVE</code> first" in html and _save(one).status_code == 403
+    assert _save(one, confirm="LIVE").status_code == 303
+    assert _review(one, PLAN_ONLY="1").status_code == 303
+    assert "becomes a plan, by PLAN_ONLY=1." in one.page(one.review) and _save(one).status_code == 303
+
+
+def test_the_weekday_guard_is_not_said_to_hold_a_kill_switch(console: Make):
+    assert "a booking run exits at the weekday guard" in console().page()  # NOW is a Monday
+    html = console("KILL_SWITCH=1\n").page()
+    assert "exits at the weekday guard" not in html and "goes past the weekday guard on any day" in html
 
 
 @pytest.mark.parametrize("value", ["1", ""])  # the default sends orders as well
@@ -821,6 +868,60 @@ def test_an_editor_that_saves_while_the_new_file_is_prepared_is_not_written_over
     assert refused.status_code == 409 and ".env was changed." in refused.text
     assert (one.path.read_bytes() if one.path.exists() else None) == now_there
     assert sorted(path.name for path in one.root.iterdir()) == [*([".env"] if now_there else []), ".env.lock", "runs"]
+
+
+def test_a_link_that_leads_elsewhere_by_then_is_not_written_through(console: Make, tmp_path, monkeypatch):
+    """Nor is the file it led to: the ``.env`` the console was given is another one now."""
+    one = console()
+    first, second = tmp_path / "first.env", tmp_path / "second.env"
+    one.path.rename(first)
+    second.write_bytes(first.read_bytes())
+    flock = files.fcntl.flock
+    for how in ("before", "while"):
+        one.path.unlink(missing_ok=True)
+        one.path.symlink_to(first)
+        one.post("/settings/reload")
+        assert _review(one, RISK_FACTOR="0.003").status_code == 303
+        identity, token = _identity(one), one.token()
+
+        def leads_elsewhere() -> None:
+            one.path.unlink()
+            one.path.symlink_to(second)
+
+        with monkeypatch.context() as patch:
+            if how == "while":
+                _while_it_is_prepared(patch, leads_elsewhere)
+            else:
+                # it is changed while the lock is waited for
+                patch.setattr(files.fcntl, "flock", lambda *args: (leads_elsewhere(), flock(*args)))
+            assert one.post("/settings/save", token, review=identity).status_code == 409
+        assert first.read_bytes() == second.read_bytes() and b"RISK_FACTOR" not in first.read_bytes()
+
+
+def test_a_file_made_less_open_by_then_is_not_opened_again(console: Make, monkeypatch):
+    one = console()
+    one.path.chmod(0o644)
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    identity, before = _identity(one), one.path.read_bytes()
+    _while_it_is_prepared(monkeypatch, lambda: one.path.chmod(0o600))
+    assert _save(one, identity).status_code == 409
+    assert stat.S_IMODE(one.path.stat().st_mode) == 0o600 and one.path.read_bytes() == before
+
+
+def test_a_lock_that_does_not_let_go_does_not_make_a_save_undone(console: Make, monkeypatch):
+    one = console()
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    identity, real = _identity(one), files.locked
+
+    @contextmanager
+    def sticks(path: Path):
+        with real(path):
+            yield
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(writes, "locked", sticks)
+    assert _save(one, identity).status_code == 303 and ".env was changed." not in one.page()
+    assert one.told("plan")["risk"] == 0.003
 
 
 def test_a_change_that_only_the_write_saw_stands_as_well(console: Make, monkeypatch):

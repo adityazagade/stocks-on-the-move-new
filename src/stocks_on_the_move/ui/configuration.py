@@ -37,6 +37,7 @@ class Band:
     strategy: str | None
     trading_weekday: int
     plan_only_env: bool  # PLAN_ONLY=1 in the environment; the console's booking run overrides it for that run
+    shell_is_real: bool  # a run from the shell, which goes by PLAN_ONLY as well, sends orders to Kite
     env_cashflow: float  # a non-zero ENV_CASHFLOW appends a ledger row on every booking run
 
 
@@ -57,6 +58,7 @@ def band_for(settings: Settings) -> Band:
         strategy=str(strategy) if strategy else None,
         trading_weekday=settings.trading_weekday,
         plan_only_env=settings.plan_only,
+        shell_is_real=settings.allow_kite_execution and not settings.plan_only,
         env_cashflow=settings.env_cashflow,
     )
 
@@ -112,16 +114,14 @@ def at_home(value: str, environment: Mapping[str, str]) -> Path:
     """
     path = Path(value.strip())
     if path.parts[:1] == ("~",) and "HOME" in environment:
-        path = Path(environment["HOME"].rstrip("/") or "/", *path.parts[1:])
-    else:
-        path = path.expanduser()
-    if path.parts[:1] and path.parts[0].startswith("~"):
-        raise RuntimeError("Could not determine home directory.")
-    return path
+        return Path(environment["HOME"].rstrip("/") or "/", *path.parts[1:])
+    return path.expanduser()
 
 
 def settings_from(environment: Mapping[str, str]) -> Settings:
     """What ``Settings.from_env()`` makes of ``environment`` in a child. Every setting's name there is in capitals."""
+    if any(part.startswith("~") for part in Path(environment.get("HOME", "/")).parts[:1]):
+        raise SettingsError("Configuration error in the environment:\n  HOME: a home directory does not begin with ~")
     values: dict[str, Any] = {name.lower(): environment[name] for name in SETTING_NAMES & environment.keys()}
     for name in PATH_SETTINGS:
         try:

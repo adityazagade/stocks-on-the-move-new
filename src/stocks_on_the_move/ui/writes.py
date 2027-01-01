@@ -156,21 +156,32 @@ def env_file(path: Path, text: str, *, over: str) -> None:
 
     A link is followed first, so it goes on pointing at the file, and two
     consoles that reach it by two names share its lock: the later of them
-    finds the earlier one's text. An editor takes no lock, so the file is
-    looked at once more when the new one is whole and only the rename is left.
-    The new one is made beside it, with its mode, and never more open than it.
+    finds the earlier one's text. An editor takes no lock, so all is looked at
+    once more when the new one is whole and only the rename is left: that
+    ``path`` still leads to this file, its text, and its mode. The new one is
+    made beside it, with that mode, and never more open than it.
     """
     real = Path(os.path.realpath(path))
 
-    def is_as_reviewed() -> None:
+    def mode_as_reviewed() -> int:
         try:
-            if digest_of(read_regular(real)) == over:
-                return
+            if Path(os.path.realpath(path)) == real and digest_of(read_regular(real)) == over:
+                return stat.S_IMODE(real.stat().st_mode)
         except (OSError, UnicodeDecodeError):
             pass  # gone, or none that reads: not the one that was reviewed either
         raise EnvFileMoved
 
-    with locked(real.with_name(f"{real.name}.lock")):
-        is_as_reviewed()
-        mode = stat.S_IMODE(real.stat().st_mode)
-        write_atomically(real, text, newline="", mode=mode, exact=True, encoding="utf-8", last_look=is_as_reviewed)
+    replaced = False
+    try:
+        with locked(real.with_name(f"{real.name}.lock")):
+            mode = mode_as_reviewed()
+
+            def last_look() -> None:
+                if mode_as_reviewed() != mode:
+                    raise EnvFileMoved
+
+            write_atomically(real, text, newline="", mode=mode, exact=True, encoding="utf-8", last_look=last_look)
+            replaced = True
+    except OSError:
+        if not replaced:  # to let the lock go is the one step after the rename, and no error of it undoes that
+            raise

@@ -133,8 +133,9 @@ does all the rest and the page is read-only.
 - *Two presses.* The first writes nothing and shows each change, what follows
   from it and what a booking run would be. The second writes. Where a run would
   send real orders and did not before, whatever the cause, you type `LIVE`.
-  That goes for `KILL_SWITCH=1` too: it sells on paper or for real by
-  `ALLOW_KITE_EXECUTION`, as any run does.
+  That goes for `KILL_SWITCH=1` too, which sells on paper or for real by
+  `ALLOW_KITE_EXECUTION`, and for a `PLAN_ONLY=1` taken out, which is what
+  kept a run from the shell a plan.
 - *In force at once*, for the console and the next run it starts. Tabs that
   were open before have to be opened again; their buttons are refused.
 - *By hand*, in `.env`, you change the two credentials and the settings that
