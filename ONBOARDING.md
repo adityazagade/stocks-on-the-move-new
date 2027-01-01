@@ -192,7 +192,9 @@ uv run --env-file .env.paper stocks-on-the-move-ui --env-file .env --port 8767
 ```
 
 Two things to know about it. A save from this console goes into the one `.env`
-that the live console reads too, and that one then asks for a Reload. And
+that the live console and the live command read too. So the review says what a
+run is by that file alone as well, it asks for `LIVE` where that becomes real,
+and the live console then asks for a Reload. And
 `RUNS_DIR` moves only the files that follow it: where `.env` names one of the
 six by a setting of its own, such as `TRADES_LEDGER_FILE`, a paper run with
 this layer writes to that one. Name it in `.env.paper` as well.

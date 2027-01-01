@@ -72,6 +72,23 @@ class AccountFile:
     pinned: bool  # by a setting of its own, and not by RUNS_DIR
 
 
+def becomes_real(was: Band | None, will: Band | None) -> bool:
+    """A run would send real orders and does not now, or would rotate for real and only sells now.
+
+    However it is started: a booking run of the console leaves ``PLAN_ONLY``
+    out of account, and one from the shell goes by it. With the kill switch on
+    as well: it sells on paper or for real by ``ALLOW_KITE_EXECUTION``, as any
+    run does.
+    """
+    if will is None:
+        return False
+    return (
+        (will.booking_mode == "live" and (was is None or was.booking_mode != "live"))
+        or (will.real_orders and (was is None or not was.real_orders))
+        or (will.shell_is_real and (was is None or not was.shell_is_real))
+    )
+
+
 @dataclass(frozen=True)
 class Review:
     """A change as it was shown, kept by the console until it is saved or dropped."""
@@ -84,23 +101,23 @@ class Review:
     runs_dir: Stands | None  # and what is there
     before: Band
     band: Band
+    file_before: Band | None  # the same by the file alone; ``None`` where a run would not start
+    file_band: Band | None
     identity: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def needs_the_word(self) -> bool:
-        """A run would send real orders and does not now, or would rotate for real and only sells now.
+        """By what the console goes by, or by the file alone: another command can read it without what is set here."""
+        return becomes_real(self.before, self.band) or becomes_real(self.file_before, self.file_band)
 
-        However it is started: a booking run of the console leaves
-        ``PLAN_ONLY`` out of account, and one from the shell goes by it. With
-        the kill switch on as well: it sells on paper or for real by
-        ``ALLOW_KITE_EXECUTION``, as any run does.
-        """
-        was, will = self.before, self.band
-        return (
-            (will.booking_mode == "live" and was.booking_mode != "live")
-            or (will.real_orders and not was.real_orders)
-            or (will.shell_is_real and not was.shell_is_real)
-        )
+    @property
+    def file_differs(self) -> bool:
+        """The file alone makes something else of a run than it is here, before the change or after it."""
+
+        def said(band: Band | None) -> tuple[str, bool, bool] | None:
+            return (band.booking_mode, band.real_orders, band.plan_only_env) if band is not None else None
+
+        return (said(self.file_before), said(self.file_band)) != (said(self.before), said(self.band))
 
     @property
     def pinned(self) -> list[str]:
@@ -186,4 +203,6 @@ def review(c: Configuration, changes: Mapping[str, str | None]) -> Review:
         runs_dir=_stands(after.settings.runs_dir) if moved else None,
         before=c.band,
         band=after.band,
+        file_before=c.band_by_the_file,
+        file_band=after.band_by_the_file,
     )

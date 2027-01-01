@@ -727,27 +727,58 @@ def test_whatever_makes_a_booking_run_live_asks_for_the_word(console: Make, env,
 
 
 def test_the_word_is_asked_for_wherever_a_run_becomes_real_however_it_is_started(tmp_path):
-    """Every state of the three settings that decide it, to every other, by what the command itself makes of them."""
-    states = list(itertools.product("01", repeat=3))  # PLAN_ONLY, KILL_SWITCH, ALLOW_KITE_EXECUTION
-    names = ("PLAN_ONLY", "KILL_SWITCH", "ALLOW_KITE_EXECUTION")
-    path, asked = tmp_path / ".env", 0
+    """Every state of the three settings that decide it, to every other, by what the command itself makes of them.
 
-    def does(settings: Settings, **overlay: bool) -> tuple[str, bool]:
-        it = settings.model_copy(update=overlay)
-        return momentum.run_mode(it), it.allow_kite_execution and not it.plan_only
+    And under everything that can be set outside over them: then the file is
+    judged by itself as well, for the command that reads it without that.
+    """
+    names, path, asked = conf.DECIDE_IF_REAL, tmp_path / ".env", []
+    base = {"KITE_API_KEY": KEY, "KITE_API_SECRET": SECRET, "HOME": str(tmp_path)}
 
-    for before, after in itertools.product(states, states):
-        path.write_text("".join(f"{name}={value}\n" for name, value in zip(names, before, strict=True)))
-        c = conf.load({"KITE_API_KEY": KEY, "KITE_API_SECRET": SECRET, "HOME": str(tmp_path)}, path)
-        changes = {n: new for n, old, new in zip(names, before, after, strict=True) if old != new}
-        if not changes or changes.get("KILL_SWITCH") == "1":  # which the page takes out and never puts in
-            continue
-        review = env_edit.review(c, changes)
-        ways = [(does(s), does(s, plan_only=False)) for s in (c.settings, review.after.settings)]  # shell, console
-        real = any(will[1] and will != was for was, will in zip(*ways, strict=True))
-        assert review.needs_the_word == real, (before, after)
-        asked += real
-    assert asked == 7 + 3 + 6 + 2  # to live, to a real kill, and to each of them under PLAN_ONLY=1
+    def given(values: Sequence[str | None]) -> dict[str, str]:
+        return {name: value for name, value in zip(names, values, strict=True) if value is not None}
+
+    def does(environment: Mapping[str, str]) -> list[tuple[str, bool]]:
+        """From the shell, and from a console."""
+        settings = conf.settings_from({**base, **environment})
+        ways = (settings, settings.model_copy(update={"plan_only": False}))
+        return [(momentum.run_mode(it), it.allow_kite_execution and not it.plan_only) for it in ways]
+
+    for outside in itertools.product((None, "0", "1"), repeat=3):
+        for before, after in itertools.product(itertools.product("01", repeat=3), repeat=2):
+            changes = {n: new for n, old, new in zip(names, before, after, strict=True) if old != new}
+            if not changes or changes.keys() & given(outside).keys() or changes.get("KILL_SWITCH") == "1":
+                continue  # which the page refuses: a name set outside, and a kill switch put in
+            path.write_text("".join(f"{name}={value}\n" for name, value in given(before).items()))
+            review = env_edit.review(conf.load({**base, **given(outside)}, path), changes)
+            was = does({**given(before), **given(outside)}) + does(given(before))
+            will = does({**given(after), **given(outside)}) + does(given(after))
+            real = any(new[1] and new != old for old, new in zip(was, will, strict=True))
+            assert review.needs_the_word == real, (outside, before, after)
+            asked.append((outside == (None, None, None), real))
+    assert asked.count((True, True)) == 7 + 3 + 6 + 2  # to live, to a real kill, and to each under PLAN_ONLY=1
+    assert asked.count((True, False)) == 22
+
+
+@pytest.mark.parametrize(("switch", "stays"), [("KILL_SWITCH=1\n", "kill"), ("", "live")])
+def test_the_paper_layer_s_console_does_not_make_the_shared_file_live_without_the_word(console: Make, switch, stays):
+    """ONBOARDING's layered recipe: paper is set outside, and the live command reads the same file without it."""
+    one = console(f"PLAN_ONLY=1\n{switch}ALLOW_KITE_EXECUTION=1\n", ALLOW_KITE_EXECUTION="0")
+    assert _review(one, PLAN_ONLY="").status_code == 303
+    here, alone = one.page(one.review).split("<h3>By the file alone</h3>")
+    assert "ALLOW_KITE_EXECUTION is set outside the file for this console." in alone
+    assert "real orders" not in here.split("<h2>A booking run</h2>")[1]
+    assert f'Stays <span class="badge mode-{stays}">' in alone and "is one no longer: it sends <strong>real" in alone
+    assert _save(one).status_code == 403 and _save(one, confirm="LIVE").status_code == 303
+    assert _review(one, RISK_FACTOR="0.001").status_code == 303 and _save(one).status_code == 303  # no word for this
+
+
+def test_a_line_that_is_not_taken_under_one_set_outside_starts_no_run_by_the_file(console: Make):
+    one = console("ALLOW_KITE_EXECUTION=perhaps\n", ALLOW_KITE_EXECUTION="0")
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    assert (
+        "A run does not start" in one.page(one.review).split("By the file alone")[1] and _save(one).status_code == 303
+    )
 
 
 def test_a_plan_from_the_shell_that_would_send_orders_asks_for_the_word(console: Make):
@@ -775,7 +806,7 @@ def test_a_kill_switch_that_sold_on_paper_and_would_sell_for_real_asks_for_the_w
     assert _review(one, ALLOW_KITE_EXECUTION=value).status_code == 303
     html = one.page(one.review)
     assert 'Stays <span class="badge mode-kill">' in html and "<strong>with real orders to Kite</strong>" in html
-    assert "After this, a run sells with real orders. Type <code>LIVE</code> first" in html
+    assert "After this, a run sends real orders that it did not send before. Type <code>LIVE</code> first" in html
     assert _save(one).status_code == 403 and _save(one, confirm="LIVE").status_code == 303
     assert "sells what the strategy holds, <strong>with real orders to Kite</strong>." in one.page("/runs")
     # and back, or with another setting: nothing becomes real that was not

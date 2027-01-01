@@ -45,7 +45,7 @@ from stocks_on_the_move.ledger import last_resize_date, load_state
 from stocks_on_the_move.settings import SettingsError
 from stocks_on_the_move.ui import display, env_edit, nse_files, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
-from stocks_on_the_move.ui.configuration import Configuration, load
+from stocks_on_the_move.ui.configuration import DECIDE_IF_REAL, Configuration, load
 from stocks_on_the_move.ui.envfile import EnvFileError
 from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy, Seen
 from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
@@ -604,6 +604,10 @@ def create_app(
             "out": out,
         }
 
+    def review_context(c: Configuration, review: env_edit.Review) -> dict[str, Any]:
+        outside = [name for name in DECIDE_IF_REAL if name in c.outside]
+        return {"nav": "settings", "review": review, "env_file": c.file, "set_outside": outside}
+
     def child_is_going() -> bool:
         return any(child is not None and child.running for child in (launcher.current, launcher.update))
 
@@ -643,7 +647,7 @@ def create_app(
         c, review = in_force(), state.review
         if review is None or review.identity != of:
             return render(request, c, "settings.html", status_code=409, **settings_context(c, NOT_KEPT))
-        return render(request, c, "review.html", nav="settings", review=review, env_file=c.file)
+        return render(request, c, "review.html", **review_context(c, review))
 
     @app.post("/settings/save", response_class=HTMLResponse)
     def save_action(
@@ -662,8 +666,14 @@ def create_app(
                 return render(request, c, "settings.html", status_code=409, **settings_context(c, why))
 
             def refuse(status: int, why: str) -> Response:
-                context = {"nav": "settings", "review": review, "env_file": c.file, "error": f"Not saved: {why}"}
-                return render(request, c, "review.html", status_code=status, **context)
+                return render(
+                    request,
+                    c,
+                    "review.html",
+                    status_code=status,
+                    **review_context(c, review),
+                    error=f"Not saved: {why}",
+                )
 
             if child_is_going():
                 return refuse(409, "something that the console started is going. Save when it has ended.")

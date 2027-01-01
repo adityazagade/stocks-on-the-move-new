@@ -24,6 +24,7 @@ from stocks_on_the_move.ui import envfile, security
 from stocks_on_the_move.ui.envfile import EnvFileError, EnvText
 
 SETTING_NAMES = frozenset(name.upper() for name in Settings.model_fields)
+DECIDE_IF_REAL = ("PLAN_ONLY", "KILL_SWITCH", "ALLOW_KITE_EXECUTION")  # what a run is, and where its orders go
 PATH_SETTINGS = tuple(name for name, field in Settings.model_fields.items() if field.annotation is Path)
 
 
@@ -94,6 +95,20 @@ class Configuration:
     @property
     def band(self) -> Band:
         return band_for(self.settings)
+
+    @property
+    def band_by_the_file(self) -> Band | None:
+        """What a run is that goes by this file without what was set outside here; ``None`` where it would not start.
+
+        The file can be another's as well: the paper layer of ``ONBOARDING.md``
+        is set outside over the ``.env`` that the live command reads.
+        """
+        written = self.file.text.values if self.file is not None else {}
+        rest = {name: value for name, value in self.environment.items() if name not in DECIDE_IF_REAL}
+        try:
+            return band_for(settings_from({**rest, **{n: written[n] for n in DECIDE_IF_REAL if n in written}}))
+        except SettingsError:
+            return None
 
     def file_is_as_read(self) -> bool:
         if self.file is None:

@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Review the change{% endblock %}
 {% macro said(value) %}{% if value is none %}<span class="no">not in the file</span>{% elif value == '' %}<span class="no">empty</span>{% else %}{{ value }}{% endif %}{% endmacro %}
+{# What a run is, before and after. Neither where the file as it stands starts none. #}
+{% macro a_run(was, will) %}{% if not will %}<p>A run does not start: one of these settings is not one that it takes.</p>
+{% else %}<p>{% if not was %}Becomes <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>; until now a run did not start.{% elif was.booking_mode == will.booking_mode %}Stays <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% else %}Goes from <span class="badge mode-{{ was.booking_mode }}">{{ was.booking_mode }}</span> to <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% endif %}
+{% if will.booking_mode == 'live' %} It sends real orders to Kite.{% elif will.booking_mode == 'paper' %} It sends no order, and still writes the ledgers.{% elif will.real_orders %} It sells what the strategy holds, <strong>with real orders to Kite</strong>.{% if was and not was.real_orders %} Until now it would have done so on paper.{% endif %}{% else %} It sells what the strategy holds on paper: no order is sent, and the ledgers are written.{% endif %}</p>
+{% if was and was.plan_only_env and not will.plan_only_env %}<p>A run from the shell was a plan, by PLAN_ONLY=1, and is one no longer{% if will.shell_is_real %}: it sends <strong>real orders to Kite</strong>{% endif %}.</p>
+{% elif will.plan_only_env %}<p>A run from the shell {{ 'is' if was and was.plan_only_env else 'becomes' }} a plan, by PLAN_ONLY=1.</p>{% endif %}{% endif %}{% endmacro %}
 {% block content %}
 <header class="page"><h1>Review the change</h1><p class="sub">to {{ ui.path(env_file.path) }} · nothing is written yet</p></header>
 {% if error %}<p class="note bad" role="alert">{{ error }}</p>{% endif %}
@@ -26,14 +32,14 @@
 {% endfor %}</tbody></table></div></section>{% endif %}
 
 <section class="card"><h2>A booking run</h2>
-{% set was, will = review.before, review.band %}
-<p>{% if was.booking_mode == will.booking_mode %}Stays <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% else %}Goes from <span class="badge mode-{{ was.booking_mode }}">{{ was.booking_mode }}</span> to <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% endif %}
-{% if will.booking_mode == 'live' %} It sends real orders to Kite.{% elif will.booking_mode == 'paper' %} It sends no order, and still writes the ledgers.{% elif will.real_orders %} It sells what the strategy holds, <strong>with real orders to Kite</strong>.{% if not was.real_orders %} Until now it would have done so on paper.{% endif %}{% else %} It sells what the strategy holds on paper: no order is sent, and the ledgers are written.{% endif %}</p>
-{% if was.plan_only_env != will.plan_only_env %}<p>A run from the shell {% if will.plan_only_env %}becomes a plan, by PLAN_ONLY=1.{% else %}was a plan, by PLAN_ONLY=1, and is one no longer{% if will.shell_is_real %}: it sends <strong>real orders to Kite</strong>{% endif %}.{% endif %}</p>{% endif %}
+{{ a_run(review.before, review.band) }}
+{% if review.file_differs %}<h3>By the file alone</h3>
+<p class="hint">{{ set_outside | join(', ') }} {{ 'is' if set_outside | length == 1 else 'are' }} set outside the file for this console. A command that reads the same file without that goes by this:</p>
+{{ a_run(review.file_before, review.file_band) }}{% endif %}
 <form method="post" action="/settings/save" class="save">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
   <input type="hidden" name="review" value="{{ review.identity }}">
-  {% if review.needs_the_word %}<label class="confirm">After this, {{ 'a run sells with real orders' if will.booking_mode == 'kill' else 'a run sends real orders' }}. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
+  {% if review.needs_the_word %}<label class="confirm">After this, a run sends real orders that it did not send before. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
   <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and put in force</button>
   <a class="btn" href="/settings?again={{ review.identity }}">Back to the fields</a>
 </form></section>
