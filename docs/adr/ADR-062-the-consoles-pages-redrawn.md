@@ -1,6 +1,6 @@
 # ADR-062: The console's pages, redrawn
 
-- **Status**: Implemented
+- **Status**: Implemented; superseded by [ADR-064](ADR-064-the-pages-answer-the-days-questions.md) for what Today opens with while a run goes
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade

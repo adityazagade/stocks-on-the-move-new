@@ -1,6 +1,6 @@
 # ADR-064: The pages answer the day's questions
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
