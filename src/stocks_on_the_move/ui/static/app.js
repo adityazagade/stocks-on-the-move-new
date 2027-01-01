@@ -1,0 +1,128 @@
+/* The console's own script (ADR-062): the charts, the tools above a table, and a log that grows.
+   It adds to pages that are whole without it; it reads and writes nothing of the strategy's. */
+(function () {
+  'use strict';
+
+  function all(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
+
+  /* ── charts ─────────────────────────────────────────────────────────── */
+  var IST = 'Asia/Kolkata';
+  var day = new Intl.DateTimeFormat('en-GB', { timeZone: IST, day: 'numeric', month: 'short', year: 'numeric' });
+  var short = new Intl.DateTimeFormat('en-GB', { timeZone: IST, day: 'numeric', month: 'short' });
+  var month = new Intl.DateTimeFormat('en-GB', { timeZone: IST, month: 'short', year: '2-digit' });
+  var figure = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });  // grouped as the tiles are
+
+  function ink(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  function draw(el) {
+    var data = JSON.parse(document.getElementById(el.dataset.chart).textContent);
+    el.textContent = '';
+    if (!data.x.length) { el.textContent = 'Nothing to plot yet.'; el.classList.add('empty'); return; }
+    var slots = data.slots || data.labels.map(function (_, i) { return i; });
+    var few = data.x.length < 40;
+    var series = [{ label: 'day', value: function (u, v) { return v == null ? '' : day.format(new Date(v * 1000)); } }];
+    data.labels.forEach(function (label, i) {
+      var colour = ink('--series-' + (slots[i] + 1));
+      series.push({
+        label: label, stroke: colour, width: 2, spanGaps: true,
+        points: { show: few, size: 7, fill: colour },
+        value: function (u, v) { return v == null ? '–' : figure.format(v); }
+      });
+    });
+    var axis = { stroke: ink('--ink-2'), grid: { stroke: ink('--line'), width: 1 }, ticks: { show: false }, font: '12px ' + ink('--font') };
+    var span = data.x[data.x.length - 1] - data.x[0];
+    var name = span > 300 * 86400 ? month : short;
+    new uPlot({
+      width: el.clientWidth || 900, height: 280, series: series,
+      cursor: { points: { size: 9 }, drag: { x: false, y: false } },
+      legend: {
+        live: true,
+        markers: { width: 0, fill: function (u, i) { return i ? series[i].stroke : 'transparent'; } }
+      },
+      hooks: {  // with no pointer on the chart, the figures of its last day
+        ready: [function (u) { u.setLegend({ idx: data.x.length - 1 }, false); }],
+        setCursor: [function (u) { if (u.cursor.idx == null) { u.setLegend({ idx: data.x.length - 1 }, false); } }]
+      },
+      axes: [
+        Object.assign({ size: 30, space: 70, values: function (u, ticks) { return ticks.map(function (t) { return name.format(new Date(t * 1000)); }); } }, axis),
+        Object.assign({ size: 80, values: function (u, ticks) { return ticks.map(function (t) { return figure.format(t); }); } }, axis)
+      ]
+    }, [data.x].concat(data.series), el);
+  }
+
+  function drawAll() { if (window.uPlot) { all('[data-chart]').forEach(draw); } }
+
+  /* ── the tools above a table ────────────────────────────────────────── */
+  function applyTools(tools) {
+    var wrap = document.getElementById(tools.dataset.tools);
+    if (!wrap) { return; }
+    var box = tools.querySelector('[data-filter]');
+    var raw = tools.querySelector('[data-raw]');
+    var rows = all('tbody tr', wrap).filter(function (r) { return !r.querySelector('td.empty'); });
+    var asked = box ? box.value.trim().toLowerCase() : '';
+    var shown = 0;
+    rows.forEach(function (row) {
+      var found = !asked || row.textContent.toLowerCase().indexOf(asked) >= 0 ||
+        all('td[title]', row).some(function (cell) { return cell.title.toLowerCase().indexOf(asked) >= 0; });
+      row.hidden = !found;
+      if (found) { shown += 1; }
+    });
+    var count = tools.querySelector('[data-count]');
+    count.textContent = (shown === rows.length ? '' : shown + ' of ') + rows.length + (rows.length === 1 ? ' row' : ' rows') +
+      (shown === rows.length ? '' : ' shown');
+    count.classList.toggle('partial', shown !== rows.length);
+    var written = all('td[title]', wrap);
+    raw.closest('.switch').hidden = written.length === 0;
+    wrap.classList.toggle('raw', raw.checked);
+    written.forEach(function (cell) {
+      if (cell.dataset.shown === undefined) { cell.dataset.shown = cell.textContent; }
+      cell.textContent = raw.checked ? cell.title : cell.dataset.shown;
+    });
+  }
+
+  function bindTools() {
+    all('[data-tools]').forEach(function (tools) {
+      if (!tools.dataset.bound) {
+        tools.dataset.bound = 'yes';
+        tools.addEventListener('input', function () { applyTools(tools); });
+      }
+      applyTools(tools);
+    });
+  }
+
+  /* ── logs ───────────────────────────────────────────────────────────── */
+  function toTheEnd() { all('[data-follow]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; }); }
+
+  function stream(pre) {
+    var source = new EventSource(pre.dataset.stream);
+    source.onmessage = function (event) {
+      var atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+      var line = document.createElement('span');
+      line.textContent = event.data + '\n';
+      if (/ (WARNING|ERROR|CRITICAL) /.test(event.data)) { line.className = 'warn'; }
+      pre.appendChild(line);
+      if (atEnd) { pre.scrollTop = pre.scrollHeight; }
+    };
+    source.addEventListener('done', function () { source.close(); window.location.reload(); });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    drawAll();
+    bindTools();
+    toTheEnd();
+    all('[data-stream]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; stream(pre); });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);
+    var width = window.innerWidth, waiting;
+    window.addEventListener('resize', function () {
+      if (window.innerWidth === width) { return; }
+      width = window.innerWidth;
+      clearTimeout(waiting);
+      waiting = setTimeout(drawAll, 150);
+    });
+  });
+  // settling puts back the classes an element came with, so what the tools set is set again after it
+  ['htmx:afterSwap', 'htmx:afterSettle'].forEach(function (name) {
+    document.addEventListener(name, function () { bindTools(); toTheEnd(); });
+  });
+  document.addEventListener('htmx:historyRestore', function () { window.location.reload(); });
+})();

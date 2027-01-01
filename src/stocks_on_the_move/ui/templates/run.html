@@ -1,45 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Run {{ run.id }}{% endblock %}
 {% block content %}
-<h1><a href="/runs">Runs</a> / {{ run.day }} / {{ run.name }}
-  <span class="badge mode-{{ run.mode }}">{{ run.mode }}</span>
-  <span class="badge status-{{ run.display_status }}">{{ run.display_status }}</span></h1>
-<p class="meta">started {{ run.started or '?' }}{% if run.finished %} · finished {{ run.finished }}{% endif %} · status <code>{{ run.status }}</code>{% if run.meta.commit %} · commit <code>{{ run.meta.commit }}</code>{% endif %}{% if run.meta.version %} · version {{ run.meta.version }}{% endif %}</p>
+<header class="page"><p class="crumb"><a href="/runs">Runs</a></p>
+<h1>{{ run.day }} / {{ run.name }} {{ ui.badge('mode', run.mode) }} {{ ui.badge('status', run.display_status) }}</h1>
+<p class="sub">started {{ ui.stamp(run.started or '?') }}{% if run.finished %} · finished {{ ui.stamp(run.finished) }}{% endif %} · status <code>{{ run.status }}</code>{% if run.meta.commit %} · commit <code>{{ run.meta.commit }}</code>{% endif %}{% if run.meta.version %} · version {{ run.meta.version }}{% endif %}</p></header>
 {% if run.display_status == 'abandoned' %}
-<p class="warn"><strong>Abandoned.</strong> run.json still says <code>running</code> and the log has been silent for more than ten minutes, so the process is gone. What it wrote up to that point is below; the file is left as it is.</p>
+<p class="note"><strong>Abandoned.</strong> run.json still says <code>running</code> and the log has been silent for more than ten minutes, so the process is gone. What it wrote up to that point is below; the file is left as it is.</p>
 {% endif %}
 {% include "partials/progress.html" %}
 {% if tab == 'summary' %}
 {% set m = run.meta %}
-<dl class="facts">
-  <dt>Cash</dt><dd>{{ m.cash_before | money }} → {{ m.cash_after | money }}</dd>
-  {% if m.parked %}<dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd>
-  {% endif %}<dt>Equity</dt><dd>{{ m.equity_before | money }} → {{ m.equity_after | money }}</dd>
-  <dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}?{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}?{% endif %}</dd>
-  <dt>Universe</dt><dd>{{ m.universe_size if m.universe_size is not none else '' }}</dd>
-  <dt>Regime</dt><dd>{% if m.regime %}index {{ m.regime.index_close }} vs MA200 {{ m.regime.ma200 }}: <strong>{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong>{% endif %}</dd>
-  <dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is not none else '' }}</dd>
-  <dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} · last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}{% endif %}</dd>
+<dl class="tiles">
+  <div><dt>Equity</dt><dd>{{ m.equity_before | money }} → {{ m.equity_after | money }}</dd></div>
+  <div><dt>Cash</dt><dd>{{ m.cash_before | money }} → {{ m.cash_after | money }}</dd></div>
+  {% if m.parked %}<div><dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd></div>
+  {% endif %}<div><dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}?{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}?{% endif %}</dd></div>
+  <div><dt>Regime</dt><dd>{% if m.regime %}<strong class="regime {{ 'bull' if m.regime.bull else 'bear' }}">{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong> <small>index <span title="{{ m.regime.index_close }}">{{ m.regime.index_close | money }}</span> against MA200 <span title="{{ m.regime.ma200 }}">{{ m.regime.ma200 | money }}</span></small>{% else %}not read yet{% endif %}</dd></div>
+  <div><dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is not none else '' }} <small>of a universe of {{ m.universe_size if m.universe_size is not none else '?' }}</small></dd></div>
+  <div><dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} <small>last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}</small>{% endif %}</dd></div>
 </dl>
 {% elif tab == 'log' %}
-<pre class="log" id="log">{% for line in log %}{{ line }}
+<pre class="log tall" id="log"{% if run.display_status == 'running' %} data-stream="/runs/{{ run.id }}/log/stream?skip={{ log | length }}"{% endif %}>{% for line in log %}{{ ui.log_line(line) }}
 {% endfor %}</pre>
-{% if run.display_status == 'running' %}
-<script>
-(function () {
-  var pre = document.getElementById('log');
-  var source = new EventSource('/runs/{{ run.id }}/log/stream?skip={{ log | length }}');
-  source.onmessage = function (event) {
-    pre.appendChild(document.createTextNode(event.data + '\n'));
-    pre.scrollTop = pre.scrollHeight;
-  };
-  source.addEventListener('done', function () { source.close(); window.location.reload(); });
-})();
-</script>
-{% endif %}
 {% elif tab == 'meta' %}
-<pre class="json">{{ meta_json }}</pre>
+<pre class="json tall">{{ meta_json }}</pre>
 {% else %}
+<section class="card flush">
+{{ ui.tools(table_id, table.rows | length) }}
 {% include "partials/table.html" %}
+</section>
 {% endif %}
 {% endblock %}

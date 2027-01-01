@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from stocks_on_the_move.artifacts import settings_snapshot
-from stocks_on_the_move.settings import Settings
+from stocks_on_the_move.settings import EXAMPLE_SECTIONS, Settings
 
 
 @dataclass(frozen=True)
@@ -64,3 +64,12 @@ def settings_rows(settings: Settings) -> list[SettingRow]:
             )
         )
     return rows
+
+
+def settings_groups(settings: Settings) -> list[tuple[str, list[SettingRow]]]:
+    """The rows in the groups of ``.env.example``; a group with nothing to show, the credentials', is left out."""
+    rows = {row.name: row for row in settings_rows(settings)}
+    groups = [
+        (title, [rows[name.upper()] for name in names if name.upper() in rows]) for title, names in EXAMPLE_SECTIONS
+    ]
+    return [(title, found) for title, found in groups if found]

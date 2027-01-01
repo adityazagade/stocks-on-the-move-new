@@ -33,6 +33,7 @@ DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NAME_RE = re.compile(r"^\d{6}-[a-z]+(-\d+)?$")
 ABANDONED_AFTER = timedelta(minutes=10)  # a run still "running" whose log has been silent this long (ADR-031)
 BOOKING_MODES = frozenset({"paper", "live", "kill"})  # a plan books nothing (ADR-022)
+MODE_SLOTS = {"live": 0, "paper": 1, "kill": 2}  # which of the chart's colours a mode is drawn in (ADR-062)
 
 PORTFOLIO_COLUMNS = ["symbol", "quantity"]  # the header-less SYMBOL,QUANTITY files
 TABLE_COLUMNS: dict[str, list[str]] = {

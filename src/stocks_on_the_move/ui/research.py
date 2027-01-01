@@ -10,6 +10,7 @@ from typing import Any
 
 from stocks_on_the_move.ui.runs import Table, aligned_chart, read_csv
 
+MOST_DRAWN = 8  # the chart has eight colours that can be told apart, and no ninth is made up (ADR-062)
 BACKTEST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 # How a summary says it was made (ADR-038), and what one written before that ADR, which says none of it, is read as.
 MADE_FIELDS: dict[str, Any] = {

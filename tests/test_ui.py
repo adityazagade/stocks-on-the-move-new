@@ -1,4 +1,4 @@
-"""The operator console (ADR-031): the import boundary, the vendored files, and every read-only page.
+"""The operator console (ADR-060, its pages ADR-062): the import boundary, the vendored files, and every read-only page.
 
 The fixture tree is a ``runs/`` directory assembled from the golden fixtures'
 inputs and expected tables (ADR-009) with hand-written ``run.json`` files, so
@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 from datetime import date, datetime, timedelta
+from html import escape, unescape
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,8 @@ from stocks_on_the_move.context import IST
 from stocks_on_the_move.kite_auth import SessionRecord
 from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.reporting import EXIT_COLUMNS, PARKING_COLUMNS, TRIM_COLUMNS
+from stocks_on_the_move.settings import EXAMPLE_SECTIONS
+from stocks_on_the_move.ui import display
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
 from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy
@@ -252,6 +255,20 @@ def _rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+def _as_in_the_file(html: str) -> str:
+    """The page with its switch to the file's own text on (ADR-062): a cell that has a title shows the title."""
+    return re.sub(r'<td([^>]*) title="([^"]*)">[^<]*</td>', r"<td\1>\2</td>", html)
+
+
+def _table_cells(html: str) -> list[list[str]]:
+    """The body of a page's first table, as the file has it."""
+    body = _as_in_the_file(html).split("<tbody>")[1].split("</tbody>")[0]
+    return [
+        [unescape(cell) for cell in re.findall(r"<td[^>]*>([^<]*)</td>", row)]
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", body, re.DOTALL)
+    ]
+
+
 def _chart_data(html: str) -> dict:
     return json.loads(html.split('id="equity-data">')[1].split("</script>")[0])
 
@@ -357,7 +374,9 @@ def test_the_summary_says_whether_the_rebalance_was_performed(client, runs_tree,
     meta = _meta("paper", "2026-09-03T10:00:00+05:30", "completed", resize_performed=performed)
     _write_run(runs_tree / "2026-09-03" / "100000-paper", meta | {"last_resize_date_after": "2026-08-26"})
     html = " ".join(client.get("/runs/2026-09-03/100000-paper").text.split())
-    assert f"<dt>Resize</dt><dd>{word} · last resize never → 2026-08-26</dd>" in html  # not due, or off (ADR-043)
+    assert (
+        f"<dt>Resize</dt><dd>{word} <small>last resize never → 2026-08-26</small></dd>" in html
+    )  # not due, or off (ADR-043)
 
 
 def test_an_abandoned_run_is_named_and_its_rail_stops_where_the_files_do(client):
@@ -372,9 +391,7 @@ def test_an_abandoned_run_is_named_and_its_rail_stops_where_the_files_do(client)
 def test_a_table_shows_the_file_cell_for_cell_and_marks_the_held_names(client):
     html = client.get(f"/runs/{NEWEST}/ranking").text
     rows = _rows(EXPECTED / "ranking.csv")
-    for row in rows:
-        for value in row.values():
-            assert f">{value}<" in html, value
+    assert _table_cells(html) == [list(row.values()) for row in rows]  # every cell, in the file's order
     assert html.count('<tr class="held">') == sum(r["held"] == "true" for r in rows)
     assert f"{len(rows)} rows" in html
 
@@ -384,6 +401,7 @@ def test_sorting_is_a_round_trip_and_htmx_gets_only_the_table(client):
     full = client.get(url, params={"sort": "score", "desc": "true"}).text
     assert "<html" in full
     partial = client.get(url, params={"sort": "score", "desc": "true"}, headers={"HX-Request": "true"}).text
+    partial = _as_in_the_file(partial)
     assert "<html" not in partial and "<table" in partial
     # the ranking now ends in an unrankable tail whose score is blank (ADR-033), and a blank sorts
     # last ascending but first descending, so pin the round trip on the two scores' relative order
@@ -393,7 +411,7 @@ def test_sorting_is_a_round_trip_and_htmx_gets_only_the_table(client):
     body = partial.split("<tbody>")[1]
     assert body.index(f">{top}<") < body.index(f">{bottom}<")
     ascending = client.get(url, params={"sort": "score"}, headers={"HX-Request": "true"}).text
-    body = ascending.split("<tbody>")[1]
+    body = _as_in_the_file(ascending).split("<tbody>")[1]
     assert body.index(f">{bottom}<") < body.index(f">{top}<")
     assert f">{bottom}<" in body.split("</tr>")[0]  # ascending still opens on the lowest score
 
@@ -438,6 +456,73 @@ def test_a_host_outside_loopback_is_refused(client):
     assert client.get("/runs").status_code == 200
 
 
+# ── how a number is written (ADR-062) ────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("65.190000", "65.19"),
+        ("24031.761000000002", "24031.761"),
+        ("0.18437", "0.1844"),
+        ("-240480.00", "-240480"),
+        ("0.00001234", "0.00001234"),  # it would read as nought, and it is not
+        ("-0.00004", "-0.00004"),
+        ("0.00", "0"),
+        ("-0.0", "0"),
+        ("500", "500"),
+        ("007", "007"),
+        ("1e-05", "1e-05"),
+        ("2026-09-09", "2026-09-09"),
+        ("1.2.3", "1.2.3"),
+        ("ZETA-BE", "ZETA-BE"),
+        ("nan", "nan"),
+        ("", ""),
+    ],
+)
+def test_a_number_has_at_most_four_decimals_and_is_never_shown_as_nought_when_it_is_not(text, shown):
+    assert display.number(text) == shown
+
+
+def test_a_cell_keeps_the_file_s_text_and_a_column_its_decimal_points_under_each_other(tmp_path):
+    table = runs_mod.Table(
+        columns=["symbol", "price", "qty"],
+        rows=[
+            {"symbol": "AAA", "price": "10.5000", "qty": "3"},
+            {"symbol": "BBB", "price": "7", "qty": ""},
+            {"symbol": "CCC", "price": "1.123456", "qty": "12"},
+            {"symbol": "DDD", "price": "0.0000001", "qty": "1"},
+        ],
+    )
+    assert [(c.name, c.numeric) for c in display.columns(table)] == [("symbol", False), ("price", True), ("qty", True)]
+    rows = display.cells(table)
+    assert [[cell.raw for cell in cells] for _, cells in rows] == [list(row.values()) for row in table.rows]
+    prices = [cells[1] for _, cells in rows]
+    assert [c.shown for c in prices] == ["10.5", "7", "1.1235", "0.0000001"]
+    assert [(c.pad, c.pointless, c.changed) for c in prices] == [
+        (3, False, True),
+        (4, True, False),
+        (0, False, True),
+        (0, False, False),
+    ]
+
+
+def test_a_backtest_opens_with_its_fractions_in_per_cent_and_its_ratio_as_a_ratio():
+    summary = {"cagr": 0.1844, "return_over_volatility": 0.98761, "max_drawdown": -0.2, "trades": 300, "turnover": 4.2}
+    shown = {h.label: (h.shown, h.raw) for h in display.headlines(summary)}
+    assert shown == {
+        "Return a year": ("18.4%", "0.1844"),
+        "Return over volatility": ("0.9876", "0.98761"),
+        "Largest fall": ("-20.0%", "-0.2"),
+        "Trades": ("300", "300"),
+    }
+
+
+def test_a_table_has_the_tools_above_it_and_the_promote_comparison_has_no_filter(client, settled):
+    ranking = client.get(f"/runs/{NEWEST}/ranking").text
+    assert 'data-tools="table"' in ranking and "data-filter" in ranking and "data-raw" in ranking
+    promote = client.get("/promote").text
+    assert "data-filter" not in promote  # no change can be out of sight
+
+
 # ── the account ──────────────────────────────────────────────────────────────
 def test_account_page_reads_the_newest_booking_run_and_the_ledgers(client):
     html = client.get("/account").text
@@ -450,6 +535,7 @@ def test_account_page_reads_the_newest_booking_run_and_the_ledgers(client):
     assert data["series"] == [[1180000.0, 1250000.0]]
     assert data["x"] == [runs_mod.epoch_seconds("2026-09-02"), runs_mod.epoch_seconds("2026-09-09")]
     # the ledgers and the state file as they are on disk
+    html = _as_in_the_file(html)
     assert ">deposit<" in html and ">HOLDFAST<" in html and ">-240480.00<" in html
     assert "read-only" in html and "2026-09-09" in html
 
@@ -465,7 +551,7 @@ def test_account_page_before_the_first_booking_run(make_settings, tmp_path):
 
 # ── research ─────────────────────────────────────────────────────────────────
 def test_research_compares_the_backtests_and_pins_the_note(client):
-    html = client.get("/research").text
+    html = _as_in_the_file(client.get("/research").text)
     assert html.index("Read first") < html.index("Summary side by side")
     assert "Relative comparison only" in html
     assert ">slope<" in html and ">blend<" in html
@@ -571,7 +657,7 @@ def test_research_says_what_each_backtest_was_made_from_and_reads_one_that_names
         (directory / "summary.json").write_text(json.dumps(summary))
         os.utime(directory / "summary.json", (stamp, stamp))
 
-    html = client.get("/research", params={"select": list(names.values())}).text
+    html = _as_in_the_file(client.get("/research", params={"select": list(names.values())}).text)
     # the two say how they were made, so nothing here was written before ADR-038: what differs is the source
     differ = "differ in source, store, scheme_fall, stopped_recovery, write_down_after, write_off_after."
     assert differ in html and "before ADR-038" not in html
@@ -633,7 +719,7 @@ def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):
     assert ">ELECON<" in html and ">new_position<" in html and ">rank_cutoff<" in html
     assert ">153<" in html and "&#34;score&#34;: &#34;slope&#34;" in html
     partial = client.get(url, params={"sort": "cash_delta", "desc": "true"}, headers={"HX-Request": "true"}).text
-    assert ">1796.40<" in partial.split("<tbody>")[1].split("</tr>")[0]
+    assert ">1796.40<" in _as_in_the_file(partial).split("<tbody>")[1].split("</tr>")[0]
 
 
 # ── settings ─────────────────────────────────────────────────────────────────
@@ -641,10 +727,13 @@ def test_settings_page_is_redacted_and_marks_what_differs_from_the_defaults(clie
     html = client.get("/settings").text
     assert "test-key" not in html and "test-secret" not in html
     assert "KITE_API_KEY" not in html and "KITE_API_SECRET" not in html
-    assert '<tr class="changed"><th>RUNS_DIR</th>' in html  # the tmp path is not the default
-    assert '<tr class="changed"><th>KITE_OPEN_BROWSER</th>' in html  # the fixture turns it off
-    assert '<tr class=""><th>TRADING_WEEKDAY</th>' in html  # untouched
-    assert '<tr class=""><th>PORTFOLIO_FILE</th>' in html  # derived from RUNS_DIR, so at its default
+    for name in ("RUNS_DIR", "KITE_OPEN_BROWSER"):  # the tmp path, and the fixture turns the browser off
+        assert f'<div class="setting changed" data-name="{name}">' in html
+    for name in ("TRADING_WEEKDAY", "PORTFOLIO_FILE"):  # untouched, and derived from RUNS_DIR, so at its default
+        assert f'<div class="setting" data-name="{name}">' in html
+    titles = [title for title, names in EXAMPLE_SECTIONS if any(f'data-name="{n.upper()}"' in html for n in names)]
+    order = [html.index(f"<h2>{escape(title)}</h2>") for title in titles]
+    assert order == sorted(order) and len(order) > 5  # in the groups of .env.example, and in their order
 
 
 # ── the command ──────────────────────────────────────────────────────────────
@@ -745,6 +834,52 @@ def test_today_page_shows_the_weekday_guard_the_session_and_the_newest_run(launc
     assert 'name="_token" value="tok"' in html
 
 
+def _steps(html: str) -> list[str]:
+    """Where each of the week's three steps stands: the class of its item."""
+    return re.findall(r'<li class="(done|open|due)">\s*<h2><span class="n">', html)
+
+
+def test_today_says_where_the_weeks_three_steps_stand(client, runs_tree, settled):
+    html = client.get("/").text
+    # the newest booking run is the aborted one; what waits to be promoted is the completed one's
+    assert _steps(html) == ["done", "open", "due"]
+    book = html.split("</span> Book</h2>")[1].split("</li>")[0]
+    assert "/runs/2026-09-14/113000-paper" in book and "status-aborted" in book
+    assert "Compare and promote" in html
+    account = html.split("<h2>The account")[1]  # as the newest *completed* one left it, and it is named
+    assert f"/runs/{NEWEST}" in account and "1,250,000.00" in account
+
+    done = _meta("paper", "2026-09-14T11:45:00+05:30", "completed", equity_after=1_300_000.0, cash_after=5.0)
+    _write_run(runs_tree / "2026-09-14" / "114500-paper", done)
+    html = client.get("/").text
+    assert _steps(html)[1] == "done" and "1,300,000.00" in html.split("<h2>The account")[1]
+
+
+def test_today_before_anything_has_run(make_settings, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    client = TestClient(create_app(make_settings(state_files=False, runs_dir=empty), allowed_hosts=["testserver"]))
+    html = client.get("/").text
+    assert _steps(html) == ["open", "open", "open"]
+    assert "No plan yet" in html and "No booking run yet" in html and "No completed booking run" in html
+
+
+def test_research_opens_with_the_newest_four_and_draws_no_more_than_it_has_colours_for(client, runs_tree):
+    for n in range(8):
+        directory = runs_tree / "backtests" / f"2022-07-13_2026-09-09-more{n}"
+        directory.mkdir()
+        said = {"label": f"more{n}", "from": "2022-07-13", "to": "2026-09-09", "note": "Relative comparison only."}
+        (directory / "summary.json").write_text(json.dumps(said))
+        (directory / "equity.csv").write_text("date,equity\n2022-07-13,100000.0\n")
+        os.utime(directory / "summary.json", (3_000_000_000 + n, 3_000_000_000 + n))
+    html = client.get("/research").text
+    assert _chart_data(html)["labels"] == ["more7", "more6", "more5", "more4"]
+    assert "4 of 10, the newest" in html and html.count(" checked>") == 4
+    every = [b.name for b in (runs_tree / "backtests").iterdir() if b.is_dir()]
+    html = client.get("/research", params={"select": every}).text
+    assert len(_chart_data(html)["labels"]) == 8 and "Drawn: the first 8. The table has all 10." in html
+
+
 def test_today_page_without_a_session(launched):
     client, _ = launched()
     assert "none cached" in client.get("/").text
@@ -835,9 +970,9 @@ def test_the_rail_polls_while_a_run_is_running_and_rests_after(client):
     assert "<html" not in partial and 'hx-trigger="every 3s"' in partial and 'class="active"' in partial
     page = client.get("/runs/2026-09-14/113000-paper/log").text
     assert 'hx-get="/runs/2026-09-14/113000-paper/rail?tab=log"' in page
-    assert "new EventSource('/runs/2026-09-14/113000-paper/log/stream?skip=1')" in page
+    assert 'data-stream="/runs/2026-09-14/113000-paper/log/stream?skip=1"' in page
     done = client.get(f"/runs/{NEWEST}/log").text
-    assert "hx-trigger" not in done and "EventSource" not in done
+    assert "hx-trigger" not in done and "data-stream" not in done
 
 
 # ── stage three: promote and the cashflow row, the only two file writes ──────
@@ -976,7 +1111,7 @@ def test_a_cashflow_row_is_appended_through_the_ledger_module(client, runs_tree)
     )
     assert dated.status_code == 303
     assert (runs_tree / "cash_ledger.csv").read_bytes().endswith(b"2026-09-12,-1500.50,withdrawal\r\n")
-    html = client.get("/account").text
+    html = _as_in_the_file(client.get("/account").text)
     assert ">September deposit<" in html and ">-1500.50<" in html and 'value="2026-09-14"' in html
 
 

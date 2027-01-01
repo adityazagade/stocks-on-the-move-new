@@ -37,11 +37,11 @@ from stocks_on_the_move.context import ist_now
 from stocks_on_the_move.kite_auth import load_session, session_is_live
 from stocks_on_the_move.ledger import last_resize_date, load_state
 from stocks_on_the_move.settings import Settings, SettingsError
-from stocks_on_the_move.ui import research, security, writes
+from stocks_on_the_move.ui import display, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy
 from stocks_on_the_move.ui.runs import PORTFOLIO_COLUMNS, TABLE_ORDER, RunInfo, Table
-from stocks_on_the_move.ui.settings_view import settings_rows
+from stocks_on_the_move.ui.settings_view import settings_groups
 
 HERE = Path(__file__).parent
 DEFAULT_PORT = 8766
@@ -50,6 +50,14 @@ LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost")
 LIVE_WORD = "LIVE"  # typed by the operator before a live booking run starts
 OPEN_ATTEMPTS = 60  # --open polls the port this many times, half a second apart, then gives up quietly (ADR-032)
 OPEN_PAUSE = 0.5
+NEWEST_BACKTESTS = 4  # chosen when the Research page is opened with no choice (ADR-062)
+# The list of pages, grouped by what they are for (ADR-062): the key of its icon and of ``nav``, the address, the name.
+NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+    ("This week", (("today", "/", "Today"), ("promote", "/promote", "Promote"))),
+    ("Account", (("account", "/account", "Account"), ("runs", "/runs", "Runs"))),
+    ("Research", (("research", "/research", "Research"),)),
+    ("Console", (("settings", "/settings", "Settings"),)),
+)
 
 
 @dataclass(frozen=True)
@@ -84,13 +92,6 @@ def band_for(settings: Settings) -> Band:
     )
 
 
-def money(value: Any) -> str:
-    """Two decimals with thousands separators for the floats in ``run.json``; anything else as it is."""
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        return f"{value:,.2f}"
-    return "" if value is None else str(value)
-
-
 def _json_for_html(data: Any) -> str:
     return json.dumps(data).replace("<", "\\u003c")
 
@@ -113,13 +114,16 @@ def create_app(
     token = token if token is not None else security.new_token()
     page_globals: dict[str, Any] = {
         "band": band,
-        "is_number": runs_mod.is_number,
+        "nav_groups": NAV_GROUPS,
+        "columns_of": display.columns,
+        "cells_of": display.cells,
+        "one_cell": display.one_cell,
         "table_names": TABLE_ORDER,
         "token": token,
         "token_field": security.FIELD,
     }
     templates.env.globals.update(page_globals)
-    templates.env.filters["money"] = money
+    templates.env.filters.update(money=display.money, clock=display.clock, short_path=display.short_path)
     runs_dir = settings.runs_dir
 
     def render(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
@@ -166,11 +170,15 @@ def create_app(
         every = runs_mod.list_runs(runs_dir, today)
         return {
             "nav": "today",
+            "newest_plan": next((r for r in every if r.mode == "plan"), None),
+            "newest_booking": next((r for r in every if r.books), None),  # whatever became of it
+            "check": writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every),
+            "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
+            "last_resize": last_resize_date(load_state(settings.state_file)),
             "today": today,
             "weekday_ok": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
             "session": session,
-            "newest": every[0] if every else None,
             **launch_context(),
         }
 
@@ -286,6 +294,7 @@ def create_app(
         newest = runs_mod.newest_booking_run(every)
         series = runs_mod.equity_series(every)
         chart = runs_mod.aligned_chart({mode: {p.date: p.equity for p in pts} for mode, pts in series.items()})
+        chart["slots"] = [runs_mod.MODE_SLOTS.get(mode, 0) for mode in series]  # a mode keeps its colour
         positions = newest.meta.get("positions_after") if newest else None
         state = load_state(settings.state_file)
         return {
@@ -366,7 +375,7 @@ def create_app(
     @app.get("/research", response_class=HTMLResponse)
     def research_page(request: Request, select: Annotated[list[str] | None, Query()] = None) -> Response:
         every = research.list_backtests(runs_dir)
-        chosen = [b for b in every if not select or b.name in select]
+        chosen = [b for b in every if b.name in select] if select else every[:NEWEST_BACKTESTS]
         return render(
             request,
             "research.html",
@@ -375,7 +384,9 @@ def create_app(
             chosen=chosen,
             selected={b.name for b in chosen},
             comparison=research.comparison(chosen),
-            chart_json=_json_for_html(research.chart_data(chosen)),
+            newest_only=not select and len(chosen) < len(every),
+            chart_json=_json_for_html(research.chart_data(chosen[: research.MOST_DRAWN])),
+            undrawn=max(len(chosen) - research.MOST_DRAWN, 0),
             ribbon=research.regime_ribbon(chosen[0]) if chosen else [],
             notes=research.notes(chosen),
             differ=research.made_differently(chosen),
@@ -401,6 +412,8 @@ def create_app(
             "weekly": research.weekly(bt),
             "params_json": research.params(bt),
             "comparison": research.comparison([bt]),
+            "headlines": display.headlines(bt.summary),
+            "chart_json": _json_for_html(research.chart_data([bt])),
         }
         if request.headers.get("HX-Request"):
             return render(request, "partials/table.html", **context)
@@ -409,7 +422,7 @@ def create_app(
     # -- settings ---------------------------------------------------------------
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request) -> Response:
-        return render(request, "settings.html", nav="settings", rows=settings_rows(settings))
+        return render(request, "settings.html", nav="settings", groups=settings_groups(settings))
 
     return app
 

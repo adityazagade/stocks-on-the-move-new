@@ -1,0 +1,3 @@
+{# What a backtest's figures rest on, above the figures (ADR-031, ADR-039). #}
+{% for labels, note in notes %}<p class="note pinned"><strong>Read first{% if notes | length > 1 %} ({{ labels }}){% endif %}:</strong> {{ note }}</p>
+{% endfor %}

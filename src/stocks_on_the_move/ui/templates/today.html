@@ -1,20 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Today{% endblock %}
 {% block content %}
-<h1>Today <small>{{ today.strftime('%A %Y-%m-%d %H:%M') }} IST</small></h1>
-{% if error %}<p class="warn error"><strong>Not started.</strong> {{ error }}</p>{% endif %}
-<dl class="facts">
-  <dt>Trading weekday</dt>
-  <dd>{% if weekday_ok %}<strong>today</strong>: TRADING_WEEKDAY={{ band.trading_weekday }} ({{ weekday_name }}){% else %}TRADING_WEEKDAY={{ band.trading_weekday }} ({{ weekday_name }}) and today is {{ today.strftime('%A') }}: a booking run exits at the weekday guard, a plan runs any day{% endif %}</dd>
-  <dt>Kite session</dt>
-  <dd>{% if session.live %}live for <code>{{ session.user_id }}</code>, issued {{ session.issued_at }} via {{ session.source }}, good until 06:00 IST{% elif session.user_id %}expired (issued {{ session.issued_at }}): the next run opens the Kite login{% else %}none cached: the next run opens the Kite login{% endif %}</dd>
-  <dt>Booking run</dt>
-  <dd>{% if band.booking_mode == 'live' %}<strong>LIVE</strong>: sends orders to Kite (ALLOW_KITE_EXECUTION=1) and books the fills{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run would sell what the strategy holds; the console does not start one{% else %}paper: sends no order and still writes the ledgers under <code>{{ band.runs_dir }}</code>{% endif %}</dd>
-  {% if band.env_cashflow %}<dt>ENV_CASHFLOW</dt><dd><strong>{{ band.env_cashflow }}</strong> is set: every booking run appends that row to the cash ledger. Unset it after one run.</dd>{% endif %}
-  {% if band.plan_only_env %}<dt>PLAN_ONLY</dt><dd>1 in the environment: a run from the shell is a plan; the booking button below overrides it for that one run</dd>{% endif %}
-  <dt>Newest run</dt>
-  <dd>{% if newest %}<a href="/runs/{{ newest.id }}">{{ newest.id }}</a> <span class="badge mode-{{ newest.mode }}">{{ newest.mode }}</span> <span class="badge status-{{ newest.display_status }}">{{ newest.display_status }}</span>{% else %}none under {{ band.runs_dir }}{% endif %}</dd>
-</dl>
-<h2>Start a run</h2>
-{% include "partials/launch.html" %}
+<header class="page"><h1>Today</h1><p class="sub">{{ today.strftime('%A %Y-%m-%d %H:%M') }} IST</p></header>
+{% if error %}<p class="note bad"><strong>Not started.</strong> {{ error }}</p>{% endif %}
+
+<section class="card week" aria-label="The week's three steps">
+  <ol class="steps">
+    <li class="{{ 'done' if newest_plan and newest_plan.display_status == 'completed' else 'open' }}">
+      <h2><span class="n">1</span> Plan</h2>
+      {% if newest_plan %}<p>{{ ui.stamp(newest_plan.started) }} {{ ui.badge('status', newest_plan.display_status) }}</p><p class="more"><a href="/runs/{{ newest_plan.id }}">Look at the plan</a></p>
+      {% else %}<p class="quiet">No plan yet. It decides everything and sends nothing.</p>{% endif %}
+    </li>
+    <li class="{{ 'done' if newest_booking and newest_booking.display_status == 'completed' else 'open' }}">
+      <h2><span class="n">2</span> Book</h2>
+      {% if newest_booking %}<p>{{ ui.stamp(newest_booking.started) }} {{ ui.badge('mode', newest_booking.mode) }} {{ ui.badge('status', newest_booking.display_status) }}</p><p class="more"><a href="/runs/{{ newest_booking.id }}">Look at the run</a></p>
+      {% else %}<p class="quiet">No booking run yet.</p>{% endif %}
+    </li>
+    <li class="{{ 'due' if check.allowed else 'open' }}">
+      <h2><span class="n">3</span> Promote</h2>
+      {% if check.allowed %}<p><strong>Due.</strong> The newest completed booking run's portfolio waits to become the current one.</p><p class="more"><a href="/promote">Compare and promote</a></p>
+      {% else %}<p class="quiet">Nothing to do: {{ check.reason }}.</p>{% endif %}
+    </li>
+  </ol>
+</section>
+
+<div class="split">
+<section class="card">
+  <h2>Start a run</h2>
+  {% include "partials/launch.html" %}
+</section>
+<section class="card">
+  <h2>Before a booking run</h2>
+  <ul class="checks">
+    {% call ui.check(weekday_ok, 'Trading weekday') %}{% if weekday_ok %}is today: TRADING_WEEKDAY={{ band.trading_weekday }} ({{ weekday_name }}).{% else %}TRADING_WEEKDAY={{ band.trading_weekday }} ({{ weekday_name }}) and today is {{ today.strftime('%A') }}: a booking run exits at the weekday guard, a plan runs any day.{% endif %}{% endcall %}
+    {% call ui.check(session.live, 'Kite session') %}{% if session.live %}live for <code>{{ session.user_id }}</code>, issued {{ ui.stamp(session.issued_at) }} via {{ session.source }}, good until 06:00 IST.{% elif session.user_id %}expired (issued {{ ui.stamp(session.issued_at) }}): the next run opens the Kite login.{% else %}none cached: the next run opens the Kite login.{% endif %}{% endcall %}
+    {% call ui.check(band.booking_mode == 'paper', 'Booking run') %}{% if band.booking_mode == 'live' %}<strong>LIVE</strong>: sends orders to Kite (ALLOW_KITE_EXECUTION=1) and books the fills.{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run would sell what the strategy holds; the console does not start one.{% else %}paper: sends no order and still writes the ledgers under {{ ui.path(band.runs_dir) }}.{% endif %}{% endcall %}
+    {% if band.env_cashflow %}{% call ui.check(false, 'ENV_CASHFLOW') %}<strong>{{ band.env_cashflow }}</strong> is set: every booking run appends that row to the cash ledger. Unset it after one run.{% endcall %}{% endif %}
+    {% if band.plan_only_env %}{% call ui.check(false, 'PLAN_ONLY') %}is 1 in the environment: a run from the shell is a plan; the booking button overrides it for that one run.{% endcall %}{% endif %}
+  </ul>
+</section>
+</div>
+
+<section>
+  <h2>The account {% if account_run %}<small>as {{ account_run.mode }} run <a href="/runs/{{ account_run.id }}">{{ account_run.id }}</a> left it</small>{% endif %}</h2>
+  {% if account_run %}{% with newest=account_run %}{% include "partials/account_tiles.html" %}{% endwith %}
+  {% else %}<p class="empty">No completed booking run under {{ ui.path(band.runs_dir) }} yet.</p>{% endif %}
+</section>
 {% endblock %}

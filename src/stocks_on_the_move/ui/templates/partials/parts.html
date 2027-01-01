@@ -1,0 +1,26 @@
+{# The parts every page is made of (ADR-062). #}
+{% macro badge(kind, word) %}<span class="badge {{ kind }}-{{ word }}">{{ word }}</span>{% endmacro %}
+
+{% macro stamp(text) %}<time title="{{ text }}">{{ text | clock }}</time>{% endmacro %}
+
+{% macro path(text) %}<code class="path" title="{{ text }}">{{ text | short_path }}</code>{% endmacro %}
+
+{# A cell: the number as it is shown, the file's own text in the title where the two differ. #}
+{% macro td(cell) %}<td{% if cell.numeric %} class="num{% if cell.pad %} pad-{{ cell.pad }}{% endif %}{% if cell.pointless %} pointless{% endif %}"{% elif cell.raw == 'false' %} class="no"{% endif %}{% if cell.changed %} title="{{ cell.raw }}"{% endif %}>{{ cell.shown }}</td>{% endmacro %}
+
+{# Above a table: the box that hides rows, the count of what is left, and the switch to the file's own text. #}
+{% macro tools(table_id, rows, filter=true) %}<div class="tools" data-tools="{{ table_id }}">
+  {% if filter and rows > 8 %}<label class="search">{{ icon('search') }}<input type="search" data-filter aria-label="Show only the rows that contain" placeholder="Filter rows"></label>{% endif %}
+  <span class="count"><span data-count>{{ rows }} row{{ '' if rows == 1 else 's' }}</span></span>
+  <label class="switch" hidden><input type="checkbox" data-raw> as in the file</label>
+</div>{% endmacro %}
+
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
+
+{% macro check(ok, title) %}<li class="{{ 'ok' if ok else 'look' }}">{{ icon('ok' if ok else 'look') }}<div><strong>{{ title }}</strong> {{ caller() }}</div></li>{% endmacro %}
+
+{# A line of a log, marked where it warns. #}
+{% macro log_line(line) %}{% if ' WARNING ' in line or ' ERROR ' in line or ' CRITICAL ' in line %}<span class="warn">{{ line }}</span>{% else %}{{ line }}{% endif %}{% endmacro %}
+
+{# A file by its name, with where it is in the title. #}
+{% macro file(path) %}<code class="path" title="{{ path }}">{{ (path | string).split('/') | last }}</code>{% endmacro %}

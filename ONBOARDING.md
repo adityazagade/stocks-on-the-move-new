@@ -98,10 +98,11 @@ A plan assumes every intent fills in full at the price it would be sent at,
 so it is an upper bound on what the real run does when a limit order on a
 `BE` name does not fill.
 
-The plan, and every run before it, is also a page. The console (ADR-031)
+The plan, and every run before it, is also a page. The console (ADR-060)
 reads the run directories, the ledgers and the backtests, and
 shows the settings with the credentials removed; it computes nothing, so a
-number on a page is the number in the file:
+number on a page is the number in the file, in a table with at most four
+decimals (ADR-062: point at it, or turn on "as in the file", for the rest):
 
 ```sh
 uv run --env-file .env stocks-on-the-move-ui    # http://127.0.0.1:8766/
@@ -112,7 +113,8 @@ would be and where `RUNS_DIR` points, which is the paper-mode trap below
 made visible. A run whose `run.json` still says `running` while its log has
 been silent for ten minutes is shown as abandoned; the file is left alone.
 
-The Today page starts a run too: a plan with one button, a booking run with
+The Today page opens with the week's three steps, plan, book and promote,
+and where each stands by the files. It starts a run too: a plan with one button, a booking run with
 another, and a live environment asks you to type `LIVE` first. The console
 starts the same command as a child process and sets `PLAN_ONLY` alone, so
 whether the booking run is paper or live is the `.env` the console was
@@ -1325,9 +1327,10 @@ replay of a store and its account between two runs (ADR-039), neither going
 to the network; `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`
 everything above the helpers, including whole `run(ctx)` calls in bull, bear
-and kill-switch markets; `tests/test_ui.py` the console (ADR-031): its import
+and kill-switch markets; `tests/test_ui.py` the console (ADR-060): its import
 boundary, the vendored files' digests, and every page against a fixture
-tree assembled from the golden tables; `tests/test_outside.py`,
+tree assembled from the golden tables, a table by the file's own text, which
+a cell keeps in its title where it shows less (ADR-062); `tests/test_outside.py`,
 `tests/test_outside_run.py` and `tests/test_confirm_outside.py` the record of
 outside holdings, what a run does with it and the command that writes it
 (ADR-053); `tests/test_parking_*.py` the liquid funds (ADR-056), over

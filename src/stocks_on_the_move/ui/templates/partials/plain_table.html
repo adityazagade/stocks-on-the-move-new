@@ -1,9 +1,12 @@
-<div class="table-wrap">
+{% import "partials/parts.html" as ui %}
+{# A table of a file, in the file's order. ``plain_id`` names it where it gets tools of its own. #}
+{% if plain_id is defined and plain_id %}{{ ui.tools(plain_id, table.rows | length, filter=plain_filter | default(true)) }}{% endif %}
+<div class="table-wrap"{% if plain_id is defined and plain_id %} id="{{ plain_id }}"{% endif %}>
 <table class="data">
-<thead><tr>{% for c in table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+<thead><tr>{% for c in columns_of(table) %}<th{% if c.numeric %} class="num"{% endif %}>{{ c.name }}</th>{% endfor %}</tr></thead>
 <tbody>
-{% for row in table.rows %}
-<tr>{% for c in table.columns %}{% set v = row.get(c, '') %}<td class="{{ 'num' if is_number(v) }}">{{ v }}</td>{% endfor %}</tr>
+{% for row, cells in cells_of(table) %}
+<tr>{% for cell in cells %}{{ ui.td(cell) }}{% endfor %}</tr>
 {% endfor %}
 {% if not table.rows %}<tr><td colspan="{{ table.columns | length or 1 }}" class="empty">{{ empty_text }}</td></tr>{% endif %}
 </tbody>
