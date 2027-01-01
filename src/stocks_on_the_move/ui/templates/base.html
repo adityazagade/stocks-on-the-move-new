@@ -12,12 +12,16 @@
 <script src="/static/vendor/uplot.iife.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
-<body class="mode-{{ band.booking_mode }}">
+<body class="mode-{{ band.booking_mode }}" hx-headers='{"X-Console-Drawn-Under": "{{ drawn_under }}"}'>
 <header class="band">
   <span class="band-mode">{{ band.booking_mode }}</span>
   <span class="band-text">{% if band.booking_mode == 'live' %}A booking run from this environment <strong>sends orders to Kite</strong>.{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run from this environment sells what the strategy holds.{% else %}A booking run from this environment sends no order and still writes the ledgers.{% endif %}</span>
   <span class="band-where">RUNS_DIR <code title="{{ band.runs_dir }}">{{ band.runs_dir | short_path }}</code>{% if band.strategy %} · STRATEGY <code>{{ band.strategy }}</code>{% endif %}</span>
 </header>
+{% if file_changed %}<div class="stale" role="alert">
+  <p><strong>.env was changed.</strong> The file is not what the console read, and nothing is started or written until it is read again. What you see goes by the settings read before.</p>
+  <form method="post" action="/settings/reload"><input type="hidden" name="{{ token_field }}" value="{{ token }}"><button type="submit" class="btn">Reload it</button></form>
+</div>{% endif %}
 <div class="shell">
 <nav class="side" aria-label="Pages">
   <a class="brand" href="/">Stocks on the Move</a>

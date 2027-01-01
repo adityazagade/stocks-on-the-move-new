@@ -1,11 +1,13 @@
-"""The console's routes (ADR-060). ``create_app`` builds it over a settings object; ``main`` serves it on loopback.
+"""The console's routes (ADR-061). ``create_app`` builds it over a configuration; ``main`` serves it on loopback.
 
 Every page is a view over ``runs/``, NSE's files and the settings; the pages
-never compute a strategy number. Four acts, each behind the token in
+never compute a strategy number. Five acts, each behind the token in
 ``security.py`` and the Host check, and one at a time: start the command as a
 child process in a mode no higher than the environment allows, and bring NSE's
 files up to date as another (``launcher.py``); promote the next portfolio, and
-append a cash-ledger row (``writes.py``).
+append a cash-ledger row (``writes.py``); read the ``.env`` again. A page and
+an act take the configuration once and go by it to their end
+(``configuration.py``).
 """
 
 from __future__ import annotations
@@ -13,7 +15,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import calendar
+import dataclasses
 import json
+import os
 import sys
 import threading
 import time
@@ -31,15 +35,17 @@ from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from stocks_on_the_move.artifacts import settings_snapshot
 from stocks_on_the_move.context import ist_now
 from stocks_on_the_move.kite_auth import load_session, session_is_live
 from stocks_on_the_move.ledger import last_resize_date, load_state
-from stocks_on_the_move.settings import Settings, SettingsError
+from stocks_on_the_move.settings import SettingsError
 from stocks_on_the_move.ui import display, nse_files, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
+from stocks_on_the_move.ui.configuration import Configuration, load
+from stocks_on_the_move.ui.envfile import EnvFileError
 from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy, Seen
 from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
 from stocks_on_the_move.ui.settings_view import settings_groups
@@ -61,36 +67,16 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 )
 
 
-@dataclass(frozen=True)
-class Band:
-    """The mode band every page carries: what a booking run from this environment would be, and where the account is."""
-
-    booking_mode: str  # paper | live | kill
-    runs_dir: str
-    strategy: str | None
-    trading_weekday: int
-    plan_only_env: bool  # PLAN_ONLY=1 in the environment; the console's booking run overrides it for that run
-    env_cashflow: float  # a non-zero ENV_CASHFLOW appends a ledger row on every booking run
+OLD_PAGE = "This page was drawn before the console's settings last changed, or before it was last started."
+DRAWN_UNDER = "X-Console-Drawn-Under"  # the configuration a page was drawn under, on what a part of it asks for
+CHANGED_BY_HAND = "The .env was changed since the console read it. Reload it first, and then do this again."
 
 
-def _booking_mode(settings: Settings) -> str:
-    """What a run with PLAN_ONLY=0 from this environment is: the console never raises it (ADR-031)."""
-    if settings.kill_switch:
-        return "kill"
-    return "live" if settings.allow_kite_execution else "paper"
+@dataclass
+class State:
+    """What the console goes by now. Replaced under the lock that every act takes, and whole."""
 
-
-def band_for(settings: Settings) -> Band:
-    snapshot = settings_snapshot(settings)
-    strategy = snapshot.get("STRATEGY")
-    return Band(
-        booking_mode=_booking_mode(settings),
-        runs_dir=str(settings.runs_dir),
-        strategy=str(strategy) if strategy else None,
-        trading_weekday=settings.trading_weekday,
-        plan_only_env=settings.plan_only,
-        env_cashflow=settings.env_cashflow,
-    )
+    configuration: Configuration
 
 
 def _json_for_html(data: Any) -> str:
@@ -98,59 +84,83 @@ def _json_for_html(data: Any) -> str:
 
 
 def create_app(
-    settings: Settings,
+    configuration: Configuration,
     *,
     now: Callable[[], datetime] = ist_now,
     allowed_hosts: Sequence[str] = LOOPBACK_HOSTS,
     launcher: Launcher | None = None,
-    token: str | None = None,
 ) -> FastAPI:
-    """The console over ``settings.runs_dir``; ``allowed_hosts`` is the Host header check (ADR-031)."""
+    """The console, going by ``configuration`` to begin with; ``allowed_hosts`` is the Host header check (ADR-031)."""
     app = FastAPI(title="Stocks on the Move console", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
-    band = band_for(settings)
     launcher = launcher if launcher is not None else Launcher(now=now)
-    token = token if token is not None else security.new_token()
     page_globals: dict[str, Any] = {
-        "band": band,
         "nav_groups": NAV_GROUPS,
         "columns_of": display.columns,
         "cells_of": display.cells,
         "one_cell": display.one_cell,
         "table_names": TABLE_ORDER,
-        "token": token,
         "token_field": security.FIELD,
     }
     templates.env.globals.update(page_globals)
     templates.env.filters.update(money=display.money, clock=display.clock, short_path=display.short_path)
-    runs_dir = settings.runs_dir
-    acting = threading.Lock()  # every POST that acts holds it from before its first check until it has acted
+    state = State(configuration)
+    acting = threading.RLock()  # every POST that acts holds it from before its first check until it has acted
 
-    def render(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
-        return templates.TemplateResponse(request, name, context, status_code=status_code)
+    def in_force() -> Configuration:
+        """The configuration as a page or an act is to go by it, once and to its end (ADR-061).
 
-    def render_polled(request: Request, name: str, *, going: bool, page: str, **context: Any) -> Response:
+        Where the file does not read as it did, a save may be between its two
+        steps, so the lock is waited for before the file is said to be changed.
+        """
+        c = state.configuration
+        if c.file_is_as_read():
+            return c
+        with acting:
+            c = state.configuration
+            return c if c.file_is_as_read() else dataclasses.replace(c, file_changed=True)
+
+    def render(request: Request, c: Configuration, name: str, status_code: int = 200, **context: Any) -> Response:
+        by = {"band": c.band, "token": c.token, "drawn_under": c.identity, "file_changed": c.file_changed}
+        return templates.TemplateResponse(request, name, {**by, **context}, status_code=status_code)
+
+    def drawn_before(request: Request, c: Configuration, page: str) -> Response | None:
+        """Where a part is asked for by a page drawn under another configuration: that page is to be opened anew.
+
+        So a new form never comes to stand under an old band.
+        """
+        if not request.headers.get("HX-Request") or request.headers.get(DRAWN_UNDER) == c.identity:
+            return None
+        return Response(headers={"HX-Redirect": page})
+
+    def render_polled(
+        request: Request, c: Configuration, name: str, *, going: bool, page: str, **context: Any
+    ) -> Response:
         """A part that is asked for again while something goes on. Once it has ended ``page`` is opened anew.
 
         By its address, and never as a reload: the page on the screen can be
         the answer to a refused POST, and to reload that is to send it again.
         """
-        response = render(request, name, **context)
+        response = drawn_before(request, c, page) or render(request, c, name, **context)
         if not going and request.headers.get("HX-Request"):
             response.headers["HX-Redirect"] = page
         return response
 
-    def require_token(request: Request, form_token: str | None) -> None:
+    def require_token(request: Request, c: Configuration, form_token: str | None) -> None:
         presented = form_token if form_token is not None else request.headers.get(security.HEADER)
-        if not security.token_matches(token, presented):
-            raise HTTPException(status_code=403, detail="the console token is missing or wrong")
+        if not security.token_matches(c.token, presented):
+            raise HTTPException(status_code=403, detail=OLD_PAGE)
 
-    def get_run(day: str, name: str) -> RunInfo:
-        run = runs_mod.load_run(runs_dir, day, name, now())
+    @app.exception_handler(StarletteHTTPException)
+    def refused_page(request: Request, exc: StarletteHTTPException) -> Response:
+        return render(request, in_force(), "refused.html", status_code=exc.status_code, nav="", why=exc.detail)
+
+    def get_run(c: Configuration, day: str, name: str) -> RunInfo:
+        run = runs_mod.load_run(c.settings.runs_dir, day, name, now())
         if run is None:
-            raise HTTPException(status_code=404, detail="no such run")
+            raise HTTPException(status_code=404, detail="There is no such run.")
         return run
 
     def look(child: Child | None) -> Seen | None:
@@ -160,12 +170,12 @@ def create_app(
         """
         return child.seen() if child is not None else None
 
-    def run_created_by(child: Seen | None, every: list[RunInfo]) -> RunInfo | None:
-        """The oldest run directory that started after the child did: the one it made."""
+    def run_created_by(child: Seen | None) -> RunInfo | None:
+        """The oldest run directory that started after the child did, in the ``RUNS_DIR`` the child was given."""
         if child is None:
             return None
         created = None
-        for run in every:  # newest first
+        for run in runs_mod.list_runs(child.runs_dir, now()):  # newest first
             try:
                 started = datetime.fromisoformat(run.started)
             except ValueError:
@@ -174,14 +184,20 @@ def create_app(
                 created = run
         return created
 
-    def promotion(every: list[RunInfo], child: Seen | None) -> writes.Promotion:
+    def promotion(c: Configuration, every: list[RunInfo], child: Seen | None) -> writes.Promotion:
         """``promotion_check``, and not while the console's own booking run has yet to make its directory."""
         if child is not None and child.running and child.mode == "book":
             return writes.Promotion(False, writes.RUN_GOING, "not_yet")
-        return writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every)
+        return writes.promotion_check(Path(c.settings.portfolio_file), Path(c.settings.out_file), every)
 
-    def today_context() -> dict[str, Any]:
-        today, child = now(), look(launcher.current)
+    def launch_context(c: Configuration) -> dict[str, Any]:
+        child = look(launcher.current)
+        created = run_created_by(child)
+        return {"child": child, "created": created, "created_here": child and child.runs_dir == c.settings.runs_dir}
+
+    def today_context(c: Configuration) -> dict[str, Any]:
+        today, launch = now(), launch_context(c)
+        settings = c.settings
         record = load_session(Path(settings.kite_session_file))
         session = {  # the record's identity and age; never its token
             "user_id": record.user_id if record else "",
@@ -189,32 +205,32 @@ def create_app(
             "source": record.source if record else "",
             "live": record is not None and session_is_live(record, today),
         }
-        every = runs_mod.list_runs(runs_dir, today)
+        every = runs_mod.list_runs(settings.runs_dir, today)
         return {
             "nav": "today",
             "newest_plan": next((r for r in every if r.mode == "plan"), None),
             "newest_booking": next((r for r in every if r.books), None),  # whatever became of it
-            "check": promotion(every, child),
+            "check": promotion(c, every, launch["child"]),
             "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
             "today": today,
             "weekday_ok": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
             "session": session,
-            "child": child,
-            "created": run_created_by(child, every),
+            **launch,
         }
 
     # -- today and the launcher -----------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def today_page(request: Request) -> Response:
-        return render(request, "today.html", **today_context())
+        c = in_force()
+        return render(request, c, "today.html", **today_context(c))
 
     @app.get("/launch", response_class=HTMLResponse)
     def launch_panel(request: Request) -> Response:
-        child = look(launcher.current)
-        created = run_created_by(child, runs_mod.list_runs(runs_dir, now()))
-        going = child is not None and child.running
-        return render_polled(request, "partials/launch.html", going=going, page="/", child=child, created=created)
+        c = in_force()
+        context = launch_context(c)
+        going = context["child"] is not None and context["child"].running
+        return render_polled(request, c, "partials/launch.html", going=going, page="/", **context)
 
     @app.post("/runs/start", response_class=HTMLResponse)
     def start_run(
@@ -224,23 +240,27 @@ def create_app(
         form_token: Annotated[str | None, Form(alias=security.FIELD)] = None,
     ) -> Response:
         with acting:
-            require_token(request, form_token)
+            c = in_force()
+            require_token(request, c, form_token)
 
             def refuse(status: int, message: str) -> Response:
-                return render(request, "today.html", status_code=status, error=message, **today_context())
+                return render(request, c, "today.html", status_code=status, error=message, **today_context(c))
 
+            if c.file_changed:
+                return refuse(409, CHANGED_BY_HAND)
             if mode not in ("plan", "book"):
                 return refuse(400, "mode must be plan or book")
-            if mode == "book" and band.booking_mode == "kill":
+            if mode == "book" and c.band.booking_mode == "kill":
                 return refuse(
                     409,
                     "KILL_SWITCH=1 in the environment: a booking run would sell what the strategy holds. "
                     "Use the command.",
                 )
-            if mode == "book" and band.booking_mode == "live" and confirm != LIVE_WORD:
+            if mode == "book" and c.band.booking_mode == "live" and confirm != LIVE_WORD:
                 return refuse(403, f"A live booking run sends real orders; type {LIVE_WORD} in the field to start one.")
+            label = "Plan" if mode == "plan" else f"{c.band.booking_mode.capitalize()} run"
             try:
-                launcher.start(mode)
+                launcher.start(mode, c.environment, label=label, runs_dir=c.settings.runs_dir)
             except LauncherBusy:
                 return refuse(409, "A run is already going; wait for it to finish.")
             return RedirectResponse("/", status_code=303)
@@ -248,10 +268,12 @@ def create_app(
     # -- runs -------------------------------------------------------------------
     @app.get("/runs", response_class=HTMLResponse)
     def runs_page(request: Request, mode: str = "", status: str = "") -> Response:
-        every = runs_mod.list_runs(runs_dir, now())
+        c = in_force()
+        every = runs_mod.list_runs(c.settings.runs_dir, now())
         shown = [r for r in every if (not mode or r.mode == mode) and (not status or r.display_status == status)]
         return render(
             request,
+            c,
             "runs.html",
             nav="runs",
             runs=shown,
@@ -263,13 +285,15 @@ def create_app(
 
     @app.get("/runs/{day}/{name}", response_class=HTMLResponse)
     def run_page(request: Request, day: str, name: str) -> Response:
-        run = get_run(day, name)
-        return render(request, "run.html", nav="runs", run=run, tab="summary")
+        c = in_force()
+        run = get_run(c, day, name)
+        return render(request, c, "run.html", nav="runs", run=run, tab="summary")
 
     @app.get("/runs/{day}/{name}/log/stream")
     def log_stream(day: str, name: str, skip: int = 0) -> StreamingResponse:
         """Server-sent events: the log's lines after the first ``skip``, then new ones as they land, then ``done``."""
-        run = get_run(day, name)
+        c = in_force()
+        run = get_run(c, day, name)
 
         async def events() -> AsyncIterator[str]:
             sent = max(skip, 0)
@@ -278,7 +302,7 @@ def create_app(
                 for line in lines[sent:]:
                     yield f"data: {line}\n\n"
                 sent = max(sent, len(lines))
-                fresh = runs_mod.load_run(runs_dir, day, name, now())
+                fresh = runs_mod.load_run(c.settings.runs_dir, day, name, now())
                 if fresh is None or fresh.display_status != "running":
                     yield "event: done\ndata: end\n\n"
                     return
@@ -288,20 +312,21 @@ def create_app(
 
     @app.get("/runs/{day}/{name}/{tab}", response_class=HTMLResponse)
     def run_tab(request: Request, day: str, name: str, tab: str, sort: str = "", desc: bool = False) -> Response:
-        run = get_run(day, name)
+        c = in_force()
+        run = get_run(c, day, name)
         if tab == "rail":
             tab = request.query_params.get("tab", "summary")
             going = run.display_status == "running"
             page = f"/runs/{run.id}" if tab == "summary" else f"/runs/{run.id}/{tab}"
-            return render_polled(request, "partials/progress.html", going=going, page=page, run=run, tab=tab)
+            return render_polled(request, c, "partials/progress.html", going=going, page=page, run=run, tab=tab)
         if tab == "log":
-            return render(request, "run.html", nav="runs", run=run, tab=tab, log=runs_mod.read_log(run))
+            return render(request, c, "run.html", nav="runs", run=run, tab=tab, log=runs_mod.read_log(run))
         if tab == "meta":
             meta = json.dumps(run.meta, indent=2)
-            return render(request, "run.html", nav="runs", run=run, tab=tab, meta_json=meta)
+            return render(request, c, "run.html", nav="runs", run=run, tab=tab, meta_json=meta)
         data = runs_mod.read_table(run, tab)
         if data is None:
-            raise HTTPException(status_code=404, detail="no such table")
+            raise HTTPException(status_code=404, detail="There is no such table.")
         table = Table(columns=data.columns, rows=runs_mod.sort_rows(data.rows, sort or None, descending=desc))
         context: dict[str, Any] = {
             "nav": "runs",
@@ -315,12 +340,14 @@ def create_app(
             "empty_text": "no rows" if run.has(f"{tab}.csv") else "not written yet",
         }
         if request.headers.get("HX-Request"):
-            return render(request, "partials/table.html", **context)
-        return render(request, "run.html", **context)
+            page = f"{request.url.path}?{request.url.query}"
+            return drawn_before(request, c, page) or render(request, c, "partials/table.html", **context)
+        return render(request, c, "run.html", **context)
 
     # -- account and the two file writes ----------------------------------------
-    def account_context(error: str = "") -> dict[str, Any]:
-        every = runs_mod.list_runs(runs_dir, now())
+    def account_context(c: Configuration, error: str = "") -> dict[str, Any]:
+        settings = c.settings
+        every = runs_mod.list_runs(settings.runs_dir, now())
         newest = runs_mod.newest_booking_run(every)
         series = runs_mod.equity_series(every)
         chart = runs_mod.aligned_chart({mode: {p.date: p.equity for p in pts} for mode, pts in series.items()})
@@ -356,7 +383,8 @@ def create_app(
 
     @app.get("/account", response_class=HTMLResponse)
     def account_page(request: Request) -> Response:
-        return render(request, "account.html", **account_context())
+        c = in_force()
+        return render(request, c, "account.html", **account_context(c))
 
     @app.post("/account/cashflow", response_class=HTMLResponse)
     def cashflow_action(
@@ -367,17 +395,22 @@ def create_app(
         form_token: Annotated[str | None, Form(alias=security.FIELD)] = None,
     ) -> Response:
         with acting:
-            require_token(request, form_token)
+            c = in_force()
+            require_token(request, c, form_token)
+            if c.file_changed:
+                why = f"Not recorded: {CHANGED_BY_HAND}"
+                return render(request, c, "account.html", status_code=409, **account_context(c, error=why))
             try:
                 when = date.fromisoformat(day) if day.strip() else now().date()
-                writes.record_cashflow(Path(settings.cash_ledger_file), when, amount, note)
+                writes.record_cashflow(Path(c.settings.cash_ledger_file), when, amount, note)
             except ValueError as exc:
-                return render(request, "account.html", status_code=400, **account_context(error=f"Not recorded: {exc}"))
+                why = f"Not recorded: {exc}"
+                return render(request, c, "account.html", status_code=400, **account_context(c, error=why))
             return RedirectResponse("/account", status_code=303)
 
-    def promote_context(*, done: bool = False, error: str = "") -> dict[str, Any]:
-        child = look(launcher.current)
-        every = runs_mod.list_runs(runs_dir, now())
+    def promote_context(c: Configuration, *, done: bool = False, error: str = "") -> dict[str, Any]:
+        settings, child = c.settings, look(launcher.current)
+        every = runs_mod.list_runs(settings.runs_dir, now())
         newest = runs_mod.newest_booking_run(every)
         current, following = Path(settings.portfolio_file), Path(settings.out_file)
         try:
@@ -389,7 +422,7 @@ def create_app(
             "done": done,
             "error": error,
             "rows": rows,
-            "check": promotion(every, child),
+            "check": promotion(c, every, child),
             "newest": newest,
             "orders": runs_mod.read_table(newest, "orders") if newest else None,
             "files": {"current": settings.portfolio_file, "next": settings.out_file},
@@ -397,29 +430,33 @@ def create_app(
 
     @app.get("/promote", response_class=HTMLResponse)
     def promote_page(request: Request, done: bool = False) -> Response:
-        return render(request, "promote.html", **promote_context(done=done))
+        c = in_force()
+        return render(request, c, "promote.html", **promote_context(c, done=done))
 
     @app.post("/promote", response_class=HTMLResponse)
     def promote_action(
         request: Request, form_token: Annotated[str | None, Form(alias=security.FIELD)] = None
     ) -> Response:
         with acting:
-            require_token(request, form_token)
-            current, following = Path(settings.portfolio_file), Path(settings.out_file)
+            c = in_force()
+            require_token(request, c, form_token)
             child = look(launcher.current)
-            check = promotion(runs_mod.list_runs(runs_dir, now()), child)
-            if not check.allowed:
-                return render(request, "promote.html", status_code=409, **promote_context(error=check.reason))
-            writes.promote(current, following)
+            check = promotion(c, runs_mod.list_runs(c.settings.runs_dir, now()), child)
+            if c.file_changed or not check.allowed:
+                why = CHANGED_BY_HAND if c.file_changed else check.reason
+                return render(request, c, "promote.html", status_code=409, **promote_context(c, error=why))
+            writes.promote(Path(c.settings.portfolio_file), Path(c.settings.out_file))
             return RedirectResponse("/promote?done=true", status_code=303)
 
     # -- research ---------------------------------------------------------------
     @app.get("/research", response_class=HTMLResponse)
     def research_page(request: Request, select: Annotated[list[str] | None, Query()] = None) -> Response:
-        every = research.list_backtests(runs_dir)
+        c = in_force()
+        every = research.list_backtests(c.settings.runs_dir)
         chosen = [b for b in every if b.name in select] if select else every[:NEWEST_BACKTESTS]
         return render(
             request,
+            c,
             "research.html",
             nav="research",
             backtests=every,
@@ -437,9 +474,10 @@ def create_app(
 
     @app.get("/research/{name}", response_class=HTMLResponse)
     def backtest_page(request: Request, name: str, sort: str = "", desc: bool = False) -> Response:
-        bt = research.load_backtest(runs_dir, name)
+        c = in_force()
+        bt = research.load_backtest(c.settings.runs_dir, name)
         if bt is None:
-            raise HTTPException(status_code=404, detail="no such backtest")
+            raise HTTPException(status_code=404, detail="There is no such backtest.")
         raw = research.trades(bt)
         table = Table(columns=raw.columns, rows=runs_mod.sort_rows(raw.rows, sort or None, descending=desc))
         context: dict[str, Any] = {
@@ -458,23 +496,25 @@ def create_app(
             "chart_json": _json_for_html(research.chart_data([bt])),
         }
         if request.headers.get("HX-Request"):
-            return render(request, "partials/table.html", **context)
-        return render(request, "backtest.html", **context)
+            page = f"{request.url.path}?{request.url.query}"
+            return drawn_before(request, c, page) or render(request, c, "partials/table.html", **context)
+        return render(request, c, "backtest.html", **context)
 
     # -- NSE's files --------------------------------------------------------------
-    def update_refused(run: Seen | None, update: Seen | None, held: nse_files.Held) -> str:
+    def update_refused(c: Configuration, run: Seen | None, update: Seen | None, held: nse_files.Held) -> str:
         """Why an update cannot start now, or nothing. A run that is going waits for no update, so it is looked for."""
         if update is not None and update.running:
             return "An update is already going."
         if run is not None and run.running:
             return "A run is going. Start the update when it has ended."
-        going = next((r for r in runs_mod.list_runs(runs_dir, now()) if r.display_status == "running"), None)
+        every = runs_mod.list_runs(c.settings.runs_dir, now())
+        going = next((r for r in every if r.display_status == "running"), None)
         if going is not None:
             return f"The run {going.id} is going. Start the update when it has ended."
         return held.fetched_said
 
-    def data_context() -> dict[str, Any]:
-        today = now()
+    def data_context(c: Configuration) -> dict[str, Any]:
+        today, settings = now(), c.settings
         run, update = look(launcher.current), look(launcher.update)
         files_dir = Path(settings.nse_files_dir)
         held = nse_files.held(files_dir)
@@ -489,36 +529,68 @@ def create_app(
             "run_day": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
             "update": update,
-            "refused_now": update_refused(run, update, held),
+            "refused_now": update_refused(c, run, update, held),
         }
 
     @app.get("/data", response_class=HTMLResponse)
     def data_page(request: Request) -> Response:
-        return render(request, "data.html", **data_context())
+        c = in_force()
+        return render(request, c, "data.html", **data_context(c))
 
     @app.get("/data/update", response_class=HTMLResponse)
     def update_panel(request: Request) -> Response:
-        context = data_context()
+        c = in_force()
+        context = data_context(c)
         update = context["update"]
         going = update is not None and update.running
-        return render_polled(request, "partials/update.html", going=going, page="/data", **context)
+        return render_polled(request, c, "partials/update.html", going=going, page="/data", **context)
 
     @app.post("/data/update", response_class=HTMLResponse)
     def update_action(
         request: Request, form_token: Annotated[str | None, Form(alias=security.FIELD)] = None
     ) -> Response:
         with acting:
-            require_token(request, form_token)
-            context = data_context()
-            if why := context["refused_now"]:
-                return render(request, "data.html", status_code=409, **{**context, "error": why})
-            launcher.start_update()
+            c = in_force()
+            require_token(request, c, form_token)
+            context = data_context(c)
+            if why := CHANGED_BY_HAND if c.file_changed else context["refused_now"]:
+                return render(request, c, "data.html", status_code=409, **{**context, "error": why})
+            launcher.start_update(c.environment, runs_dir=c.settings.runs_dir)
             return RedirectResponse("/data", status_code=303)
 
     # -- settings ---------------------------------------------------------------
+    def settings_context(c: Configuration, error: str = "") -> dict[str, Any]:
+        return {"nav": "settings", "error": error, "groups": settings_groups(c.settings), "env_file": c.file}
+
+    def child_is_going() -> bool:
+        return any(child is not None and child.running for child in (launcher.current, launcher.update))
+
     @app.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request) -> Response:
-        return render(request, "settings.html", nav="settings", groups=settings_groups(settings))
+    def settings_page(request: Request, did: str = "") -> Response:
+        c = in_force()
+        return render(request, c, "settings.html", did=did, **settings_context(c))
+
+    @app.post("/settings/reload", response_class=HTMLResponse)
+    def reload_action(
+        request: Request, form_token: Annotated[str | None, Form(alias=security.FIELD)] = None
+    ) -> Response:
+        """The file as at the start (ADR-061). Where it does not read, everything stays as it was, and blocked."""
+        with acting:
+            c = in_force()
+            require_token(request, c, form_token)
+
+            def refuse(why: str) -> Response:
+                return render(request, c, "settings.html", status_code=409, **settings_context(c, f"Not read: {why}"))
+
+            if c.file is None:
+                return refuse("the console was started without --env-file.")
+            if child_is_going():
+                return refuse("something that the console started is going. Reload when it has ended.")
+            try:
+                state.configuration = load(c.outside, c.file.path)
+            except (EnvFileError, SettingsError) as exc:
+                return refuse(str(exc))
+            return RedirectResponse("/settings?did=reload", status_code=303)
 
     return app
 
@@ -526,7 +598,15 @@ def create_app(
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="stocks-on-the-move-ui",
-        description="The operator console (ADR-060): reads runs/ and starts the command. Serves on 127.0.0.1 only.",
+        description="The operator console (ADR-061): reads runs/ and starts the command. Serves on 127.0.0.1 only.",
+    )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="the .env that the console reads itself, and can edit on its Settings page; "
+        "start it with `uv run --no-env-file`, so that uv does not read one too",
     )
     parser.add_argument(
         "--port", type=int, default=DEFAULT_PORT, help=f"TCP port on 127.0.0.1 (default {DEFAULT_PORT})"
@@ -567,16 +647,16 @@ def open_when_up(
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     try:
-        settings = Settings.from_env()
-    except SettingsError as exc:
+        configuration = load(os.environ, args.env_file)
+    except (EnvFileError, SettingsError) as exc:
         print(exc, file=sys.stderr)
         raise SystemExit(2) from None
-    band = band_for(settings)
+    band = configuration.band
     url = f"http://{LOOPBACK}:{args.port}/"
     print(f"Console on {url}  RUNS_DIR={band.runs_dir}  booking runs: {band.booking_mode}", flush=True)
     if args.open:
         threading.Thread(target=open_when_up, args=(url,), daemon=True, name="console-open").start()
-    uvicorn.run(create_app(settings), host=LOOPBACK, port=args.port, log_level="info")
+    uvicorn.run(create_app(configuration), host=LOOPBACK, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":

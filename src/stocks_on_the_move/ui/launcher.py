@@ -1,17 +1,17 @@
 """The console's children (ADR-060): one run at a time and one update of NSE's files at a time.
 
 The console never sets ``ALLOW_KITE_EXECUTION``, ``KILL_SWITCH``, ``FORCE_RESIZE``,
-``ENV_CASHFLOW`` or ``TRADING_WEEKDAY``. A run inherits the console's
-environment and gets ``PLAN_ONLY`` alone, so a booking run is exactly what the
-environment says it is, and the Kite login happens in the child as it does
-from the shell (ADR-005). An update gets nothing beside the environment. It
+``ENV_CASHFLOW`` or ``TRADING_WEEKDAY``. A run receives the environment of the
+console's configuration (ADR-061) and ``PLAN_ONLY`` alone, so a booking run is
+exactly what that environment says it is, and the Kite login happens in the
+child as it does from the shell (ADR-005). An update gets nothing beside the
+environment. It
 has a place of its own, so that it never holds a run back; what holds an
 update back is the route's to say.
 """
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import threading
@@ -19,6 +19,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 from stocks_on_the_move.context import ist_now
 
@@ -38,6 +39,8 @@ class Seen:
     """A child as it was at one moment. A page is made from one of these, so that its parts agree with each other."""
 
     mode: str
+    label: str
+    runs_dir: Path
     started: datetime
     lines: tuple[str, ...]
     returncode: int | None
@@ -50,6 +53,8 @@ class Seen:
 @dataclass
 class Child:
     mode: str  # plan | book | update
+    label: str  # what it was started as, and where: both can be changed once it has ended
+    runs_dir: Path
     started: datetime
     process: subprocess.Popen[str] = field(repr=False)
     lines: deque[str] = field(default_factory=lambda: deque(maxlen=KEEP_LINES))
@@ -73,7 +78,7 @@ class Child:
         if code is not None and pump is not None:
             pump.join(LAST_WORDS)
             self.pump = None
-        return Seen(self.mode, self.started, tuple(self.lines), code)
+        return Seen(self.mode, self.label, self.runs_dir, self.started, tuple(self.lines), code)
 
     def wait(self, timeout: float | None = None) -> int:
         """Block until the child exits and its output is fully copied; the exit code."""
@@ -91,12 +96,10 @@ class Launcher:
         command: Sequence[str] = DEFAULT_COMMAND,
         *,
         update_command: Sequence[str] = UPDATE_COMMAND,
-        env: Mapping[str, str] | None = None,
         now: Callable[[], datetime] = ist_now,
     ) -> None:
         self._command = list(command)
         self._update_command = list(update_command)
-        self._env = dict(os.environ if env is None else env)
         self._now = now
         self._lock = threading.Lock()
         self.current: Child | None = None
@@ -110,34 +113,36 @@ class Launcher:
     def updating(self) -> bool:
         return self.update is not None and self.update.running
 
-    def start(self, mode: str) -> Child:
+    def start(self, mode: str, environment: Mapping[str, str], *, label: str, runs_dir: Path) -> Child:
         overlay = OVERLAY.get(mode)
         if overlay is None:
             raise ValueError(f"mode must be one of {sorted(OVERLAY)}, not {mode!r}")
         with self._lock:
             if self.busy:
                 raise LauncherBusy("a run is already going")
-            self.current = self._spawn(self._command, mode, overlay)
+            self.current = self._spawn(self._command, {**environment, **overlay}, mode, label, runs_dir)
             return self.current
 
-    def start_update(self) -> Child:
+    def start_update(self, environment: Mapping[str, str], *, runs_dir: Path) -> Child:
         with self._lock:
             if self.updating:
                 raise LauncherBusy("an update is already going")
-            self.update = self._spawn(self._update_command, "update", {})
+            self.update = self._spawn(self._update_command, environment, "update", "Update", runs_dir)
             return self.update
 
-    def _spawn(self, command: list[str], mode: str, overlay: Mapping[str, str]) -> Child:
+    def _spawn(
+        self, command: list[str], environment: Mapping[str, str], mode: str, label: str, runs_dir: Path
+    ) -> Child:
         process = subprocess.Popen(
             command,
-            env={**self._env, **overlay},
+            env=dict(environment),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
         )
-        child = Child(mode=mode, started=self._now(), process=process)
+        child = Child(mode, label, runs_dir, self._now(), process)
         child.pump = threading.Thread(target=_pump, args=(child,), daemon=True, name="console-child-output")
         child.pump.start()
         return child

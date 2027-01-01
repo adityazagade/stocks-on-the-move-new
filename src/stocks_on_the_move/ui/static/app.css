@@ -51,6 +51,8 @@ p { margin: 0 0 8px; }
 body.mode-live .band { background: #bd1f25; }
 body.mode-kill .band { background: #5f1113; }
 body.mode-plan .band { background: #1b5fb8; }
+.stale { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; padding: 9px 20px; color: var(--ink); background: var(--look-bg); border-bottom: 1px solid var(--look-line); }
+.stale p { margin: 0; max-width: 100ch; }
 
 /* ── the frame ── */
 .shell { display: grid; grid-template-columns: 204px minmax(0, 1fr); align-items: start; }
@@ -88,6 +90,7 @@ h2 small, h3 small { font-weight: 400; font-size: 12.5px; color: var(--ink-2); m
 
 /* ── notes ── */
 .note { padding: 10px 14px; border: 1px solid var(--look-line); background: var(--look-bg); border-radius: var(--radius); margin: 0 0 12px; }
+.note.pre { white-space: pre-line; }
 .note strong { color: var(--look); }
 .note.bad { border-color: var(--bad-line); background: var(--bad-bg); }
 .note.bad strong { color: var(--bad); }

@@ -1,3 +1,4 @@
+{% import "partials/parts.html" as ui %}
 <div id="launch" {% if child and child.running %}hx-get="/launch" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% if not (child and child.running) %}
 <form method="post" action="/runs/start" class="start">
@@ -20,9 +21,9 @@
 </form>
 {% endif %}
 {% if child %}
-<p class="child">{{ 'Plan' if child.mode == 'plan' else (band.booking_mode | capitalize) ~ ' run' }} started {{ child.started.strftime('%H:%M:%S') }} IST
+<p class="child">{{ child.label }} started {{ child.started.strftime('%H:%M:%S') }} IST
   {% if child.running %}<span class="badge status-running">running</span>{% elif child.returncode == 0 %}<span class="badge status-completed">exited 0</span>{% else %}<span class="badge status-failed">exited {{ child.returncode }}</span>{% endif %}
-  {% if created %}<a href="/runs/{{ created.id }}">{{ created.id }}</a> <span class="badge status-{{ created.display_status }}">{{ created.display_status }}</span>{% endif %}</p>
+  {% if created %}{% if created_here %}<a href="/runs/{{ created.id }}">{{ created.id }}</a>{% else %}{{ created.id }} under {{ ui.path(child.runs_dir) }}{% endif %} <span class="badge status-{{ created.display_status }}">{{ created.display_status }}</span>{% endif %}</p>
 <pre class="log child" data-follow>{% for line in child.lines %}{% if line.strip().startswith('http') %}<a href="{{ line.strip() }}" target="_blank" rel="noopener">open the Kite login in the browser</a>{% else %}{{ line }}{% endif %}
 {% endfor %}</pre>
 {% endif %}

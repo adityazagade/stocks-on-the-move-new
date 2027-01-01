@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<header class="page"><h1>Settings</h1><p class="sub">what a run would see · credentials removed · read-only</p></header>
-<p class="lead">Edit <code>.env</code> by hand and restart the console. <code>uv run --env-file .env python -m stocks_on_the_move.settings --check</code> prints the same view.</p>
+<header class="page"><h1>Settings</h1><p class="sub">what a run would see{% if env_file %}, from {{ ui.path(env_file.path) }} and the environment the console was started in{% endif %} · credentials removed</p></header>
+{% if did == 'reload' %}<p class="note good"><strong>{{ ui.file(env_file.path) }} was read again.</strong> What it says is in force.</p>{% endif %}
+{% if error %}<p class="note bad pre">{{ error }}</p>{% endif %}
+{% if not env_file %}<p class="lead">This page is read-only: the console was started without a file of its own. To edit <code>.env</code> here, start it with <code>uv run --no-env-file stocks-on-the-move-ui --env-file .env</code>.</p>{% endif %}
 {% for title, rows in groups %}
 <section class="card settings"><h2>{{ title }}</h2>
 {% for r in rows %}<div class="setting{{ ' changed' if r.changed }}" data-name="{{ r.name }}">

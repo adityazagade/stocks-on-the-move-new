@@ -34,6 +34,7 @@ from stocks_on_the_move.params import StrategyParams
 from stocks_on_the_move.pipeline import run as run_pipeline
 from stocks_on_the_move.ui import research
 from stocks_on_the_move.ui.app import create_app
+from stocks_on_the_move.ui.configuration import Configuration
 from stocks_on_the_move.universe import StaticUniverse
 from test_broker import KITES_ERRORS
 
@@ -975,7 +976,7 @@ def test_five_weekdays_are_five_ordinary_results_and_a_combined_one_that_compare
     assert "Not made the same way" not in printed
 
     # and so does the console
-    client = TestClient(create_app(settings, allowed_hosts=["testserver"]))
+    client = TestClient(create_app(Configuration(settings, {}, {}), allowed_hosts=["testserver"]))
     page = client.get("/research")
     assert page.status_code == 200 and ">five<" in page.text and ">five-mon<" in page.text
     assert "cagr_mean" in page.text and "Not made the same way" not in page.text

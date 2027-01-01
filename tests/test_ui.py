@@ -20,6 +20,7 @@ import time
 from datetime import date, datetime, timedelta
 from html import escape, unescape
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,7 +34,8 @@ from stocks_on_the_move.settings import EXAMPLE_SECTIONS
 from stocks_on_the_move.ui import display, nse_files, writes
 from stocks_on_the_move.ui import launcher as launcher_mod
 from stocks_on_the_move.ui import runs as runs_mod
-from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
+from stocks_on_the_move.ui.app import DRAWN_UNDER, create_app, main, open_when_up, parse_args
+from stocks_on_the_move.ui.configuration import Configuration
 from stocks_on_the_move.ui.launcher import UPDATE_COMMAND, Launcher, LauncherBusy
 
 UI_DIR = Path(__file__).resolve().parents[1] / "src" / "stocks_on_the_move" / "ui"
@@ -248,10 +250,18 @@ def runs_tree(tmp_path) -> Path:
     return root
 
 
+ASKED = {"HX-Request": "true", DRAWN_UNDER: "drawn"}  # as a part of a page asks for itself anew
+
+
+def _console(settings, *, environment=None, launcher: Launcher | None = None, now=lambda: NOW) -> TestClient:
+    """The console over a settings object, with a token and an identity that the tests know."""
+    configuration = Configuration(settings, environment or {}, {}, token="tok", identity="drawn")
+    return TestClient(create_app(configuration, now=now, allowed_hosts=["testserver"], launcher=launcher))
+
+
 @pytest.fixture
 def client(make_settings, runs_tree) -> TestClient:
-    settings = make_settings(state_files=False, runs_dir=runs_tree)
-    return TestClient(create_app(settings, now=lambda: NOW, allowed_hosts=["testserver"], token="tok"))
+    return _console(make_settings(state_files=False, runs_dir=runs_tree))
 
 
 def _rows(path: Path) -> list[dict[str, str]]:
@@ -411,7 +421,7 @@ def test_sorting_is_a_round_trip_and_htmx_gets_only_the_table(client):
     url = f"/runs/{NEWEST}/ranking"
     full = client.get(url, params={"sort": "score", "desc": "true"}).text
     assert "<html" in full
-    partial = client.get(url, params={"sort": "score", "desc": "true"}, headers={"HX-Request": "true"}).text
+    partial = client.get(url, params={"sort": "score", "desc": "true"}, headers=ASKED).text
     partial = _as_in_the_file(partial)
     assert "<html" not in partial and "<table" in partial
     # the ranking now ends in an unrankable tail whose score is blank (ADR-033), and a blank sorts
@@ -421,7 +431,7 @@ def test_sorting_is_a_round_trip_and_htmx_gets_only_the_table(client):
     bottom = min(scored, key=lambda r: float(r["score"]))["score"]
     body = partial.split("<tbody>")[1]
     assert body.index(f">{top}<") < body.index(f">{bottom}<")
-    ascending = client.get(url, params={"sort": "score"}, headers={"HX-Request": "true"}).text
+    ascending = client.get(url, params={"sort": "score"}, headers=ASKED).text
     body = _as_in_the_file(ascending).split("<tbody>")[1]
     assert body.index(f">{bottom}<") < body.index(f">{top}<")
     assert f">{bottom}<" in body.split("</tr>")[0]  # ascending still opens on the lowest score
@@ -573,7 +583,7 @@ def test_account_page_reads_the_newest_booking_run_and_the_ledgers(client):
 def test_account_page_before_the_first_booking_run(make_settings, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
-    client = TestClient(create_app(make_settings(state_files=False, runs_dir=empty), allowed_hosts=["testserver"]))
+    client = _console(make_settings(state_files=False, runs_dir=empty))
     html = client.get("/account").text
     assert "No completed booking run" in html
     assert client.get("/runs").status_code == 200 and client.get("/research").status_code == 200
@@ -748,7 +758,7 @@ def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):
     html = client.get(url).text
     assert ">ELECON<" in html and ">new_position<" in html and ">rank_cutoff<" in html
     assert ">153<" in html and "&#34;score&#34;: &#34;slope&#34;" in html
-    partial = client.get(url, params={"sort": "cash_delta", "desc": "true"}, headers={"HX-Request": "true"}).text
+    partial = client.get(url, params={"sort": "cash_delta", "desc": "true"}, headers=ASKED).text
     assert ">1796.40<" in _as_in_the_file(partial).split("<tbody>")[1].split("</tr>")[0]
 
 
@@ -797,9 +807,12 @@ meta = {"started": "2026-09-14T12:05:00+05:30", "finished": "2026-09-14T12:06:00
 SLOW = "import time; time.sleep(30)"
 
 
-def _launcher(runs_tree: Path, *, allow: bool = False, command=None) -> Launcher:
-    env = {"RUNS_DIR": str(runs_tree), "ALLOW_KITE_EXECUTION": "1" if allow else "0"}
-    return Launcher(command or [sys.executable, "-c", STUB], env=env, now=lambda: NOW)
+def _launcher(command=None) -> Launcher:
+    return Launcher(command or [sys.executable, "-c", STUB], now=lambda: NOW)
+
+
+def _environment(runs_tree: Path, *, allow: bool = False) -> dict[str, str]:
+    return {"RUNS_DIR": str(runs_tree), "ALLOW_KITE_EXECUTION": "1" if allow else "0"}
 
 
 @pytest.fixture
@@ -809,10 +822,9 @@ def launched(make_settings, runs_tree):
 
     def make(*, allow: bool = False, kill: bool = False, command=None) -> tuple[TestClient, Launcher]:
         settings = make_settings(state_files=False, runs_dir=runs_tree, allow_kite_execution=allow, kill_switch=kill)
-        launcher = _launcher(runs_tree, allow=allow, command=command)
+        launcher = _launcher(command)
         made.append(launcher)
-        app = create_app(settings, now=lambda: NOW, allowed_hosts=["testserver"], launcher=launcher, token="tok")
-        return TestClient(app), launcher
+        return _console(settings, environment=_environment(runs_tree, allow=allow), launcher=launcher), launcher
 
     yield make
     for launcher in made:
@@ -864,12 +876,11 @@ def data_page(make_settings, settled, nse):
         launcher = Launcher(
             command or [sys.executable, "-c", "pass"],
             update_command=[sys.executable, "-c", update],
-            env={"PATH": os.environ["PATH"], "TRADING_WEEKDAY": "2"},
             now=lambda: NOW,
         )
         made.append(launcher)
-        app = create_app(settings, now=lambda: NOW, allowed_hosts=["testserver"], launcher=launcher, token="tok")
-        return TestClient(app), launcher
+        environment = {"PATH": os.environ["PATH"], "TRADING_WEEKDAY": "2"}
+        return _console(settings, environment=environment, launcher=launcher), launcher
 
     yield make
     for launcher in made:
@@ -992,7 +1003,7 @@ def test_an_update_is_started_with_the_environment_and_nothing_laid_over_it(data
     assert launcher.update is not None and launcher.update.wait(20) == 1 and launcher.current is None
     html = client.get("/data").text
     assert "PLAN_ONLY None 2" in html and "exited 1" in html and 'action="/data/update"' in html
-    assert client.get("/data/update", headers={"HX-Request": "true"}).headers["HX-Redirect"] == "/data"
+    assert client.get("/data/update", headers=ASKED).headers["HX-Redirect"] == "/data"
 
 
 def test_an_update_waits_for_a_run_and_a_run_waits_for_no_update(data_page, settled):
@@ -1011,7 +1022,7 @@ def test_an_update_waits_for_a_run_and_a_run_waits_for_no_update(data_page, sett
     for path in (settled / "2026-09-14" / "115900-plan").iterdir():
         os.utime(path, (silent, silent))
     assert _update(client).status_code == 303 and launcher.updating
-    going = client.get("/data/update", headers={"HX-Request": "true"})
+    going = client.get("/data/update", headers=ASKED)
     assert 'hx-trigger="every 2s"' in going.text and "HX-Redirect" not in going.headers
     assert "An update is already going" in going.text and 'action="/data/update"' not in going.text
     assert _update(client).status_code == 409
@@ -1079,23 +1090,25 @@ def _start(client: TestClient, **fields):
 
 
 def test_launcher_overlays_only_the_mode_and_captures_the_output(runs_tree):
-    launcher = _launcher(runs_tree)
-    child = launcher.start("plan")
+    launcher = _launcher()
+    given: dict[str, Any] = {"label": "Plan", "runs_dir": runs_tree}
+    child = launcher.start("plan", _environment(runs_tree), **given)
     assert child.wait(20) == 0
     assert "PLAN_ONLY=1 ALLOW_KITE_EXECUTION=0" in child.lines
     assert (runs_tree / "2026-09-14" / "120500-plan" / "run.json").exists()
     assert not launcher.busy
     with pytest.raises(ValueError):
-        launcher.start("live")
+        launcher.start("live", _environment(runs_tree), **given)
 
 
 def test_launcher_runs_one_child_at_a_time(runs_tree):
-    launcher = _launcher(runs_tree, command=[sys.executable, "-c", SLOW])
-    child = launcher.start("book")
+    launcher = _launcher([sys.executable, "-c", SLOW])
+    given: dict[str, Any] = {"label": "Paper run", "runs_dir": runs_tree}
+    child = launcher.start("book", {}, **given)
     try:
         assert launcher.busy
         with pytest.raises(LauncherBusy):
-            launcher.start("plan")
+            launcher.start("plan", {}, **given)
     finally:
         child.process.kill()
         child.wait(10)
@@ -1140,7 +1153,7 @@ def test_today_says_where_the_weeks_three_steps_stand(client, runs_tree, settled
 def test_today_before_anything_has_run(make_settings, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
-    client = TestClient(create_app(make_settings(state_files=False, runs_dir=empty), allowed_hosts=["testserver"]))
+    client = _console(make_settings(state_files=False, runs_dir=empty))
     html = client.get("/").text
     assert _steps(html) == ["open", "open", "open"]
     assert "No plan yet" in html and "No booking run yet" in html and "No completed booking run" in html
@@ -1265,7 +1278,7 @@ def test_the_page_is_opened_anew_once_what_it_polls_for_has_ended(launched):
     """
     client, launcher = launched(command=[sys.executable, "-c", SLOW])
     assert _start(client, mode="book").status_code == 303
-    asked = {"HX-Request": "true"}
+    asked = ASKED
     going = client.get("/launch", headers=asked)
     assert "HX-Redirect" not in going.headers and 'hx-trigger="every 2s"' in going.text
     assert launcher.current is not None
@@ -1288,7 +1301,7 @@ def test_a_page_looks_at_a_child_once(launched, monkeypatch):
     for path in ("/", "/launch"):
         looks = iter([None, 1, 0, 0])
         monkeypatch.setattr(launcher.current.process, "poll", lambda looks=looks: next(looks))
-        panel = client.get(path, headers={"HX-Request": "true"})
+        panel = client.get(path, headers=ASKED)
         assert 'hx-trigger="every 2s"' in panel.text and "exited" not in panel.text
         assert next(looks) == 1 and "HX-Redirect" not in panel.headers  # it looked no second time
 
