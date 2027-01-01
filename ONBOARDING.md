@@ -53,7 +53,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `reporting.py` | the artifact tables' columns and row builders |
 | `context.py` | `RunContext`, `Portfolio`, `Fill`, the token cache |
 | `backtest.py` | the replay of the pipeline over years of candles, from the Kite cache or from a store of NSE's daily files, with the live rules (ADR-023), fills an order could get (ADR-038) and, over a store, the account between two runs (ADR-039) |
-| `nse_history.py` | NSE's own daily files: `fetch` keeps them whole, `build` reads them into the store a replay uses, and `Store` reads that back as of a date; never part of a run (ADR-039) |
+| `nse_history.py` | NSE's own daily files: `fetch` keeps them whole, `build` reads them into the store a replay uses, `update` does both, and `Store` reads that back as of a date; never part of a run (ADR-039, ADR-060) |
 | `broker.py`, `candles.py` | the broker boundary and the candle cache (ADR-008) |
 | `artifacts.py`, `settings.py`, `kite_auth.py`, `logging_setup.py` | the run directory (ADR-006), every knob (ADR-007), the Kite login (ADR-005), logging (ADR-015) |
 | `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
@@ -854,8 +854,9 @@ which is how the pipeline tests work.
 **The store of NSE's files belongs to the backtest, and knows nothing of a
 later day** (ADR-039). Four things hold it together:
 
-- **The import boundary.** `nse_history.py` imports the settings and the
-  logging and nothing else of the package. Only `backtest.py` imports it.
+- **The import boundary.** `nse_history.py` imports the settings, the
+  logging and `files.py`, for its lock (ADR-060), and nothing else of the
+  package. Only `backtest.py` imports it.
   Nothing the weekly run or the console imports brings in either of the
   two, and `tests/test_nse_history.py` holds each of these.
 - **Prices as of the date.** A replay asks the store for a run date and is
@@ -1174,6 +1175,16 @@ uv run --env-file .env python -m stocks_on_the_move.backtest run --source nse \
   a holiday: the store stays as it was, the calendar it read is left in
   `coverage-refused.csv` beside it, and the message names the `--to` up
   to which the range is whole. `--allow-gaps` builds over such days.
+- **`update`** is the two in one, to bring files that are there up to date
+  (ADR-060): `fetch` from the first day ever asked for to yesterday, and,
+  if that came whole, `build` with no argument. Otherwise it ends with
+  status 1 and the store is as it was. It never allows a gap, and it asks
+  for nothing where nothing was fetched before. One of `fetch`, `build`,
+  `update` and `check` works on the files at a time: each holds
+  `NSE_FILES_DIR/nse.lock`, and a second one waits ten seconds at most and
+  then ends with status 1, having done nothing. A replay takes no lock,
+  and one that needs a file of a store that is being replaced stops; make
+  it again.
 - **`run --source nse`** replays the store, with no `warm` before it. Each
   run date ranks the companies that traded in the five sessions before
   it, and the regime is judged on NSE's own NIFTY 50. A range starts once

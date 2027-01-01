@@ -26,6 +26,7 @@ from typing import get_args
 
 import pytest
 
+from stocks_on_the_move import files
 from stocks_on_the_move import nse_history as nh
 
 SRC = Path(nh.__file__).parent
@@ -620,7 +621,8 @@ def package_imports(path: Path) -> set[str]:
 
 
 def test_the_module_reaches_neither_the_broker_nor_a_ledger_nor_kite():
-    assert package_imports(SRC / "nse_history.py") == {"logging_setup", "settings"}
+    assert package_imports(SRC / "nse_history.py") == {"logging_setup", "settings", "files"}
+    assert package_imports(SRC / "files.py") == set()  # the lock's module brings nothing with it (ADR-060)
     names = {
         alias.name.split(".")[0]
         for node in ast.walk(ast.parse((SRC / "nse_history.py").read_text()))
@@ -1221,6 +1223,131 @@ def test_the_build_command_ends_before_the_days_too_recent_to_call_and_says_when
 
     assert nh.main(["build", "--from", first_open.isoformat()]) == 1
     assert f"Nothing to build yet: every day fetched from {first_open} is too recent" in caplog.text
+
+
+# ── one command for both, and one at a time (ADR-060) ────────────────────────
+
+
+def sessions_to_yesterday(archive: FakeArchive, files_dir: Path, *, days: int = 9) -> tuple[date, date]:
+    """Every day from ``days`` ago to yesterday is a session on the archive. The first of them, and yesterday."""
+    yesterday = nh.datetime.now(nh.IST).date() - timedelta(days=1)
+    first = yesterday - timedelta(days=days - 1)
+    for day in nh.days_between(first, yesterday):
+        serve_day(archive, files_dir, day, new_price_file(INFY), bundle(NIFTY_2026))
+    return first, yesterday
+
+
+def test_an_update_fetches_what_is_missing_to_yesterday_and_builds_the_store(command, archive, caplog):
+    first, yesterday = sessions_to_yesterday(archive, command)
+    assert nh.main(["fetch", "--from", first.isoformat(), "--to", (first + timedelta(days=1)).isoformat()]) == 0
+    archive.calls.clear()
+    with caplog.at_level("INFO"):
+        assert nh.main(["update"]) == 0
+    assert len(archive.calls) == 1 + 2 * 7  # the list, and two files for each of the days not yet asked for
+    rows = (command / "store" / "coverage.csv").read_text().splitlines()
+    assert rows[1].startswith(f"{first},session") and rows[-1].startswith(f"{yesterday},session") and len(rows) == 10
+    assert "Asked for 14 files: 14 kept" in caplog.text and "Built the store in" in caplog.text
+
+    archive.calls.clear()
+    assert nh.main(["update"]) == 0 and archive.calls == [nh.SYMBOL_CHANGES_URL]  # and once more, with nothing to ask
+
+
+def test_an_update_whose_fetch_fails_builds_nothing_and_leaves_the_store(command, archive, caplog):
+    first, yesterday = sessions_to_yesterday(archive, command)
+    assert nh.main(["fetch", "--from", first.isoformat(), "--to", (yesterday - timedelta(days=1)).isoformat()]) == 0
+    assert nh.main(["build"]) == 0
+    good = store_bytes(command / "store")
+
+    archive.serve(nh.wanted(command, yesterday)[0].url, (503, b""))
+    assert nh.main(["update"]) == 1
+    assert "Not built, and the store is as it was: the fetch did not come whole" in caplog.text
+    assert store_bytes(command / "store") == good
+
+    archive.serve(nh.wanted(command, yesterday)[0].url, (200, new_price_file(INFY)))
+    archive.serve(nh.SYMBOL_CHANGES_URL, (503, b""))  # every day came, and NSE's list did not
+    assert nh.main(["update"]) == 1 and store_bytes(command / "store") == good
+
+    archive.serve(nh.SYMBOL_CHANGES_URL, (200, the_list(1100)))
+    assert nh.main(["update"]) == 0 and store_bytes(command / "store") != good
+
+
+def test_an_update_whose_build_refuses_ends_with_1_and_never_allows_the_gap(command, archive, caplog):
+    first, yesterday = sessions_to_yesterday(archive, command)
+    assert nh.main(["fetch", "--from", first.isoformat(), "--to", (yesterday - timedelta(days=1)).isoformat()]) == 0
+    assert nh.main(["build"]) == 0
+    good = store_bytes(command / "store")
+    archive.serve(nh.wanted(command, yesterday)[0].url, (200, zipped("cm.csv", "NAME,VALUE\nx,1\n")))
+    assert nh.main(["update"]) == 1
+    assert f"{yesterday} (unreadable: unreadable, index)" in caplog.text
+    assert store_bytes(command / "store") == good and (command / nh.REFUSED_FILE).exists()
+
+
+def test_a_price_path_that_failed_beside_one_that_is_held_stops_neither_a_fetch_nor_an_update(command, archive):
+    """ADR-060: what ends a fetch with 0 is said once, for both. In the first half of 2024 a day has two price paths."""
+    day = date(2024, 1, 2)
+    serve_day(archive, command, day, old_price_file(INFY), bundle(NIFTY_2026))
+    other = next(want for want in nh.wanted(command, day) if want.kind == "new")
+    archive.serve(other.url, (500, b""))
+    assert nh.main(["fetch", "--from", day.isoformat(), "--to", day.isoformat()]) == 0
+    assert nh.main(["update"]) == 0
+    assert (command / "store" / "coverage.csv").read_text().splitlines()[1] == f"{day},session,kept,index"
+
+
+def test_an_update_before_anything_was_fetched_asks_for_nothing_and_names_the_first_fetch(command, archive, caplog):
+    assert nh.main(["update"]) == 1
+    assert archive.calls == [] and "nse_history fetch --from 2010-01-01" in caplog.text
+    assert not command.exists()  # nothing is made where nothing was fetched
+    command.mkdir()
+    assert nh.main(["update"]) == 1 and archive.calls == []
+
+
+@pytest.mark.parametrize(
+    "argv", [["fetch", "--from", "2010-01-04", "--to", "2010-01-04"], ["build"], ["update"], ["check"]]
+)
+def test_a_command_waits_for_the_one_at_work_and_then_ends_with_1_having_done_nothing(
+    command, archive, monkeypatch, caplog, argv
+):
+    monkeypatch.setattr(files, "LOCK_WAIT_S", 0.05)
+    command.mkdir()
+    with files.locked(command / nh.LOCK_FILE):
+        assert nh.main(argv) == 1
+    assert "Another command is at work on the files" in caplog.text
+    assert archive.calls == [] and [path.name for path in command.iterdir()] == [nh.LOCK_FILE]
+
+
+@pytest.mark.parametrize(
+    ("argv", "first_read"),
+    [
+        (["fetch", "--from", "2010-01-04", "--to", "2010-01-04"], "fetch_symbol_changes"),
+        (["build"], "fetched_range"),
+        (["update"], "fetched_range"),
+        (["check"], "check"),
+    ],
+)
+def test_each_command_holds_the_files_before_it_reads_or_asks_and_lets_them_go_after(
+    command, monkeypatch, argv, first_read
+):
+    monkeypatch.setattr(files, "LOCK_WAIT_S", 0.0)
+    command.mkdir()
+    was_held: list[bool] = []
+
+    class Seen(Exception):
+        pass
+
+    def looks(*args, **kwargs):
+        try:
+            with files.locked(command / nh.LOCK_FILE):
+                was_held.append(False)
+        except TimeoutError:
+            was_held.append(True)
+        raise Seen
+
+    monkeypatch.setattr(nh, first_read, looks)
+    with pytest.raises(Seen):
+        nh.main(argv)
+    assert was_held == [True]
+    with files.locked(command / nh.LOCK_FILE):  # let go, though the command ended badly
+        pass
 
 
 # ── a company is who it was known to be (step 3) ─────────────────────────────

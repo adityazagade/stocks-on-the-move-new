@@ -16,7 +16,10 @@ that date's share basis, from nothing of a later day. ``check`` is what the
 owner reads before trusting a store: each check ends as passed, as differs,
 or as not run where what it compares with is missing, and a check that could
 not be made in full has not passed. So far it holds the calendar, and the
-index beside the Kite cache's own candles of it.
+index beside the Kite cache's own candles of it. ``update`` is a ``fetch``
+from the first day ever asked for to yesterday and then a ``build``, which is
+what the console's NSE data page starts (ADR-060). One of the four works on
+the files at a time: each holds ``nse.lock`` while it does.
 
 Never part of a run. Nothing the weekly run imports reaches this module, and
 this module imports neither the broker nor a ledger: it reads public files
@@ -25,6 +28,7 @@ cache's files as files, and writes its reports beside the store.
 
     python -m stocks_on_the_move.nse_history fetch --from 2010-01-01
     python -m stocks_on_the_move.nse_history build
+    python -m stocks_on_the_move.nse_history update
     python -m stocks_on_the_move.nse_history check
 """
 
@@ -48,6 +52,7 @@ import zipfile
 from array import array
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -55,6 +60,7 @@ from pathlib import Path
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
 
+from stocks_on_the_move.files import locked
 from stocks_on_the_move.logging_setup import configure_logging
 from stocks_on_the_move.settings import Settings, SettingsError
 
@@ -91,6 +97,7 @@ USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 )
 
+LOCK_FILE = "nse.lock"  # held by whichever command is at work on the files (ADR-060)
 LOG_FILE = "fetch_log.csv"
 LOG_COLUMNS = ("day", "kind", "answer", "asked_on", "detail")
 SYMBOL_CHANGES_FILE = "symbol-changes.csv"
@@ -2875,6 +2882,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-gaps", action="store_true", help="build over days that are neither a session nor a holiday"
     )
     sub.add_parser(
+        "update", help="fetch what is missing from the first day ever asked for to yesterday, then build the store"
+    )
+    sub.add_parser(
         "check",
         help="what to read before trusting the store: each check passed, differs, or was not run; reads CACHE_DIR",
     )
@@ -2888,12 +2898,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     configure_logging(settings.log_level)
     files_dir = Path(settings.nse_files_dir)
-    if args.command == "build":
-        return _build_command(files_dir, args.start, args.end, allow_gaps=args.allow_gaps)
-    if args.command == "check":
-        return _check_command(files_dir, Path(settings.cache_dir))
-
     today = datetime.now(IST).date()
+    if args.command != "fetch":
+        command = {
+            "build": lambda: _build_command(files_dir, args.start, args.end, allow_gaps=args.allow_gaps),
+            "update": lambda: _update_command(files_dir, today=today),
+            "check": lambda: _check_command(files_dir, Path(settings.cache_dir)),
+        }[args.command]
+        # with no such directory there is nothing to hold, and the command itself says what is missing
+        return _alone(files_dir, command) if files_dir.is_dir() else command()
+
     end = args.end or today - timedelta(days=1)
     if end >= today:
         logger.error("--to %s: the last day that can be asked for is yesterday; today's files are not all out", end)
@@ -2904,15 +2918,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.pause < MIN_PAUSE:
         logger.error("--pause %s: the archive is asked no faster than every %s seconds", args.pause, MIN_PAUSE)
         return 2
+    files_dir.mkdir(parents=True, exist_ok=True)
+    return _alone(
+        files_dir,
+        lambda: 0 if _fetch_whole(files_dir, args.start, end, today=today, pause=args.pause, again=args.again) else 1,
+    )
 
+
+def _alone(files_dir: Path, command: Callable[[], int]) -> int:
+    """Run one command while no other is at work on the files; 1, and nothing done, where one is (ADR-060)."""
+    with ExitStack() as held:
+        try:
+            held.enter_context(locked(files_dir / LOCK_FILE))
+        except TimeoutError:
+            logger.error("Another command is at work on the files in %s. Run this one when it has ended", files_dir)
+            return 1
+        except OSError as exc:
+            logger.error("%s cannot be held: %s", files_dir / LOCK_FILE, brief(exc))
+            return 1
+        return command()
+
+
+def _fetch_whole(
+    files_dir: Path, start: date, end: date, *, today: date, pause: float = DEFAULT_PAUSE, again: bool = False
+) -> bool:
+    """Fetch the range and say what is in hand. Whether it came whole, which is what ends ``fetch`` with 0."""
     refused = fetch_symbol_changes(files_dir, get=http_get)
     if refused is None:
         logger.info("Symbol-change list saved to %s", files_dir / SYMBOL_CHANGES_FILE)
     else:
         logger.warning("Symbol-change list not refreshed (%s); the copy in hand, if any, stands", refused)
-    counts = fetch(
-        files_dir, args.start, end, today=today, get=http_get, sleep=time.sleep, pause=args.pause, again=args.again
-    )
+    counts = fetch(files_dir, start, end, today=today, get=http_get, sleep=time.sleep, pause=pause, again=again)
     logger.info(
         "Asked for %d files: %d kept, %d the archive does not have, %d failed",
         counts.asked,
@@ -2920,8 +2956,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         counts.absent,
         counts.failed,
     )
-    settled = report(files_dir, args.start, end)
-    return 0 if settled and refused is None and not counts.stopped else 1
+    settled = report(files_dir, start, end)
+    return settled and refused is None and not counts.stopped
+
+
+def _update_command(files_dir: Path, *, today: date) -> int:
+    """What ``fetch`` does from the first day ever asked for to yesterday, and then what ``build`` does (ADR-060)."""
+    fetched = fetched_range(files_dir)
+    if fetched is None:
+        logger.error(
+            "Nothing has been fetched into %s, so there is nothing to bring up to date. The first fetch is about 2 GB "
+            "and some hours, with a first day to choose: python -m stocks_on_the_move.nse_history fetch --from "
+            "2010-01-01",
+            files_dir,
+        )
+        return 1
+    if not _fetch_whole(files_dir, fetched[0], today - timedelta(days=1), today=today):
+        logger.error("Not built, and the store is as it was: the fetch did not come whole. Run it again later")
+        return 1
+    return _build_command(files_dir, None, None, allow_gaps=False)
 
 
 def _digested[T](path: Path, read: Callable[[Path], T]) -> tuple[T, str]:
