@@ -27,9 +27,10 @@ htmx, uPlot, no build step, nothing fetched from elsewhere.
 
 ## Decision
 
-**Every page is redrawn on one set of parts, and no page reads, computes or
-writes anything it did not before.** ADR-060 and ADR-061 add a page and a
-form, which use the same parts.
+**Every page is redrawn on one set of parts.** A page may use any reader and
+any check the console has already, the promotion's among them, where it did not
+before. No new figure of the strategy is computed, and nothing new is written.
+ADR-060 and ADR-061 add a page and a form, which use the same parts.
 
 - **The frame.** The pages' list on the left, grouped as the week (Today,
   Promote), the account (Account, Runs) and research (Research, NSE data),
@@ -37,23 +38,31 @@ form, which use the same parts.
   page, in the mode's colour, and stays the loudest thing on it. It keeps the
   sentence that says what a booking run would do, and `RUNS_DIR`.
 - **Today** opens with the week's three steps and where each stands, by the
-  files: the newest plan, the newest booking run, whether a promote is due.
+  files: the newest plan, the newest booking run whatever became of it, and
+  whether a promote is due, by the check the Promote page makes.
   Then what to look at before a run (weekday, Kite session, a left-over
-  `ENV_CASHFLOW` or `PLAN_ONLY`), the account as the newest booking run left
-  it, and the start buttons with the output.
+  `ENV_CASHFLOW` or `PLAN_ONLY`), the account as the newest *completed*
+  booking run left it, with that run named, and the start buttons with the
+  output.
 - **Account, Run, Promote, Research**: the figures that matter first, as
-  tiles, then the tables. A run's steps and a table's columns keep their
-  names.
+  tiles, then the tables. Warnings stand above the figures they are about: on
+  Research and on a backtest the note of each summary and what the compared
+  ones do not share stay pinned on top (ADR-031, ADR-039). A run's steps and a
+  table's columns keep their names.
 - **Tables** have numbers to the right, a head that stays in sight, and a box
-  that hides the rows without the text typed, in the browser. Sorting stays
-  the server's.
+  that hides the rows without the text typed, in the browser, and says how
+  many of how many are shown. The Promote page's comparison has no such box:
+  none of its changes can be out of sight. Sorting stays the server's, on the
+  file's values.
 - **How a number is written.** In a table, one with a decimal point is shown
   with at most four decimals and no closing noughts; one that would then read
   as nought is shown as it is. Whole numbers, identifiers, dates and words
-  are as in the file. Tiles have thousands separators and two decimals, and a
-  backtest's headline figures that are fractions are in per cent. Wherever
-  what is shown is not the file's text, the file's text is in the cell's
-  title. This is writing a number, not making one: no figure is derived, and
+  are as in the file. Tiles have thousands separators and two decimals. A
+  backtest's headline figures that are fractions are in per cent, by a list of
+  fields that are fractions; a ratio is not one. Wherever what is shown is not
+  the file's text, the file's text is in the cell's title, and a switch on the
+  table shows every cell as it is in the file, for a keyboard or a finger.
+  This is writing a number, not making one: no figure is derived, and
   ADR-031's rule on that stands.
 - **Research** opens with the newest four backtests chosen, not all.
 - **Light and dark**, by what the system asks for, each with enough contrast.
@@ -137,5 +146,5 @@ written anew.
 
 ## References
 
-- ADR-031 (the console), ADR-032 (the cockpit), ADR-060 (the NSE data page),
-  ADR-061 (the Settings form)
+- ADR-031 (the console) as ADR-060 carries it forward, ADR-039 (the notes of a
+  store's replay), ADR-060 (the NSE data page), ADR-061 (the Settings form)

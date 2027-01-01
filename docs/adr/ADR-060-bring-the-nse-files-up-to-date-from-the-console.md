@@ -28,55 +28,88 @@ Three facts shape it:
   still waiting. On that Friday the files reached 2026-12-31 and the store
   2026-12-25, because of the weekend between.
 
-ADR-031 gives the console one child process, the weekly command, and lists
-what it may import and write. Its Decision names neither this command nor
-this page, so they are decided here. Nothing ADR-031 says is replaced.
+ADR-039 says of the fetch: by hand, not on the morning of a run, and with the
+tunnel of ADR-035 off. A press of a button is by hand. The other two are the
+owner's to see to still.
+
+ADR-031 gives the console three writes, "nothing else", and "one child at a
+time", and its Settings page is read-only. An update is a fourth act and a
+second child, so its Decision has to change for it.
 
 ## Decision
 
-1. **A third command that writes, `nse_history update`.** It takes no
-   argument. It does what `fetch --from <the first day in the fetch log>`
-   does, through yesterday, and then what `build` does with no argument. The
-   build is made only when that fetch would have ended with 0: no file
-   failed or was left unasked, and NSE's list of symbol changes came. A build
-   that finds a gap refuses, as now; `update` never passes `--allow-gaps`.
-   Where either half does not succeed the command ends with 1, its log says
-   why, and the store is as it was. Where nothing was ever fetched it asks
-   for nothing, names the first `fetch` to run, and ends with 1.
-2. **One of them at a time.** `fetch`, `build` and `update` hold a lock on
-   `NSE_FILES_DIR/nse.lock` from their first read of the log to their last
-   write, by `files.locked`. A second one waits ten seconds, says that
-   another holds the files, and ends with 1 having written nothing. Until
-   now two at once would each have cleared the other's `store.building`.
-   `nse_history` imports `files` for it, a third module of the package beside
-   the settings and the logging; `files` imports none itself. `check` and a
-   replay take no lock: a store replaced under them is refused by its digests
-   already (ADR-039).
+1. **A command that does both, `nse_history update`.** It takes no argument.
+   It does what `fetch --from <the earliest day in the fetch log>` does,
+   through yesterday in IST, and, if that fetch would have ended with 0, what
+   `build` does with no argument. What ends a fetch with 0 is not decided
+   anew: one function says it for both commands, as it stands. So a day of
+   2024 whose price file is held from one path, while the other path failed,
+   does not stop the build, as it does not fail a fetch. `--allow-gaps` is
+   never passed on.
+   - Where the fetch does not end with 0, or the build refuses, the command
+     ends with 1, its log says why, and the store is as it was.
+   - A build that is cut off while it puts the new store in the old one's
+     place can leave none, as now. The files are in hand, and the next build
+     makes the store.
+   - Where nothing was ever fetched it asks for nothing, names the first
+     `fetch` to run, and ends with 1.
+2. **One at a time.** `fetch`, `build`, `update` and `check` each hold
+   `NSE_FILES_DIR/nse.lock`, by `files.locked`, from before their first
+   request or read to after their last write. A second one waits ten seconds,
+   says that another holds the files, and ends with 1 having written nothing.
+   Until now two builds would each have cleared the other's
+   `store.building`, and two checks could mix their reports. `nse_history`
+   imports `files` for it, a third module of the package beside the settings
+   and the logging; `files` itself imports none. A replay takes no lock. A
+   store replaced under one ends it with the message that the file is not the
+   one the manifest names, as ADR-039 has it, and the replay is made again.
 3. **A page, NSE data, with the state and one button.**
    - From `fetch_log.csv`: the first and the last day asked for, and when the
-     archive was last asked.
+     archive was last asked. A last line still being written is passed over.
    - From `store/coverage.csv`: the store's first and last day and its
      sessions. From `store/manifest.json`: when it was built, by the file's
      modification time, and the digest that a replay's summary names it by.
+     The two are shown together only when the manifest names the coverage that
+     was read. Where it does not, the page reads both once more, and then says
+     that the store is being replaced or is not whole.
    - Whether the last day asked for is yesterday. Where the store ends before
      the files, the seven-day rule, in words.
    - Where the last build refused, the days it named, from
      `coverage-refused.csv`.
+   - Beside the button, ADR-039's two conditions: the tunnel off, and not on
+     the morning of a run. On `TRADING_WEEKDAY` the second stands out.
 
-   A file that is missing or does not read is said to be so, in the place
-   where its figures would stand. The console reads all four as plain files
-   and does not import `nse_history` (the test of ADR-039 stands).
+   A file that is missing or does not read is said to be so where its figures
+   would stand. The console reads all of them as plain files and does not
+   import `nse_history` (the test of ADR-039 stands).
 4. **The button starts `python -m stocks_on_the_move.nse_history update`** as
    a child of the console, with the console's environment and nothing laid
    over it. Its output is shown as it comes and its exit code when it ends.
-   It is a POST behind the token, as every write is.
-5. **It never holds a run back.** The child has a place of its own beside the
-   weekly command's, so a run starts while an update is going. An update does
-   not start while a run is going, one this console started or any run
-   directory that reads `running`: a run's hour is not the one for a minute of
-   load. A second update while one is going is refused.
+   It is a POST behind the token.
+5. **It never holds a run back.** The update has a child's place of its own, so
+   a run starts while one is going. An update is refused while another is
+   going, and while a run is: the console's own child, for as long as it
+   lives, or a run directory whose display status is `running`, so that an
+   abandoned one does not count (ADR-031). A run started elsewhere a moment
+   later is not seen, and nothing of it is harmed.
 6. **The button is not offered before the first fetch.** That one is 2 GB and
    some hours, with a first day to choose. The page gives the command.
+
+**This supersedes ADR-031.** Carried forward as it is written there: all of it
+but what this list replaces.
+
+- *What the console does.* Start a run, promote, and record a cashflow, as
+  ADR-031 has them, and bring the NSE files up to date. Nothing else, until an
+  ADR adds to this list, which does not supersede this one.
+- *Children.* One run at a time and one update at a time.
+- *One act at a time.* Every POST that acts takes one lock of the console's
+  before its first check and holds it until it has acted, so that two presses
+  cannot both pass the same check.
+- *Pages.* One more, NSE data. The Settings page is read-only until an ADR
+  says otherwise.
+
+On acceptance ADR-031 is marked Superseded by this ADR, in its status line and
+in the index, and is otherwise left as written.
 
 ## Consequences
 
@@ -85,7 +118,7 @@ this page, so they are decided here. Nothing ADR-031 says is replaced.
 - One press, or one command without an argument, where there were two with a
   date to look up.
 - The page says how old the files and the store are, and why the two differ.
-- Two writers can no longer meet in the same directory.
+- Two commands that write can no longer meet in the same directory.
 
 ### Negative
 
@@ -94,15 +127,16 @@ this page, so they are decided here. Nothing ADR-031 says is replaced.
 - A file that fails for good would keep `update` from building. None of the
   6,209 days does today. The log names the days, and `build` by hand with
   `--allow-gaps` stays.
-- The console can have two children. Each leaves its own record on disk, and
-  the update's output is gone when the console ends.
+- The console can have two children. The update's output is gone when the
+  console ends. What it did is in the log and the store.
+- A replay that is going when an update puts its store in place is lost.
 
 ### Neutral
 
 - The store still ends up to about a week and a half before the files.
   Changing that is a change to ADR-039's rule, and is not made here.
-- A new store is a new digest, so a replay made before and one made after
-  name different stores. The Research page says so already.
+- A store made from more days has another digest, so a replay made before and
+  one made after may name different stores. The Research page says so already.
 
 ## Alternatives Considered
 
@@ -140,7 +174,17 @@ this page, so they are decided here. Nothing ADR-031 says is replaced.
 - The walk takes under a second. Days that failed or were too recent the last
   time lie before that day and would be left out.
 
-### Option 4: A schedule
+### Option 4: One child for both, as ADR-031 has it
+
+**Pros:**
+
+- The rule stays as it is.
+
+**Cons:**
+
+- An update pressed at 09:19 would hold back the run of 09:20.
+
+### Option 5: A schedule
 
 **Pros:**
 
@@ -153,12 +197,14 @@ this page, so they are decided here. Nothing ADR-031 says is replaced.
 ## Implementation Plan
 
 1. `update` and the lock, with the fake archive of `tests/test_nse_history.py`:
-   the range it asks for; no build after a failed file or a list that did not
-   come; a refused build; nothing fetched yet; the lock against each of the
-   three; the import test with `files` added.
+   the range it asks for; no build after a fetch that fails; the day of 2024
+   with one path failed and the other held; a refused build; nothing fetched
+   yet; the lock against each of the four; the import test with `files` added.
 2. The page and the launcher, with a stub command: the figures against the
-   files, each file missing in turn, the token, a second update refused, an
-   update refused while a run goes, a run started while an update goes.
+   files, each file missing or cut short in turn, a coverage the manifest does
+   not name, the token, a second update refused, an update refused while a run
+   goes and not for an abandoned one, a run started while an update goes, two
+   presses at once.
 3. One update over a scratch copy of the owner's log with the files linked
    read-only and the archive faked. The first against the archive is the
    owner's press of the button.
