@@ -63,6 +63,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-056](ADR-056-idle-cash-in-a-liquid-fund.md) | Idle cash in a liquid fund | Implemented | 2026-12-31 |
 | [ADR-057](ADR-057-market-orders-with-the-brokers-protection.md) | Market orders with the broker's protection | Implemented | 2026-12-31 |
 | [ADR-058](ADR-058-after-market-orders-for-a-run-before-the-open.md) | After Market Orders for a run before the open | Rejected | 2027-01-01 |
+| [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md) | Bring the NSE files up to date from the console | Proposed | 2027-01-01 |
 
 ## Writing a new ADR
 
