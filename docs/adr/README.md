@@ -65,6 +65,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-058](ADR-058-after-market-orders-for-a-run-before-the-open.md) | After Market Orders for a run before the open | Rejected | 2027-01-01 |
 | [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md) | Bring the NSE files up to date from the console | Proposed | 2027-01-01 |
 | [ADR-061](ADR-061-edit-env-from-the-settings-page.md) | Edit `.env` from the Settings page | Proposed | 2027-01-01 |
+| [ADR-062](ADR-062-the-consoles-pages-redrawn.md) | The console's pages, redrawn | Proposed | 2027-01-01 |
 
 ## Writing a new ADR
 
