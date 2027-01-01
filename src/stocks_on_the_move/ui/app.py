@@ -375,7 +375,7 @@ def create_app(
             return render(request, c, "partials/table.html", **context)
         return render(request, c, "run.html", **context)
 
-    # -- account and the two file writes ----------------------------------------
+    # -- account, and its two file writes ---------------------------------------
     def account_context(c: Configuration, error: str = "") -> dict[str, Any]:
         settings = c.settings
         every = runs_mod.list_runs(settings.runs_dir, now())

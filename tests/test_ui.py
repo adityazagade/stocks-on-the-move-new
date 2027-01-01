@@ -1423,7 +1423,7 @@ def test_the_rail_polls_while_a_run_is_running_and_rests_after(client):
     assert "hx-trigger" not in done and "data-stream" not in done
 
 
-# ── stage three: promote and the cashflow row, the only two file writes ──────
+# ── stage three: promote and the cashflow row, the account's two file writes ─
 WRITE_CALLS = {
     "open",
     "write_text",

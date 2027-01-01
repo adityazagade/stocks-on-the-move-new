@@ -193,7 +193,7 @@ src/stocks_on_the_move/
   settings.py     every environment knob, validated once at startup (ADR-007)
   kite_auth.py    Kite login: session cache, redirect listener, paste (ADR-005)
   egress.py       the address the Kite requests leave from, checked before a run that sends orders (ADR-035)
-  ui/             the operator console over runs/: FastAPI and Jinja2, htmx and uPlot vendored (ADR-031)
+  ui/             the operator console over runs/ and .env: FastAPI and Jinja2, htmx and uPlot vendored (ADR-060)
   __main__.py     python -m entry point
 tests/            pytest suite
 docs/adr/         architecture decision records

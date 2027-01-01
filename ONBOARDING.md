@@ -57,7 +57,7 @@ one module per job under `src/stocks_on_the_move/` (ADR-020):
 | `broker.py`, `candles.py` | the broker boundary and the candle cache (ADR-008) |
 | `artifacts.py`, `settings.py`, `kite_auth.py`, `logging_setup.py` | the run directory (ADR-006), every knob (ADR-007), the Kite login (ADR-005), logging (ADR-015) |
 | `egress.py` | the address the Kite requests leave from, and the run that does not start from an unregistered one (ADR-035) |
-| `ui/` | the operator console: pages over `runs/`, the account files, the backtests and the settings, served on loopback; imports none of the above but the column lists and the readers (ADR-031) |
+| `ui/` | the operator console: pages over `runs/`, the account files, the backtests, NSE's files and the settings, which it edits in `.env`; served on loopback; imports none of the above but the column lists and the readers (ADR-060, ADR-061) |
 
 Where this port deviates from the book, or did, and it matters when you read
 the code:
