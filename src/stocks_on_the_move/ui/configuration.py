@@ -13,6 +13,7 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -31,6 +32,7 @@ class Band:
     """The mode band every page carries: what a booking run from this environment would be, and where the account is."""
 
     booking_mode: str  # paper | live | kill
+    real_orders: bool  # what a run sends goes to Kite; a kill switch sells for real, or on paper, by the same setting
     runs_dir: str
     strategy: str | None
     trading_weekday: int
@@ -50,6 +52,7 @@ def band_for(settings: Settings) -> Band:
     strategy = snapshot.get("STRATEGY")
     return Band(
         booking_mode=_booking_mode(settings),
+        real_orders=settings.allow_kite_execution,
         runs_dir=str(settings.runs_dir),
         strategy=str(strategy) if strategy else None,
         trading_weekday=settings.trading_weekday,
@@ -99,21 +102,27 @@ class Configuration:
             return False
 
 
-def at_home(path: str, environment: Mapping[str, str]) -> str:
-    """``path`` with a leading ``~`` put in full, as a process with ``environment`` does it.
+def at_home(value: str, environment: Mapping[str, str]) -> Path:
+    """``Settings``' own steps from a text to a path, with the home of a process that has ``environment``.
 
     ``HOME`` can be one of the file's names, and then it is the child's and
-    not the console's own.
+    not the console's own. The steps are in its order, and the result is a
+    path and no text, so that none of them is made twice: stripped, then a
+    path, then ``~`` put in full.
     """
-    path = path.strip()
-    if "HOME" in environment and (path == "~" or path.startswith("~/")):
-        return environment["HOME"].rstrip("/") + path[1:] or "/"
-    return str(Path(path).expanduser())
+    path = Path(value.strip())
+    if path.parts[:1] == ("~",) and "HOME" in environment:
+        path = Path(environment["HOME"].rstrip("/") or "/", *path.parts[1:])
+    else:
+        path = path.expanduser()
+    if path.parts[:1] and path.parts[0].startswith("~"):
+        raise RuntimeError("Could not determine home directory.")
+    return path
 
 
 def settings_from(environment: Mapping[str, str]) -> Settings:
     """What ``Settings.from_env()`` makes of ``environment`` in a child. Every setting's name there is in capitals."""
-    values = {name.lower(): environment[name] for name in SETTING_NAMES & environment.keys()}
+    values: dict[str, Any] = {name.lower(): environment[name] for name in SETTING_NAMES & environment.keys()}
     for name in PATH_SETTINGS:
         try:
             values[name] = at_home(values.get(name, str(Settings.model_fields[name].default)), environment)

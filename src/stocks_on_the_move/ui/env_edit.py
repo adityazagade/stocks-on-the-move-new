@@ -7,15 +7,18 @@ out beforehand, and ``writes.env_file`` is given its text.
 from __future__ import annotations
 
 import secrets
+import stat
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from stocks_on_the_move.artifacts import settings_snapshot
 from stocks_on_the_move.settings import EXAMPLE_SECTIONS
 from stocks_on_the_move.ui import envfile
-from stocks_on_the_move.ui.configuration import SETTING_NAMES, Configuration, made_from
+from stocks_on_the_move.ui.configuration import SETTING_NAMES, Band, Configuration, made_from
+
+Stands = Literal["there", "nothing", "no directory"]
 
 CREDENTIALS = ("KITE_API_KEY", "KITE_API_SECRET")  # on no form and in no answer; the page says whether each is set
 FOR_ONE_RUN = ("KILL_SWITCH", "FORCE_RESIZE", "ENV_CASHFLOW", "CASHFLOW_NOTE")  # to be taken out, and never put in
@@ -78,15 +81,25 @@ class Review:
     changes: tuple[Change, ...]
     follows: tuple[Change, ...]  # settings that nobody typed and that come out otherwise
     account: tuple[AccountFile, ...]  # where RUNS_DIR is changed: each of the six
-    runs_dir_is_there: bool
-    mode_before: str
-    mode_after: str
+    runs_dir: Stands | None  # and what is there
+    before: Band
+    band: Band
     identity: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def needs_the_word(self) -> bool:
-        """A booking run would be live and is not now, whatever it is that makes it so."""
-        return self.mode_after == "live" and self.mode_before != "live"
+        """A booking run would send real orders and does not now, or would rotate for real and only sells now.
+
+        With the kill switch on as well: it sells on paper or for real by
+        ``ALLOW_KITE_EXECUTION``, as any run does.
+        """
+        now_live = self.band.booking_mode == "live" and self.before.booking_mode != "live"
+        return now_live or (self.band.real_orders and not self.before.real_orders)
+
+    @property
+    def pinned(self) -> list[str]:
+        """The account's files that stay where they are, whatever ``RUNS_DIR`` says."""
+        return [file.name for file in self.account if file.pinned]
 
     @property
     def typed(self) -> dict[str, str]:
@@ -125,6 +138,19 @@ def _may_change(c: Configuration, name: str, allowed: Collection[str]) -> None:
         raise NotAChange(f"{name} was set outside the file, and that wins over what the file says.")
 
 
+def _stands(directory: Path) -> Stands:
+    """What is at ``directory``. ``NotAChange`` where that cannot be told: the console could not show it afterwards."""
+    try:
+        return "there" if stat.S_ISDIR(directory.stat().st_mode) else "no directory"
+    except FileNotFoundError:
+        return "no directory" if directory.is_symlink() else "nothing"
+    except NotADirectoryError:
+        return "no directory"
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        raise NotAChange(f"RUNS_DIR: what is there cannot be looked at: {why}.") from None
+
+
 def review(c: Configuration, changes: Mapping[str, str | None]) -> Review:
     """The whole of the change, worked out. ``EnvFileError`` or ``SettingsError`` where it cannot be made."""
     assert c.file is not None
@@ -148,7 +174,7 @@ def review(c: Configuration, changes: Mapping[str, str | None]) -> Review:
         )
         if moved
         else (),
-        runs_dir_is_there=Path(after.settings.runs_dir).is_dir(),
-        mode_before=c.band.booking_mode,
-        mode_after=after.band.booking_mode,
+        runs_dir=_stands(after.settings.runs_dir) if moved else None,
+        before=c.band,
+        band=after.band,
     )

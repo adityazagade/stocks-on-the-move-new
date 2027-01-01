@@ -12,9 +12,11 @@
 <p class="hint">Every other line stays as it is, byte for byte.</p></section>
 
 {% if review.account %}<section class="card"><h2>The account's files</h2>
-{% if not review.runs_dir_is_there %}<p class="note"><strong>The directory is not there.</strong> A run makes it, and starts in it with no portfolio, no ledger and no state.</p>{% endif %}
-<div class="table-wrap"><table class="data wrap"><thead><tr><th>file</th><th>now</th><th>after</th><th></th></tr></thead><tbody>
-{% for file in review.account %}<tr><td>{{ file.name }}</td><td><code>{{ file.before }}</code></td><td><code>{{ file.after }}</code></td><td class="short">{{ 'by a setting of its own' if file.pinned else 'in RUNS_DIR' }}</td></tr>
+{% if review.runs_dir == 'nothing' %}<p class="note"><strong>The directory is not there.</strong> A run makes it{% if not review.pinned %}, and starts in it with no portfolio, no ledger and no state{% elif review.pinned | length < 6 %}. Of the files below, those in RUNS_DIR start empty{% endif %}.</p>
+{% elif review.runs_dir == 'no directory' %}<p class="note bad"><strong>What is there is not a directory.</strong> A run could write nothing in it.</p>{% endif %}
+{% if review.pinned %}<p class="note"><strong>{{ review.pinned | join(', ') }}</strong> {{ 'stays' if review.pinned | length == 1 else 'stay' }} where {{ 'it is' if review.pinned | length == 1 else 'they are' }}, by {{ 'a setting of its own' if review.pinned | length == 1 else 'settings of their own' }}. A run goes on using {{ 'that file' if review.pinned | length == 1 else 'those files' }}, whatever RUNS_DIR says.</p>{% endif %}
+<div class="table-wrap"><table class="data wrap files"><thead><tr><th>file</th><th>now</th><th>after</th><th></th></tr></thead><tbody>
+{% for file in review.account %}<tr><td>{{ file.name }}</td><td data-as="now"><code>{{ file.before }}</code></td><td data-as="after"><code>{{ file.after }}</code></td><td class="short">{{ 'by a setting of its own' if file.pinned else 'in RUNS_DIR' }}</td></tr>
 {% endfor %}</tbody></table></div></section>{% endif %}
 
 {% if review.follows %}<section class="card"><h2>What follows from it</h2>
@@ -23,13 +25,14 @@
 {% endfor %}</tbody></table></div></section>{% endif %}
 
 <section class="card"><h2>A booking run</h2>
-<p>{% if review.mode_before == review.mode_after %}Stays <span class="badge mode-{{ review.mode_after }}">{{ review.mode_after }}</span>.{% else %}Goes from <span class="badge mode-{{ review.mode_before }}">{{ review.mode_before }}</span> to <span class="badge mode-{{ review.mode_after }}">{{ review.mode_after }}</span>.{% endif %}
-{% if review.mode_after == 'live' %} It sends real orders to Kite.{% elif review.mode_after == 'kill' %} It sells what the strategy holds.{% else %} It sends no order, and still writes the ledgers.{% endif %}</p>
+{% set was, will = review.before, review.band %}
+<p>{% if was.booking_mode == will.booking_mode %}Stays <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% else %}Goes from <span class="badge mode-{{ was.booking_mode }}">{{ was.booking_mode }}</span> to <span class="badge mode-{{ will.booking_mode }}">{{ will.booking_mode }}</span>.{% endif %}
+{% if will.booking_mode == 'live' %} It sends real orders to Kite.{% elif will.booking_mode == 'paper' %} It sends no order, and still writes the ledgers.{% elif will.real_orders %} It sells what the strategy holds, <strong>with real orders to Kite</strong>.{% if not was.real_orders %} Until now it would have done so on paper.{% endif %}{% else %} It sells what the strategy holds on paper: no order is sent, and the ledgers are written.{% endif %}</p>
 <form method="post" action="/settings/save" class="save">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
   <input type="hidden" name="review" value="{{ review.identity }}">
-  {% if review.needs_the_word %}<label class="confirm">After this, a booking run sends real orders. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
+  {% if review.needs_the_word %}<label class="confirm">After this, {{ 'a run sells with real orders' if will.booking_mode == 'kill' else 'a booking run sends real orders' }}. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
   <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and put in force</button>
-  <a class="btn" href="/settings?again=true">Back to the fields</a>
+  <a class="btn" href="/settings?again={{ review.identity }}">Back to the fields</a>
 </form></section>
 {% endblock %}

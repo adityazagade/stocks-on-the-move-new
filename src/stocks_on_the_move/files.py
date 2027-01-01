@@ -13,7 +13,7 @@ import os
 import secrets
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -41,7 +41,14 @@ def read_regular(path: Path, *, through_links: bool = False) -> str:
 
 
 def write_atomically(
-    path: Path, text: str, *, newline: str | None = None, mode: int = 0o666, encoding: str | None = None
+    path: Path,
+    text: str,
+    *,
+    newline: str | None = None,
+    mode: int = 0o666,
+    exact: bool = False,
+    encoding: str | None = None,
+    last_look: Callable[[], None] | None = None,
 ) -> None:
     """Write ``text`` to a new file beside ``path`` and rename it over ``path`` (ADR-042).
 
@@ -50,16 +57,23 @@ def write_atomically(
     once each rename a whole file and the later one stands. ``newline`` is
     the file's, as ``open`` takes it: ``""`` for text that already has the
     line ends it is to keep, which is what the ``csv`` module writes.
-    ``mode`` is the new file's, less the umask; the default is what a plain
-    write asks for. So is ``encoding``'s, which is the locale's.
+    ``mode`` is the new file's, less the umask unless it is to be ``exact``;
+    the default is what a plain write asks for. So is ``encoding``'s, which
+    is the locale's. ``last_look`` is called when the new file is whole, and
+    what it raises leaves ``path`` as it was. The rename is the last step, so
+    an error always means that nothing was replaced.
     """
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
         with os.fdopen(fd, "w", newline=newline, encoding=encoding) as f:
+            if exact:
+                os.fchmod(f.fileno(), mode)
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        if last_look is not None:
+            last_look()
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

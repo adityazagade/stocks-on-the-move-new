@@ -48,8 +48,8 @@ def _norm(value: Any) -> str:
     """One comparable text for a value however it was typed: ints and floats alike."""
     if value is None:
         return ""
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        value = float(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # and not the other way: an int can be longer than any float
     return json.dumps(value, default=str, sort_keys=True)
 
 

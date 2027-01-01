@@ -131,13 +131,17 @@ a run is, with `uv run --env-file .env stocks-on-the-move-ui`, the console
 does all the rest and the page is read-only.
 
 - *Two presses.* The first writes nothing and shows each change, what follows
-  from it and what a booking run would be. The second writes. Where a booking
-  run becomes live, whatever the cause, you type `LIVE`.
+  from it and what a booking run would be. The second writes. Where a run would
+  send real orders and did not before, whatever the cause, you type `LIVE`.
+  That goes for `KILL_SWITCH=1` too: it sells on paper or for real by
+  `ALLOW_KITE_EXECUTION`, as any run does.
 - *In force at once*, for the console and the next run it starts. Tabs that
   were open before have to be opened again; their buttons are refused.
-- *By hand* you change the two credentials, the account's six files, the
-  session file and the two caches. After a change by hand every page says that
-  `.env` was changed and nothing starts until you press "Reload it".
+- *By hand*, in `.env`, you change the two credentials and the settings that
+  say where the account's six files, the session file and the two caches are.
+  This is about where the files are and never about what is in them. After a
+  change by hand every page says that `.env` was changed, and nothing starts
+  until you press "Reload it".
 - *Refused lines.* The console takes only lines that it and uv are sure to
   read alike (ADR-063) and refuses the whole file otherwise, by the line's
   number. The one you may meet: a comment behind a value with a quote mark in
@@ -185,6 +189,12 @@ console. What the layer sets wins, and the page does not edit it:
 ```sh
 uv run --env-file .env.paper stocks-on-the-move-ui --env-file .env --port 8767
 ```
+
+Two things to know about it. A save from this console goes into the one `.env`
+that the live console reads too, and that one then asks for a Reload. And
+`RUNS_DIR` moves only the files that follow it: where `.env` names one of the
+six by a setting of its own, such as `TRADES_LEDGER_FILE`, a paper run with
+this layer writes to that one. Name it in `.env.paper` as well.
 
 Leave `CACHE_DIR` alone: the candle cache is plain market data, sharing it
 saves a few thousand API calls, and the code repairs it if it is stale.
@@ -920,6 +930,7 @@ later day** (ADR-039). Four things hold it together:
 | `runs/trades_ledger.csv` | every confirmed fill | step 2 | Append-only; filled quantity and the broker's average price (ADR-019) |
 | `runs/strategy_state.json` | step 9, before a rebalance is made; `stocks-on-the-move-outside`, once | step 2, step 9 | `last_resize_date` (ADR-043) and `outside_record`, that there is a record of outside holdings (ADR-053). Git-ignored like the ledgers and never written by hand. A live run that needs it and cannot read it ends at step 2; a rebalance whose date cannot be saved is not made |
 | `runs/outside_holdings.json` | `stocks-on-the-move-outside`, once `yes` is typed | step 2, and each order | The holdings of the account that are not the strategy's: the client id and, for each, its ISIN, its symbols and the date, no quantity (ADR-053). Never written by a run or by hand. Back it up with the rest: without it, once it was made, a live run ends at step 2. Beside it `outside_holdings.json.lock`, empty |
+| `.env` | you, and the console's Settings page (ADR-061) | every command, through uv; the console by itself | The two credentials and the settings. Ignored by git, as is the empty `.env.lock` beside it, which keeps two consoles from saving at once |
 | `.cache_candles/<token>.csv` | `CandleStore` | `CandleStore` | `date,open,high,low,close,volume`, never a row for the day it was written (ADR-037); git-ignored, safe to delete |
 | `.cache_candles/checked-<date>.txt` | `CandleStore`, after each file it has checked against Kite | `CandleStore`, on the same IST date | One token a line: the files already checked that date, served without a request (ADR-037); git-ignored, safe to delete, which makes the next run download again |
 | `.cache_candles/universe-<name>.txt` | `NseArchives`, on every successful fetch | `NseArchives`, when NSE is unreachable | The last-good constituents list, dated on its first line (ADR-020); git-ignored, safe to delete |

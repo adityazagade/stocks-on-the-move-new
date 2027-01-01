@@ -262,7 +262,7 @@ details[open] > summary { margin-bottom: 10px; }
 .setting .what strong { font-size: 13px; letter-spacing: .01em; }
 .setting .what p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; max-width: 78ch; }
 .setting .value { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.setting .now { font-weight: 620; display: block; }
+.setting .now { font-weight: 620; display: block; white-space: pre-wrap; }
 .setting .value small { color: var(--ink-2); font-size: 12.5px; }
 .setting .value small { display: block; margin-top: 3px; }
 .setting .value .wins { color: var(--look); }
@@ -275,7 +275,8 @@ details[open] > summary { margin-bottom: 10px; }
 .bar .switch { margin-left: 0; }
 .bar .count { margin-left: auto; }
 .end { text-align: right; }
-table.wrap th, table.wrap td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+table.wrap th, table.wrap td { white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.table-wrap:has(> table.wrap) { max-height: none; }  /* what is to be confirmed is all in sight */
 table.wrap td:first-child, table.wrap td.short { overflow-wrap: normal; white-space: nowrap; }
 .save { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
 .save .confirm { flex-basis: 100%; }
@@ -285,6 +286,11 @@ a.btn:hover { text-decoration: none; }
 /* ── narrow ── */
 @media (max-width: 860px) {
   .band { flex-wrap: wrap; gap: 4px 12px; padding: 7px 14px; }
+  table.files thead { display: none; }
+  table.files tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  table.files td { display: block; padding: 2px 0; border: 0; }
+  table.files td:first-child { font-weight: 620; }
+  table.files td[data-as]::before { content: attr(data-as); display: inline-block; width: 44px; color: var(--ink-2); font-size: 12.5px; }
   .band-where { margin-left: 0; white-space: normal; overflow-wrap: anywhere; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; height: auto; display: flex; gap: 2px; padding: 6px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }

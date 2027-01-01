@@ -20,7 +20,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from stocks_on_the_move.files import read_regular, write_atomically
+from stocks_on_the_move.files import locked, read_regular, write_atomically
 from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.ui.configuration import digest_of
 from stocks_on_the_move.ui.runs import RunInfo, newest_booking_run
@@ -154,13 +154,23 @@ class EnvFileMoved(RuntimeError):
 def env_file(path: Path, text: str, *, over: str) -> None:
     """Put ``text`` in the place of the ``.env`` at ``path``, where that still has the digest ``over``.
 
-    A link is followed first, so it goes on pointing at the file. The new one
-    is made beside it, never more open than it, and renamed over it; then it
-    is given its mode, whatever the umask took.
+    A link is followed first, so it goes on pointing at the file, and two
+    consoles that reach it by two names share its lock: the later of them
+    finds the earlier one's text. An editor takes no lock, so the file is
+    looked at once more when the new one is whole and only the rename is left.
+    The new one is made beside it, with its mode, and never more open than it.
     """
     real = Path(os.path.realpath(path))
-    if digest_of(read_regular(real)) != over:
+
+    def is_as_reviewed() -> None:
+        try:
+            if digest_of(read_regular(real)) == over:
+                return
+        except (OSError, UnicodeDecodeError):
+            pass  # gone, or none that reads: not the one that was reviewed either
         raise EnvFileMoved
-    mode = stat.S_IMODE(real.stat().st_mode)
-    write_atomically(real, text, newline="", mode=mode, encoding="utf-8")
-    real.chmod(mode)
+
+    with locked(real.with_name(f"{real.name}.lock")):
+        is_as_reviewed()
+        mode = stat.S_IMODE(real.stat().st_mode)
+        write_atomically(real, text, newline="", mode=mode, exact=True, encoding="utf-8", last_look=is_as_reviewed)

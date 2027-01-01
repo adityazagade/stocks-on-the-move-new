@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from html import unescape
@@ -17,6 +19,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from stocks_on_the_move import files
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.settings import Settings, SettingsError
 from stocks_on_the_move.ui import app as app_mod
@@ -55,6 +58,7 @@ class Console:
         first = conf.load(self.outside, self.path)
         app = create_app(first, now=lambda: NOW, allowed_hosts=["testserver"], launcher=self.launcher)
         self.browser = TestClient(app, follow_redirects=False)
+        self.review = ""  # where the last one that was made is shown
 
     def page(self, path: str = "/") -> str:
         return self.browser.get(path, follow_redirects=True).text
@@ -130,16 +134,41 @@ def test_the_console_s_settings_are_those_its_child_reads(tmp_path):
     assert conf.settings_from(environment).model_dump() == from_env.model_dump()
 
 
-def test_a_home_that_the_file_gives_is_the_child_s_and_so_the_console_s(tmp_path):
+READS_MANY = """
+import json, os, sys
+from stocks_on_the_move.settings import Settings
+for environment in json.load(sys.stdin):
+    os.environ.clear()
+    os.environ.update(environment)
+    try:
+        print(Settings.from_env().model_dump_json())
+    except Exception:
+        print("null")
+"""
+
+
+def test_a_path_and_a_home_that_the_file_gives_are_to_the_console_what_they_are_to_its_child(tmp_path):
     """Else the console would show, and promote, another account than the one its runs write."""
-    mine, whose = tmp_path / "mine", {"KITE_API_KEY": KEY, "KITE_API_SECRET": SECRET}
-    environment = {**whose, "HOME": f"{mine}/", "RUNS_DIR": " ~/runs ", "CACHE_DIR": "~", "PATH": os.environ["PATH"]}
-    settings = conf.settings_from(environment)
-    assert settings.runs_dir == mine / "runs" and settings.portfolio_file == str(mine / "runs/current_portfolio.csv")
-    assert settings.kite_session_file == mine / ".config/stocks-on-the-move/kite_session.json"  # a default, as well
-    asks = "from stocks_on_the_move.settings import Settings; print(Settings.from_env().model_dump_json())"
-    child = subprocess.run([sys.executable, "-c", asks], capture_output=True, text=True, env=environment, cwd=tmp_path)
-    assert json.loads(child.stdout) == json.loads(settings.model_dump_json())
+    whose = {"KITE_API_KEY": KEY, "KITE_API_SECRET": SECRET}
+    homes = [f"{tmp_path}/mine", f"{tmp_path}/mine/", f"{tmp_path}/my  own ", "/", "", "relative", "~", "~/x"]
+    runs = ["~", "~/", " ~/runs ", "./~/runs", "./ live", "dir /", "dir /x", "~/ a", "a/~", "a//b/./c/../d", ".", "/~"]
+    runs += ["~root/x", "~nobody-of-that-name/x", "./~nobody-of-that-name", "\u00a0~/x", "~\u00a0/x", ""]
+    asked = [{**whose, "HOME": home, "RUNS_DIR": path} for home in homes for path in runs]
+    asked += [{**whose, "HOME": home, "CACHE_DIR": path} for home in homes[:2] for path in runs]
+    asked += [{**whose, "HOME": homes[0]}]  # the defaults alone: one of them has a ~
+    child = subprocess.run(
+        [sys.executable, "-c", READS_MANY], input=json.dumps(asked), capture_output=True, text=True, cwd=tmp_path
+    )
+    answers = [json.loads(line) for line in child.stdout.splitlines()]
+    assert len(answers) == len(asked) and sum(answer is not None for answer in answers) > 100, child.stderr
+    for environment, answer in zip(asked, answers, strict=True):
+        try:
+            settings = json.loads(conf.settings_from(environment).model_dump_json())
+        except SettingsError:
+            settings = None
+        assert settings == answer, environment
+    with pytest.raises(SettingsError, match="home directory"):  # a child takes ~ for a name here, and so would put it
+        conf.settings_from({**whose, "HOME": "./~", "RUNS_DIR": "~"})  # in full twice: refused, and not guessed at
     assert conf.PATH_SETTINGS == ("kite_session_file", "runs_dir", "cache_dir", "nse_files_dir")
 
 
@@ -427,11 +456,13 @@ def test_without_the_flag_the_page_is_read_only_and_names_the_command_that_edits
 
 
 def _review(one: Console, take_out: Sequence[str] = (), **fields: str):
-    return one.post("/settings/review", take_out=list(take_out), **fields)
+    answer = one.post("/settings/review", take_out=list(take_out), **fields)
+    one.review = answer.headers.get("location", one.review)
+    return answer
 
 
 def _identity(one: Console) -> str:
-    found = re.search(r'name="review" value="([0-9a-f]+)"', one.page("/settings/review"))
+    found = re.search(r'name="review" value="([0-9a-f]+)"', one.page(one.review))
     assert found is not None
     return found[1]
 
@@ -483,9 +514,9 @@ def test_a_change_is_shown_then_saved_and_then_in_force(console: Make):
     before = one.path.read_text()
     fields = {"RISK_FACTOR": " 0.003 ", "INDEX_SYMBOL": "NIFTY 100", "ALLOW_KITE_EXECUTION": "0", "ACCOUNT_VALUE": "5"}
     answer = _review(one, **fields)
-    assert answer.status_code == 303 and answer.headers["location"] == "/settings/review"
+    assert answer.status_code == 303 and re.fullmatch(r"/settings/review\?of=[0-9a-f]{32}", answer.headers["location"])
     assert one.path.read_text() == before and one.told("plan")["risk"] == 0.002  # nothing was written yet
-    html = one.page("/settings/review")
+    html = one.page(one.review)
     shown = re.findall(r"<tr><td>(?:<strong>)?([A-Z_]+)(?:</strong>)?</td><td>(.*?)</td><td>(.*?)</td></tr>", html)
     absent = '<span class="no">not in the file</span>'
     assert shown == [
@@ -526,7 +557,7 @@ def test_an_emptied_field_takes_the_line_out_and_one_that_was_empty_changes_noth
     refused = _review(one, KITE_REGISTERED_IPS="", RISK_FACTOR="0.003")
     assert refused.status_code == 400 and "Nothing was changed." in refused.text
     assert _review(one, KITE_REGISTERED_IPS="", RISK_FACTOR="").status_code == 303
-    assert '<td>0.003</td><td><span class="no">not in the file</span></td>' in one.page("/settings/review")
+    assert '<td>0.003</td><td><span class="no">not in the file</span></td>' in one.page(one.review)
     assert _save(one).status_code == 303
     text = one.path.read_text()
     assert "RISK_FACTOR" not in text and "KITE_REGISTERED_IPS=\n" in text and one.told("plan")["risk"] == 0.002
@@ -536,7 +567,7 @@ def test_a_new_runs_dir_is_reviewed_with_each_of_the_account_s_files(console: Ma
     pinned = tmp_path / "kept" / "trades.csv"
     one = console(f"ALLOW_KITE_EXECUTION=0\nTRADES_LEDGER_FILE={pinned}\n")
     assert _review(one, RUNS_DIR=str(tmp_path / "other")).status_code == 303
-    html = one.page("/settings/review")
+    html = one.page(one.review)
     assert "The directory is not there." in html and "What follows from it" not in html
     for name, file in (("PORTFOLIO_FILE", "current_portfolio.csv"), ("STATE_FILE", "strategy_state.json")):
         row = html[html.index(f"<td>{name}</td>") :].split("</tr>")[0]
@@ -544,9 +575,11 @@ def test_a_new_runs_dir_is_reviewed_with_each_of_the_account_s_files(console: Ma
     row = html[html.index("<td>TRADES_LEDGER_FILE</td>") :].split("</tr>")[0]
     assert row.count(str(pinned)) == 2 and "by a setting of its own" in row
     assert html.count("in RUNS_DIR</td>") == 5
+    assert "those in RUNS_DIR start empty" in html and "no ledger and no state" not in html
+    assert "<strong>TRADES_LEDGER_FILE</strong> stays where it is" in html and "A run goes on using that file" in html
     (tmp_path / "other").mkdir()
     assert _review(one, RUNS_DIR=str(tmp_path / "other")).status_code == 303
-    assert "The directory is not there." not in one.page("/settings/review")
+    assert "The directory is not there." not in one.page(one.review)
     assert _save(one).status_code == 303 and one.told("plan")["runs"] == str(tmp_path / "other")
 
 
@@ -586,8 +619,68 @@ def test_what_is_not_on_the_list_and_what_settings_refuses_is_not_taken(console:
     note = re.search(r'<p class="note bad pre" role="alert">(.*?)</p>', refused.text, re.DOTALL)
     assert refused.status_code == 400 and note is not None and said in unescape(note[1]) and "zz" not in note[1]
     assert KEY not in refused.text and SECRET not in refused.text
-    assert one.browser.get("/settings/review").headers["location"] == "/settings"  # nothing is kept to be saved
+    assert one.browser.get("/settings/review?of=").status_code == 409  # nothing is kept to be saved
     assert one.path.read_bytes() == before
+
+
+def test_what_stands_at_a_new_runs_dir_is_told_apart(console: Make, tmp_path):
+    one = console()
+    file = tmp_path / "a file"
+    file.write_text("x")
+    (tmp_path / "to nothing").symlink_to(tmp_path / "gone")
+    for path, said in (
+        (tmp_path / "other", "starts in it with no portfolio, no ledger and no state."),
+        (file, "What is there is not a directory."),
+        (file / "below", "What is there is not a directory."),
+        (tmp_path / "to nothing", "What is there is not a directory."),
+    ):
+        assert _review(one, RUNS_DIR=str(path)).status_code == 303
+        html = one.page(one.review)
+        assert said in html and "go on using" not in html and ("The directory is not there." in html) == ("no " in said)
+    refused = _review(one, RUNS_DIR=str(tmp_path / ("x" * 300)))
+    assert (
+        refused.status_code == 400 and "RUNS_DIR: what is there cannot be looked at: File name too long" in refused.text
+    )
+    every = "".join(f"{name}={tmp_path / name}\n" for name in env_edit.ACCOUNT_FILES)
+    one.path.write_text(one.path.read_text() + every)
+    assert one.post("/settings/reload").status_code == 303
+    assert _review(one, RUNS_DIR=str(tmp_path / "other")).status_code == 303
+    html = one.page(one.review)
+    assert (
+        "start empty" not in html
+        and "no ledger" not in html
+        and "STATE_FILE, OUTSIDE_HOLDINGS_FILE</strong> stay" in html
+    )
+
+
+def test_a_tab_is_shown_its_own_review_or_told_that_it_is_gone(console: Make):
+    one = console()
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    first = one.review
+    assert _review(one, RISK_FACTOR="0.004").status_code == 303  # another tab, before the first one's page is loaded
+    for path in (first, "/settings/review", "/settings/review?of=x"):
+        answer = one.browser.get(path)
+        assert answer.status_code == 409 and "no longer kept" in answer.text and "0.004" not in answer.text
+    back = one.page(first.replace("/review?of=", "?again="))
+    assert "no longer kept" in back and "0.004" not in back and "0.003" not in back
+    assert "0.004" in one.page(one.review)
+
+
+def test_a_review_keeps_every_space_apart(console: Make, tmp_path):
+    one = console()
+    assert _review(one, RUNS_DIR=f"{tmp_path}/my  account").status_code == 303
+    assert f"<td>{tmp_path}/my  account</td>" in one.page(one.review)
+    style = (Path(app_mod.__file__).parent / "static" / "app.css").read_text()
+    assert "table.wrap th, table.wrap td { white-space: pre-wrap;" in style  # or the browser draws it with one
+
+
+def test_a_number_longer_than_any_float_is_shown_as_it_is(console: Make):
+    one, long = console(), "9" * 351
+    assert _review(one, ATR_PERIOD=long).status_code == 303
+    assert long in one.page(one.review) and _save(one).status_code == 303
+    for page in ("/settings", "/", "/account", "/runs"):
+        assert one.browser.get(page).status_code == 200
+    assert _review(one, ATR_PERIOD="").status_code == 303 and _save(one).status_code == 303
 
 
 def test_what_was_typed_stays_in_the_fields_after_a_refusal_and_on_the_way_back(console: Make):
@@ -597,7 +690,9 @@ def test_what_was_typed_stays_in_the_fields_after_a_refusal_and_on_the_way_back(
     assert '<option value="warn" selected>' in _field(refused.text, "RECONCILE")
     assert 'value="KILL_SWITCH" checked' in refused.text
     assert _review(one, ["KILL_SWITCH"], RISK_FACTOR="0.003").status_code == 303
-    html = one.page("/settings?again=true")
+    back = re.search(r'href="(/settings\?again=[0-9a-f]+)"', one.page(one.review))
+    assert back is not None
+    html = one.page(back[1])
     assert 'value="0.003"' in _field(html, "RISK_FACTOR") and 'value="KILL_SWITCH" checked' in html
     assert 'value=""' in _field(one.page("/settings"), "RISK_FACTOR")
 
@@ -607,21 +702,39 @@ def test_what_was_typed_stays_in_the_fields_after_a_refusal_and_on_the_way_back(
     [
         ("ALLOW_KITE_EXECUTION=0\n", {"ALLOW_KITE_EXECUTION": "1"}, {}),
         ("ALLOW_KITE_EXECUTION=0\n", {"ALLOW_KITE_EXECUTION": ""}, {}),  # the default sends orders
-        ("KILL_SWITCH=1\n", {"take_out": "KILL_SWITCH"}, {}),
-        ("KILL_SWITCH=1\n", {"take_out": "KILL_SWITCH"}, {"ALLOW_KITE_EXECUTION": "1"}),
+        ("KILL_SWITCH=1\n", {"take_out": ["KILL_SWITCH"]}, {}),
+        ("KILL_SWITCH=1\n", {"take_out": ["KILL_SWITCH"]}, {"ALLOW_KITE_EXECUTION": "1"}),
+        ("KILL_SWITCH=1\nALLOW_KITE_EXECUTION=0\n", {"take_out": ["KILL_SWITCH"], "ALLOW_KITE_EXECUTION": "1"}, {}),
     ],
 )
 def test_whatever_makes_a_booking_run_live_asks_for_the_word(console: Make, env, fields, outside):
     one = console(env, **outside)
     before = one.path.read_bytes()
-    assert one.post("/settings/review", **fields).status_code == 303
-    html = one.page("/settings/review")
+    assert _review(one, **fields).status_code == 303
+    html = one.page(one.review)
     assert 'to <span class="badge mode-live">live' in html and "Type <code>LIVE</code> first" in html
     for word in ("", "live", "LIVE "):
         refused = _save(one, confirm=word)
         assert refused.status_code == 403 and "Type LIVE in the field" in refused.text
     assert one.path.read_bytes() == before
     assert _save(one, confirm="LIVE").status_code == 303 and ">live<" in one.page()
+
+
+@pytest.mark.parametrize("value", ["1", ""])  # the default sends orders as well
+def test_a_kill_switch_that_sold_on_paper_and_would_sell_for_real_asks_for_the_word(console: Make, value):
+    """The console starts no such run, and one from the shell reads the file that was just saved."""
+    one = console("KILL_SWITCH=1\nALLOW_KITE_EXECUTION=0\n")
+    assert "sells what the strategy holds, on paper, and writes the ledgers." in one.page("/runs")
+    assert _review(one, ALLOW_KITE_EXECUTION=value).status_code == 303
+    html = one.page(one.review)
+    assert 'Stays <span class="badge mode-kill">' in html and "<strong>with real orders to Kite</strong>" in html
+    assert "After this, a run sells with real orders. Type <code>LIVE</code> first" in html
+    assert _save(one).status_code == 403 and _save(one, confirm="LIVE").status_code == 303
+    assert "sells what the strategy holds, <strong>with real orders to Kite</strong>." in one.page("/runs")
+    # and back, or with another setting: nothing becomes real that was not
+    assert _review(one, RISK_FACTOR="0.001").status_code == 303 and _save(one).status_code == 303
+    assert _review(one, ALLOW_KITE_EXECUTION="0").status_code == 303
+    assert "on paper: no order is sent" in one.page(one.review) and _save(one).status_code == 303
 
 
 def test_a_change_to_a_live_configuration_asks_for_no_word_and_one_to_paper_neither(console: Make):
@@ -660,6 +773,7 @@ def test_the_console_keeps_one_review_and_what_it_was_made_over_drops_it(console
     fourth = _identity(one)
     assert one.post("/settings/save", review=fourth).status_code == 303
     assert one.post("/settings/save", review=fourth).status_code == 409  # and so does its own save
+    assert ".env was changed." not in one.page()  # which was nobody else's
     assert one.path.read_text() == text + "RISK_FACTOR=0.004\n"
 
 
@@ -684,6 +798,111 @@ def test_a_file_changed_between_the_look_and_the_write_is_not_written_over(conso
     refused = _save(one, identity)
     assert refused.status_code == 409 and ".env was changed." in refused.text
     assert one.path.read_text().endswith("# by hand\n") and "RISK_FACTOR" not in one.path.read_text()
+
+
+def _while_it_is_prepared(monkeypatch, then) -> None:
+    """Something else happens to the file when the new one is written and not yet in its place."""
+    real = os.fsync
+
+    def and_then(fd: int) -> None:
+        real(fd)
+        then()
+
+    monkeypatch.setattr(files.os, "fsync", and_then)
+
+
+@pytest.mark.parametrize("now_there", [b"ALLOW_KITE_EXECUTION=0\n", b"\xff\n", None])
+def test_an_editor_that_saves_while_the_new_file_is_prepared_is_not_written_over(console: Make, monkeypatch, now_there):
+    one = console()
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    identity = _identity(one)
+    _while_it_is_prepared(monkeypatch, lambda: one.path.write_bytes(now_there) if now_there else one.path.unlink())
+    refused = _save(one, identity)
+    assert refused.status_code == 409 and ".env was changed." in refused.text
+    assert (one.path.read_bytes() if one.path.exists() else None) == now_there
+    assert sorted(path.name for path in one.root.iterdir()) == [*([".env"] if now_there else []), ".env.lock", "runs"]
+
+
+def test_a_change_that_only_the_write_saw_stands_as_well(console: Make, monkeypatch):
+    """By the time the refusal is drawn the file can be the old one again. Nobody has read what was there between."""
+    one = console()
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    identity = _identity(one)
+
+    def seen(*args, **kwargs):
+        raise writes.EnvFileMoved
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writes, "env_file", seen)
+        assert _save(one, identity).status_code == 409
+    assert ".env was changed." in one.page() and _save(one, identity).status_code == 409
+    assert one.post("/settings/reload").status_code == 303 and ".env was changed." not in one.page()
+
+
+def test_a_change_that_only_reload_or_only_one_look_saw_stands_as_well(console: Make, monkeypatch):
+    one = console()
+
+    def bad(*args):
+        raise EnvFileError("line 1 is not one the console reads")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app_mod, "load", bad)
+        assert one.post("/settings/reload").status_code == 409
+    assert ".env was changed." in one.page() and one.post("/runs/start", mode="plan").status_code == 409
+    assert one.post("/settings/reload").status_code == 303
+
+    looks = iter([False])
+    real = conf.Configuration.file_is_as_read
+    monkeypatch.setattr(conf.Configuration, "file_is_as_read", lambda self: next(looks, True) and real(self))
+    assert ".env was changed." in one.page("/runs") and ".env was changed." in one.page("/runs")
+
+
+def test_of_two_consoles_over_one_file_the_later_save_is_refused(console: Make, tmp_path, monkeypatch):
+    """ADR-061's layered recipe runs a second console over the same ``.env``, and it can reach it by a link."""
+    one = console()
+    (tmp_path / "second").mkdir()
+    link = tmp_path / "second" / ".env"
+    link.symlink_to(one.path)
+    app = create_app(conf.load(one.outside, link), now=lambda: NOW, allowed_hosts=["testserver"])
+    other = copy.copy(one)
+    other.browser = TestClient(app, follow_redirects=False)
+    before = one.path.read_text()
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    assert _review(other, ATR_PERIOD="30").status_code == 303
+    presses = [(one, _identity(one), one.token()), (other, _identity(other), other.token())]
+    both, answers, rename = threading.Barrier(2), {}, os.replace
+
+    def slowly(*args) -> None:
+        time.sleep(0.3)  # the other has looked by now, if nothing keeps it from looking
+        rename(*args)
+
+    monkeypatch.setattr(files.os, "replace", slowly)
+
+    def press(which: int) -> None:
+        it, identity, token = presses[which]
+        both.wait(10)
+        answers[which] = it.post("/settings/save", token, review=identity).status_code
+
+    threads = [threading.Thread(target=press, args=(which,)) for which in (0, 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert sorted(answers.values()) == [303, 409]
+    added = "RISK_FACTOR=0.003\n" if answers[0] == 303 else "ATR_PERIOD=30\n"
+    assert one.path.read_text() == before + added
+    late = other if answers[0] == 303 else one
+    assert ".env was changed." in late.page() and late.post("/settings/reload").status_code == 303
+
+
+def test_a_lock_that_another_console_holds_is_waited_for_and_then_said(console: Make, monkeypatch):
+    one = console()
+    monkeypatch.setattr(files, "LOCK_WAIT_S", 0.1)
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    with files.locked(one.root / ".env.lock"):
+        refused = _save(one)
+    assert refused.status_code == 409 and "another console is saving to the file" in refused.text
+    assert _save(one).status_code == 303
 
 
 def test_a_save_waits_for_what_the_console_started(console: Make):
@@ -725,7 +944,10 @@ def test_the_file_keeps_its_mode_and_a_link_goes_on_pointing_at_it(console: Make
         finally:
             os.umask(was)
         assert stat.S_IMODE(real.stat().st_mode) == mode and one.path.is_symlink()
-    assert sorted(path.name for path in real.parent.iterdir()) == ["the.env"]  # nothing is left beside it
+    assert sorted(path.name for path in real.parent.iterdir()) == [
+        "the.env",
+        "the.env.lock",
+    ]  # no more is left beside it
 
 
 def test_the_new_file_is_at_no_time_more_open_than_the_old(tmp_path, monkeypatch):
@@ -737,7 +959,7 @@ def test_the_new_file_is_at_no_time_more_open_than_the_old(tmp_path, monkeypatch
 
     def watched(path, flags, mode=0o777, **more):
         fd = real(path, flags, mode, **more)
-        if flags & os.O_CREAT:
+        if flags & os.O_CREAT and str(path).endswith(".tmp"):
             made.append(stat.S_IMODE(os.fstat(fd).st_mode))
         return fd
 
@@ -750,27 +972,37 @@ def test_the_new_file_is_at_no_time_more_open_than_the_old(tmp_path, monkeypatch
     assert made == [0o600] and file.read_bytes() == "A=é\r\n".encode()
     with pytest.raises(writes.EnvFileMoved):
         writes.env_file(file, "A=3\n", over=conf.digest_of("A=1\n"))
+    file.unlink()
+    with pytest.raises(writes.EnvFileMoved):  # and not that it was not written, as when there is no room
+        writes.env_file(file, "A=3\n", over=conf.digest_of("A=1\n"))
 
 
-def test_a_write_that_fails_leaves_the_file_and_the_console_as_they_were(console: Make, monkeypatch):
-    one = console("ALLOW_KITE_EXECUTION=0\n")
-    before = one.path.read_bytes()
+@pytest.mark.parametrize("step", ["open", "fchmod", "fsync", "replace"])
+def test_a_write_that_fails_at_any_step_leaves_the_file_and_the_console_as_they_were(console: Make, monkeypatch, step):
+    """The rename is the last that can fail, so "was not written" is true each time it is said."""
+    one = console()
+    before, real = one.path.read_bytes(), getattr(os, step)
+    assert _review(one, RISK_FACTOR="0.003").status_code == 303
+    identity, token = _identity(one), one.token()
 
     def no_room(*args, **kwargs):
+        if step == "open" and not str(args[0]).endswith(".tmp"):
+            return real(*args, **kwargs)
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(writes, "write_atomically", no_room)
-    assert _review(one, RISK_FACTOR="0.003").status_code == 303
-    refused = _save(one)
-    assert refused.status_code == 409 and "No space left on device" in refused.text
-    assert one.path.read_bytes() == before and one.told("plan")["risk"] == 0.002
+    with monkeypatch.context() as patch:
+        patch.setattr(files.os, step, no_room)
+        refused = one.post("/settings/save", token, review=identity)
+    assert refused.status_code == 409 and "was not written: No space left on device" in refused.text
+    assert one.path.read_bytes() == before and not list(one.root.glob(".env.*.tmp"))
+    assert one.told("plan")["risk"] == 0.002 and _save(one).status_code == 303  # the review was kept
 
 
 def test_no_credential_is_in_any_answer_of_the_page(console: Make):
     one = console("ALLOW_KITE_EXECUTION=0\n")
     answers = [one.page("/settings"), _review(one, RISK_FACTOR="zzz").text]
     assert _review(one, RISK_FACTOR="0.003").status_code == 303
-    answers += [one.page("/settings/review"), _save(one, confirm="x").text, one.page("/settings?did=save")]
+    answers += [one.page(one.review), _save(one, confirm="x").text, one.page("/settings?did=save")]
     one.path.write_text(one.path.read_text() + "not a line\n")
     answers += [one.page("/settings"), one.post("/settings/reload").text, _review(one, RISK_FACTOR="1").text]
     for html in answers:

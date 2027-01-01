@@ -15,7 +15,7 @@
 <body class="mode-{{ band.booking_mode }}" hx-headers='{"X-Console-Drawn-Under": "{{ drawn_under }}"}'>
 <header class="band">
   <span class="band-mode">{{ band.booking_mode }}</span>
-  <span class="band-text">{% if band.booking_mode == 'live' %}A booking run from this environment <strong>sends orders to Kite</strong>.{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run from this environment sells what the strategy holds.{% else %}A booking run from this environment sends no order and still writes the ledgers.{% endif %}</span>
+  <span class="band-text">{% if band.booking_mode == 'live' %}A booking run from this environment <strong>sends orders to Kite</strong>.{% elif band.booking_mode == 'kill' %}<strong>KILL_SWITCH=1</strong>: a booking run from this environment sells what the strategy holds, {% if band.real_orders %}<strong>with real orders to Kite</strong>{% else %}on paper, and writes the ledgers{% endif %}.{% else %}A booking run from this environment sends no order and still writes the ledgers.{% endif %}</span>
   <span class="band-where">RUNS_DIR <code title="{{ band.runs_dir }}">{{ band.runs_dir | short_path }}</code>{% if band.strategy %} · STRATEGY <code>{{ band.strategy }}</code>{% endif %}</span>
 </header>
 {% if file_changed %}<div class="stale" role="alert">

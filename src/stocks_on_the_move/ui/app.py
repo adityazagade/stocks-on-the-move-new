@@ -71,6 +71,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 TAKE_OUT = "take_out"  # the form's field for a name that is only to be taken out of the file
 OLD_PAGE = "This page was drawn before the console's settings last changed, or before it was last started."
 DRAWN_UNDER = "X-Console-Drawn-Under"  # the configuration a page was drawn under, on what a part of it asks for
+NOT_KEPT = "That review is no longer kept: a newer one, a save or a change to the file took its place. Make it again."
 CHANGED_BY_HAND = "The .env was changed since the console read it. Reload it first, and then do this again."
 
 
@@ -126,16 +127,19 @@ def create_app(
         """The configuration as a page or an act is to go by it, once and to its end (ADR-061).
 
         Where the file does not read as it did, a save may be between its two
-        steps, so the lock is waited for before the file is said to be changed.
-        Once that is said it stands until Reload, whatever becomes of the file.
+        steps, so the lock is waited for. Where no save came between, the file
+        was another one, and that stands even if it is the old one again.
         """
         c = state.configuration
-        if c.file_changed or c.file_is_as_read():
-            return c
-        with acting:
-            if not state.configuration.file_changed and not state.configuration.file_is_as_read():
-                state.configuration, state.review = dataclasses.replace(state.configuration, file_changed=True), None
-            return state.configuration
+        while not (c.file_changed or c.file_is_as_read()):
+            with acting:
+                c = noticed() if state.configuration is c else state.configuration
+        return c
+
+    def noticed() -> Configuration:
+        """With the lock held: the file was seen to be another. No act but Reload, whatever becomes of the file."""
+        state.configuration, state.review = dataclasses.replace(state.configuration, file_changed=True), None
+        return state.configuration
 
     def render(request: Request, c: Configuration, name: str, status_code: int = 200, **context: Any) -> Response:
         by = {"band": c.band, "token": c.token, "drawn_under": c.identity, "file_changed": c.file_changed}
@@ -604,13 +608,13 @@ def create_app(
         return any(child is not None and child.running for child in (launcher.current, launcher.update))
 
     @app.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request, did: str = "", again: bool = False) -> Response:
-        """``again`` is the way back from the review: what was typed still stands in the fields."""
-        c = in_force()
-        review = state.review if again else None
-        typed = review.typed if review is not None else {}
-        out = [change.name for change in review.changes if change.after is None] if review is not None else []
-        return render(request, c, "settings.html", did=did, **settings_context(c, typed=typed, out=out))
+    def settings_page(request: Request, did: str = "", again: str = "") -> Response:
+        """``again`` is the way back from the review of that identity: what was typed still stands in the fields."""
+        c, review = in_force(), state.review
+        if not again or review is None or review.identity != again:
+            return render(request, c, "settings.html", did=did, **settings_context(c, NOT_KEPT if again else ""))
+        out = [change.name for change in review.changes if change.after is None]
+        return render(request, c, "settings.html", **settings_context(c, typed=review.typed, out=out))
 
     @app.post("/settings/review", response_class=HTMLResponse)
     def review_action(request: Request, sent: Annotated[list[tuple[str, str]], Depends(form_fields)]) -> Response:
@@ -628,16 +632,17 @@ def create_app(
             if c.file_changed:
                 return refuse(409, CHANGED_BY_HAND)
             try:
-                state.review = env_edit.review(c, env_edit.asked_for(c, fields, out))
+                review = state.review = env_edit.review(c, env_edit.asked_for(c, fields, out))
             except (env_edit.NotAChange, EnvFileError, SettingsError) as exc:
                 return refuse(400, f"Not taken: {exc}")
-            return RedirectResponse("/settings/review", status_code=303)
+            return RedirectResponse(f"/settings/review?of={review.identity}", status_code=303)
 
     @app.get("/settings/review", response_class=HTMLResponse)
-    def review_page(request: Request) -> Response:
+    def review_page(request: Request, of: str = "") -> Response:
+        """The review of that identity and no other: another tab can have made a newer one since."""
         c, review = in_force(), state.review
-        if review is None or c.file_changed:
-            return RedirectResponse("/settings", status_code=303)
+        if review is None or review.identity != of:
+            return render(request, c, "settings.html", status_code=409, **settings_context(c, NOT_KEPT))
         return render(request, c, "review.html", nav="settings", review=review, env_file=c.file)
 
     @app.post("/settings/save", response_class=HTMLResponse)
@@ -653,7 +658,7 @@ def create_app(
             require_token(request, c, form_token)
             review = state.review
             if c.file is None or c.file_changed or review is None or review.identity != review_id:
-                why = CHANGED_BY_HAND if c.file_changed else "Not saved: that review is no longer kept. Make it again."
+                why = CHANGED_BY_HAND if c.file_changed else f"Not saved. {NOT_KEPT}"
                 return render(request, c, "settings.html", status_code=409, **settings_context(c, why))
 
             def refuse(status: int, why: str) -> Response:
@@ -667,9 +672,11 @@ def create_app(
             assert review.after.file is not None
             try:
                 writes.env_file(c.file.path, review.after.file.text.text, over=review.over)
-            except writes.EnvFileMoved:  # in the moment since it was looked at
-                c = in_force()
+            except writes.EnvFileMoved:  # in the moment since it was looked at, by an editor or another console
+                c = noticed()
                 return render(request, c, "settings.html", status_code=409, **settings_context(c, CHANGED_BY_HAND))
+            except TimeoutError:
+                return refuse(409, "another console is saving to the file. Try again.")
             except OSError as exc:
                 return refuse(409, f"{c.file.path} was not written: {exc.strerror or type(exc).__name__}.")
             state.configuration, state.review = review.after, None
@@ -694,6 +701,7 @@ def create_app(
             try:
                 state.configuration, state.review = load(c.outside, c.file.path), None
             except (EnvFileError, SettingsError) as exc:
+                c = noticed()
                 return refuse(str(exc))
             return RedirectResponse("/settings?did=reload", status_code=303)
 

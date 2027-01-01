@@ -107,9 +107,10 @@ one cash-ledger row; the NSE data page brings NSE's files and the
 backtest's store up to date, as `nse_history update` does in the shell. The
 Settings page edits `.env`: the first press shows what would change, the
 second writes it, and it is in force at once, for the console and for what it
-starts. A change that makes booking runs live asks for the word `LIVE`. The
-credentials and the account's own files are changed by hand, and after any
-change by hand nothing starts until the file is read again from the console.
+starts. A change after which a run sends real orders, and did not before, asks
+for the word `LIVE`. The credentials and the settings that name the account's
+files are changed by hand, in `.env`, and after any change by hand nothing
+starts until the file is read again from the console.
 Those, and starting a run, are all the console does. The trades ledger is
 read-only everywhere.
 
