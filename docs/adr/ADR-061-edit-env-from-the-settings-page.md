@@ -1,6 +1,6 @@
 # ADR-061: Edit `.env` from the Settings page
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade

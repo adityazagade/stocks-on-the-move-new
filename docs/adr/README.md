@@ -11,7 +11,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-004](ADR-004-track-account-ledgers-in-git.md) | Track the account ledgers in git | Superseded | 2026-09-12 |
 | [ADR-005](ADR-005-kite-session-cache-and-local-redirect-capture.md) | Cache the Kite session and capture the login redirect locally | Implemented | 2026-09-12 |
 | [ADR-006](ADR-006-per-run-artifacts.md) | Write per-run artifacts to runs/, outside version control | Implemented | 2026-09-12 |
-| [ADR-007](ADR-007-typed-settings-object.md) | Replace module-level os.getenv calls with a typed settings object | Implemented | 2026-09-12 |
+| [ADR-007](ADR-007-typed-settings-object.md) | Replace module-level os.getenv calls with a typed settings object | Superseded | 2026-09-12 |
 | [ADR-008](ADR-008-broker-protocol-and-dependency-injection.md) | A Broker protocol, a Kite adapter, and injected dependencies | Implemented | 2026-09-12 |
 | [ADR-009](ADR-009-golden-file-regression-test.md) | A golden-file regression test on a frozen candle cache | Implemented | 2026-09-12 |
 | [ADR-010](ADR-010-type-checking-with-ty.md) | Static type checking with ty | Implemented | 2026-09-12 |
@@ -35,8 +35,8 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-028](ADR-028-rank-by-the-regression-slope.md) | Rank by the book's regression slope, on backtest evidence | Rejected | 2026-09-12 |
 | [ADR-029](ADR-029-keep-the-account-state-in-runs-outside-git.md) | Keep the account state at the root of `runs/`, outside git | Implemented | 2026-09-13 |
 | [ADR-030](ADR-030-two-strategies-clenow-and-adm-for-stocks.md) | Two strategies, Clenow's and an ADM adapted to stocks, and no hybrid | Proposed | 2026-09-13 |
-| [ADR-031](ADR-031-a-local-operator-console-over-runs.md) | A local operator console over `runs/` | Implemented | 2026-09-14 |
-| [ADR-032](ADR-032-an-mprocs-cockpit-over-the-console-and-the-command.md) | An mprocs cockpit over the console and the command | Implemented | 2026-09-14 |
+| [ADR-031](ADR-031-a-local-operator-console-over-runs.md) | A local operator console over `runs/` | Superseded | 2026-09-14 |
+| [ADR-032](ADR-032-an-mprocs-cockpit-over-the-console-and-the-command.md) | An mprocs cockpit over the console and the command | Superseded | 2026-09-14 |
 | [ADR-033](ADR-033-rank-the-whole-universe-and-qualify-for-entry.md) | Rank the whole universe and qualify names for entry | Implemented | 2026-09-14 |
 | [ADR-034](ADR-034-tradability-at-entry.md) | Tradability at entry: the price band, the BZ series, and the limit price | Implemented | 2026-09-14 |
 | [ADR-035](ADR-035-check-the-egress-address-before-a-live-run.md) | Check the egress address before a live run | Implemented | 2026-12-20 |
@@ -63,8 +63,8 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-056](ADR-056-idle-cash-in-a-liquid-fund.md) | Idle cash in a liquid fund | Implemented | 2026-12-31 |
 | [ADR-057](ADR-057-market-orders-with-the-brokers-protection.md) | Market orders with the broker's protection | Implemented | 2026-12-31 |
 | [ADR-058](ADR-058-after-market-orders-for-a-run-before-the-open.md) | After Market Orders for a run before the open | Rejected | 2027-01-01 |
-| [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md) | Bring the NSE files up to date from the console | Proposed | 2027-01-01 |
-| [ADR-061](ADR-061-edit-env-from-the-settings-page.md) | Edit `.env` from the Settings page | Proposed | 2027-01-01 |
+| [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md) | Bring the NSE files up to date from the console | Accepted | 2027-01-01 |
+| [ADR-061](ADR-061-edit-env-from-the-settings-page.md) | Edit `.env` from the Settings page | Accepted | 2027-01-01 |
 | [ADR-062](ADR-062-the-consoles-pages-redrawn.md) | The console's pages, redrawn | Accepted | 2027-01-01 |
 
 ## Writing a new ADR

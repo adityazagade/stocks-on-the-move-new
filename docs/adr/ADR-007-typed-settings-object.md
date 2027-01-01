@@ -1,8 +1,8 @@
 # ADR-007: Replace module-level os.getenv calls with a typed settings object
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-061](ADR-061-edit-env-from-the-settings-page.md)
 - **Date**: 2026-09-12
-- **Last Updated**: 2026-09-12
+- **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
 
 ## Context

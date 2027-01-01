@@ -1,8 +1,8 @@
 # ADR-031: A local operator console over `runs/`
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md)
 - **Date**: 2026-09-14
-- **Last Updated**: 2026-09-14
+- **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
 
 ## Context

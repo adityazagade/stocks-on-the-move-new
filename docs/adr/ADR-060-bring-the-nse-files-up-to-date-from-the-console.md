@@ -1,6 +1,6 @@
 # ADR-060: Bring the NSE files up to date from the console
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade

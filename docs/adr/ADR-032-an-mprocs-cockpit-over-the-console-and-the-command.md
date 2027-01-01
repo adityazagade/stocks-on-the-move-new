@@ -1,8 +1,8 @@
 # ADR-032: An mprocs cockpit over the console and the command
 
-- **Status**: Implemented
+- **Status**: Superseded by [ADR-061](ADR-061-edit-env-from-the-settings-page.md)
 - **Date**: 2026-09-14
-- **Last Updated**: 2026-09-14
+- **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
 
 ## Context
