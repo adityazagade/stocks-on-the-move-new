@@ -283,3 +283,10 @@ where they describe the page or the start of the console.
 - ADR-005 (credentials), ADR-007 (settings, uv as the loader), ADR-031 and
   ADR-060 (the console), ADR-032 (the cockpit), ADR-042 (`write_atomically`)
 - uv, environment files: https://docs.astral.sh/uv/concepts/configuration-files/#env
+
+## Implementation Status
+
+Accepted on 2027-01-01 by the reviewer on the owner's behalf, superseded by
+ADR-063 on the same day before it was finished, and built as that ADR carries
+it forward. What was built, and the readings of this Decision that the code
+goes by, are in ADR-063's Implementation Status.

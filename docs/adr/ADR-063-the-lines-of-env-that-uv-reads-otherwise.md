@@ -1,6 +1,6 @@
 # ADR-063: The lines of `.env` that uv reads otherwise
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
@@ -148,3 +148,41 @@ named above.
 
 - ADR-061 (the console and `.env`), ADR-007 (uv as the loader of a run)
 - The line reader that uv uses: https://docs.rs/crate/dotenvy/latest/source/src/iter.rs
+
+## Implementation Status
+
+Accepted on 2027-01-01. The owner asked for it to be done "with codex as
+reviewer", and the reviewer, after two rounds: "I accept ADR-063 at `eee6642`
+on the owner's behalf."
+
+**Implemented on 2027-01-01**, with what it carries forward of ADR-061: the
+reader and the writer in `4fa8638`, the one configuration and `--env-file` in
+`548200e`, the page, the review, the save and the three refusals in `241f088`,
+the reviewer's corrections in `21c4657`, `df4adc0` and
+`d39f061`. The reviewer, there: "ADR-063 may be marked Implemented on the
+owner's behalf."
+
+Readings the code goes by, each agreed with the reviewer:
+
+- `LIVE` is asked for wherever a run would send real orders and did not
+  before, or would rotate for real and only sold: for a run from the console
+  and for one from the shell, and by what the console goes by and by the file
+  alone. So it is asked for too where the kill switch stays and its sales
+  become real, where `PLAN_ONLY=1` is taken out, and where a console under a
+  paper layer makes the `.env` live that the live command reads.
+- A change that was seen stands until a Reload that succeeds, or a restart,
+  also where the file is the old one again.
+- Two consoles over one `.env` take a lock in turn, on an empty file beside
+  the one the path leads to. An editor takes none: what it saves before the
+  last look is not written over, and between that look and the rename nothing
+  keeps it from being so.
+- A home directory that begins with `~` is refused.
+
+Step 4 of ADR-061's plan was made in a browser on a scratch `.env` and a
+scratch `RUNS_DIR`: paper to live and back, a value that is refused, a change
+by hand, an old tab, a broken line. After each of three saves the settings of
+the console were those of `uv run --env-file` on the same file, `settings
+--check` ended with 0, and uv gave no warning.
+
+**Left to the owner**: to start the console with the new command, and the
+first save to their own `.env`.

@@ -66,7 +66,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-060](ADR-060-bring-the-nse-files-up-to-date-from-the-console.md) | Bring the NSE files up to date from the console | Implemented | 2027-01-01 |
 | [ADR-061](ADR-061-edit-env-from-the-settings-page.md) | Edit `.env` from the Settings page | Superseded | 2027-01-01 |
 | [ADR-062](ADR-062-the-consoles-pages-redrawn.md) | The console's pages, redrawn | Implemented | 2027-01-01 |
-| [ADR-063](ADR-063-the-lines-of-env-that-uv-reads-otherwise.md) | The lines of `.env` that uv reads otherwise | Accepted | 2027-01-01 |
+| [ADR-063](ADR-063-the-lines-of-env-that-uv-reads-otherwise.md) | The lines of `.env` that uv reads otherwise | Implemented | 2027-01-01 |
 
 ## Writing a new ADR
 
