@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Context, Decimal
 from pathlib import Path
 from typing import Any
@@ -28,12 +29,12 @@ TEXT_COLUMNS = frozenset(
 # What a backtest's page opens with (ADR-062). A ratio, a count and a turnover are not fractions of something.
 PERCENT_FIELDS = frozenset({"cagr", "annual_volatility", "max_drawdown", "max_drawdown_daily", "avg_exposure"})
 HEADLINE_FIELDS: tuple[tuple[str, str], ...] = (
-    ("cagr", "Return a year"),
-    ("annual_volatility", "Volatility a year"),
+    ("cagr", "Annualised return"),
+    ("annual_volatility", "Annualised volatility"),
     ("return_over_volatility", "Return over volatility"),
-    ("max_drawdown_daily", "Largest fall, by daily closes"),  # ADR-038: weekly marks can miss most of a fall
-    ("max_drawdown", "Largest fall, by weekly marks"),
-    ("avg_exposure", "Invested, on average"),
+    ("max_drawdown_daily", "Maximum drawdown, daily closes"),  # ADR-038: weekly marks can miss most of a fall
+    ("max_drawdown", "Maximum drawdown, weekly marks"),
+    ("avg_exposure", "Average exposure"),
     ("trades", "Trades"),
 )
 
@@ -73,6 +74,29 @@ def clock(stamp: str) -> str:
     """``2026-12-31T09:02:31+05:30`` as ``2026-12-31 09:02``; a text of another shape as it is."""
     found = re.fullmatch(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d.*)?", stamp)
     return f"{found[1]} {found[2]}" if found else stamp
+
+
+def day_of(stamp: str) -> str:
+    """``2026-12-31T09:02:31+05:30`` as ``Thu 31 Dec``; a text of another shape as it is."""
+    try:
+        return f"{datetime.fromisoformat(stamp):%a %-d %b}"
+    except ValueError:
+        return stamp
+
+
+def time_of(stamp: str) -> str:
+    """The same as ``09:02``, and as nothing where it is of another shape."""
+    found = re.fullmatch(r"\d{4}-\d\d-\d\dT(\d\d:\d\d)(:\d\d.*)?", stamp)
+    return found[1] if found else ""
+
+
+def message_of(line: str) -> str:
+    """What a line of a run says, without the time and the level; any other line as it is.
+
+    The log in its directory names the place in the code as well, and its output does not.
+    """
+    found = re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+[A-Z]+\s+(?:\S+ \S+:\d+ )?(.*)", line)
+    return found[1] if found else line
 
 
 def short_path(path: object) -> str:

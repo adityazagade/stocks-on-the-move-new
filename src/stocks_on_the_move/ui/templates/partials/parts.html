@@ -6,7 +6,7 @@
 {% macro path(text) %}<code class="path" title="{{ text }}">{{ text | short_path }}</code>{% endmacro %}
 
 {# A cell: the number as it is shown, the file's own text in the title where the two differ. #}
-{% macro td(cell) %}<td{% if cell.numeric %} class="num{% if cell.pad %} pad-{{ cell.pad }}{% endif %}{% if cell.pointless %} pointless{% endif %}"{% elif cell.raw == 'false' %} class="no"{% endif %}{% if cell.changed %} title="{{ cell.raw }}"{% endif %}>{{ cell.shown }}</td>{% endmacro %}
+{% macro td(cell, key=false) %}<td{% if cell.numeric %} class="num{% if cell.pad %} pad-{{ cell.pad }}{% endif %}{% if cell.pointless %} pointless{% endif %}"{% elif key %} class="key"{% elif cell.raw == 'false' %} class="no"{% endif %}{% if cell.changed %} title="{{ cell.raw }}"{% endif %}>{{ cell.shown }}</td>{% endmacro %}
 
 {# An amount with its thousands separated, the file's own text in the title. #}
 {% macro amount(value) %}<span{% if value is number %} title="{{ value }}"{% endif %}>{{ value | money }}</span>{% endmacro %}
@@ -26,8 +26,45 @@
 
 {% macro check(ok, title) %}<li class="{{ 'ok' if ok else 'look' }}">{{ icon('ok' if ok else 'look') }}<div><strong>{{ title }}</strong> {{ caller() }}</div></li>{% endmacro %}
 
-{# A line of a log, marked where it warns. #}
-{% macro log_line(line) %}{% if ' WARNING ' in line or ' ERROR ' in line or ' CRITICAL ' in line %}<span class="warn">{{ line }}</span>{% else %}{{ line }}{% endif %}{% endmacro %}
+{# A line of a log, marked where it warns. Each is an element of its own, so that lines can be looked through. #}
+{% macro log_line(line) %}<span{% if ' WARNING ' in line or ' ERROR ' in line or ' CRITICAL ' in line %} class="warn"{% endif %}>{{ line }}
+</span>{% endmacro %}
+
+{# The pipeline's steps, with those that left something on the disk. #}
+{% macro rail(run) %}<ol class="rail" aria-label="Recorded steps: a step is filled once the run has left its file or its figure">
+{% for label, done in run.rail() %}<li class="{{ 'done' if done else 'todo' }}"><span class="n">{{ loop.index }}</span><span>{{ label }}<span class="unseen">{{ ': recorded' if done else ': nothing yet' }}</span></span></li>
+{% endfor %}</ol>{% endmacro %}
+
+{# What a run found (ADR-064), the worst first. ``run`` is linked where the page is not its own. #}
+{% macro findings(found, run) %}{% if found %}<ul class="findings">
+{% for f in found %}<li class="{{ f.level }}">{{ icon('stop' if f.level == 'bad' else 'look') }}<div><strong>{{ f.title }}</strong><p>{{ f.text }}</p>
+{% if f.orders %}<ul class="rows">{% for o in f.orders %}<li><b>{{ o.side }} {{ o.symbol }}</b> {{ o.filled_qty or '?' }} of {{ o.requested_qty }} filled · {{ o.status or 'no status' }}{% if o.order_id %} · order <code>{{ o.order_id }}</code>{% endif %}{% if o.status_message %} · {{ o.status_message }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if f.tab %}<a href="/runs/{{ run.id }}/{{ f.tab }}">{{ 'Read the log' if f.tab == 'log' else 'Open ' ~ f.tab }}</a>{% endif %}</div></li>
+{% endfor %}</ul>{% endif %}{% endmacro %}
+
+{% macro checks_strip(checks) %}<dl class="strip">{% for c in checks %}<div class="{{ c.state }}"><dt>{{ c.name }}</dt><dd>{{ icon('ok' if c.state == 'ok' else 'look' if c.state == 'look' else 'none') }}{{ c.said }}</dd></div>{% endfor %}</dl>{% endmacro %}
+
+{# The same card for one group of a run's orders: rows of orders.csv, with a picked set of its columns. #}
+{% macro order_group(group, id) %}<section class="card flush group-{{ group.title | lower | replace(' ', '-') }}">
+<h3>{{ group.title }} <span class="tally">{{ group.table.rows | length }}</span></h3>
+<div class="table-wrap" id="{{ id }}" tabindex="0" role="region" aria-label="{{ group.title }}"><table class="data">
+<thead><tr>{% for c in columns_of(group.table) %}<th class="{{ ('num ' if c.numeric) ~ ('key' if c.name == 'symbol') }}">{{ c.name }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row, cells in cells_of(group.table) %}<tr>{% for cell in cells %}{{ td(cell, key=group.table.columns[loop.index0] == 'symbol') }}{% endfor %}</tr>
+{% endfor %}</tbody></table></div>
+</section>{% endmacro %}
+
+{# What a run would do or did, as its first page and Today show it. #}
+{% macro order_view(run, orders, real, id) %}
+<p class="basis">{% if run.mode == 'plan' %}<strong>Plan only.</strong> No order was sent.{% if orders.groups %} The plan reckons that each order fills in full, at <code>average_price</code>.{% endif %}
+{%- elif real is none %}<strong>{{ run.mode }}</strong>: whether its orders went to Kite is not on record.
+{%- elif real %}<strong>Real orders.</strong> What Kite answered, as the run wrote it down.
+{%- else %}<strong>Simulated.</strong> No order went to Kite, and the fills are the run's own.{% endif %}
+{% if orders.pending %} <strong>{{ orders.pending }} still on the way.</strong>{% endif %}</p>
+{% if orders.groups %}{% set filled = orders.groups | selectattr('table.rows') | list %}
+{% for g in orders.groups if not g.table.rows %}<p class="without"><strong>{{ g.title }}:</strong> none.</p>{% endfor %}
+<div class="{{ 'split' if filled | length > 1 else 'one' }} orders">{% for g in filled %}{{ order_group(g, id ~ '-' ~ loop.index) }}{% endfor %}</div>
+{% else %}<p class="nothing">{{ orders.nothing }}</p>{% endif %}
+{% endmacro %}
 
 {# A file by its name, with where it is in the title. #}
 {% macro file(path) %}<code class="path" title="{{ path }}">{{ (path | string).split('/') | last }}</code>{% endmacro %}

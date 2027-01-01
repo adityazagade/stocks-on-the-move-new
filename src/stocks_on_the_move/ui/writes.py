@@ -10,20 +10,21 @@ named here, and the test checks that too.
 from __future__ import annotations
 
 import csv
-import math
 import os
+import re
 import shutil
 import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from stocks_on_the_move.files import locked, read_regular, write_atomically
 from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.ui.configuration import digest_of
-from stocks_on_the_move.ui.runs import RunInfo, newest_booking_run
+from stocks_on_the_move.ui.runs import RunInfo, newest_booking_run, read_csv
 
 RUN_GOING = "a booking run is going; it rewrites the next portfolio when it finishes"
 
@@ -98,13 +99,15 @@ class Promotion:
     allowed: bool
     reason: str
     kind: Literal["due", "done", "not_yet", "refused"]  # refused: something is to be looked at first
+    going: str = ""  # the booking run that holds it back, by its identity
 
 
 def promotion_check(current_path: Path, next_path: Path, runs: Iterable[RunInfo]) -> Promotion:
     """The copy is offered only for the file the newest completed booking run wrote, with no booking run going."""
     runs = list(runs)
-    if any(r.books and r.display_status == "running" for r in runs):
-        return Promotion(False, RUN_GOING, "not_yet")
+    going = next((r.id for r in runs if r.books and r.display_status == "running"), "")
+    if going:
+        return Promotion(False, RUN_GOING, "not_yet", going)
     newest = newest_booking_run(runs)
     if newest is None:
         return Promotion(False, "no completed booking run yet", "not_yet")
@@ -133,18 +136,40 @@ def promote(current_path: Path, next_path: Path) -> None:
     shutil.copyfile(next_path, current_path)
 
 
-def record_cashflow(path: Path, day: date, amount: str, note: str) -> float:
-    """Append one deposit (+) or withdrawal (-) row through the ledger module; the amount as typed, validated here."""
-    try:
-        value = float(amount.replace(",", "").strip())
-    except ValueError:
-        raise ValueError(f"amount {amount!r} is not a number") from None
-    if not math.isfinite(value) or value == 0:
-        raise ValueError("amount must be a non-zero number: positive for a deposit, negative for a withdrawal")
+# Plain, or with commas as they are put in India (12,34,567) or in the west (1,234,567), and at most two decimals
+AMOUNT = re.compile(r"[+-]?(?:\d+|\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", re.ASCII)
+
+
+class LedgerMoved(RuntimeError):
+    """The cash ledger has not the rows that the form was drawn over."""
+
+
+def amount_of(text: str) -> float:
+    """The amount that was typed, or a refusal: one that is read as another is worse than none (ADR-064)."""
+    typed = text.strip()
+    if not AMOUNT.fullmatch(typed):
+        raise ValueError(f"{typed or 'nothing'!r} is no amount. Write it like 25000, 1,25,000.50 or -1500")
+    exact = Decimal(typed.replace(",", ""))
+    if exact == 0:
+        raise ValueError("the amount is nought: a deposit is above it, a withdrawal below")
+    if Decimal(f"{float(exact):.2f}") != exact:  # what the ledger's writer would put down
+        raise ValueError(f"{typed} is too large to be recorded to the paise")
+    return float(exact)
+
+
+def record_cashflow(path: Path, day: date, amount: str, note: str, *, over: int) -> int:
+    """Append one deposit (+) or withdrawal (-) row through the ledger module; its number in the ledger, from 1.
+
+    ``over`` is how many rows the form was drawn over. The caller holds the
+    lock of the console's acts, so the same form sent twice appends one row.
+    """
+    value = amount_of(amount)
     if not note.strip():
-        raise ValueError("a note is required; it is the row's only explanation")
+        raise ValueError("a note is required: it is all that explains the row")
+    if len(read_csv(path).rows) != over:
+        raise LedgerMoved
     append_cashflow(str(path), day, value, note.strip())
-    return value
+    return over + 1
 
 
 class EnvFileMoved(RuntimeError):

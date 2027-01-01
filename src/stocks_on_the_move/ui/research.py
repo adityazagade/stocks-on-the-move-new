@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from stocks_on_the_move.ui.runs import Table, aligned_chart, read_csv
+from stocks_on_the_move.ui.runs import Table, aligned_chart, epoch_seconds, read_csv
 
 BACKTEST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 # How a summary says it was made (ADR-038), and what one written before that ADR, which says none of it, is read as.
@@ -162,9 +162,44 @@ def params(bt: Backtest) -> str:
     return path.read_text() if path.is_file() else ""
 
 
-def regime_ribbon(bt: Backtest) -> list[tuple[str, bool]]:
-    """One (date, bull) per run date of the replay, from ``weekly.csv``."""
-    return [(row.get("date", ""), row.get("bull", "") == "true") for row in weekly(bt).rows]
+WEEK = 7 * 86400  # seconds: how far the last week of a ribbon goes, where the chart goes on
+
+
+@dataclass(frozen=True)
+class Week:
+    day: str
+    bull: bool
+    at: float  # where on the chart's days it begins and how much of them it takes, in per cent of their width
+    wide: float
+
+
+@dataclass(frozen=True)
+class Ribbon:
+    marks: tuple[Week, ...] = ()
+
+    @property
+    def first(self) -> str:
+        return self.marks[0].day
+
+    @property
+    def last(self) -> str:
+        return self.marks[-1].day
+
+
+def regime_ribbon(bts: list[Backtest]) -> Ribbon:
+    """The first backtest's weeks, from ``weekly.csv``, each where its days stand on the chart of them all (ADR-062)."""
+    drawn = [epoch_seconds(day) for bt in bts for day in equity_curve(bt)]
+    weeks = [(row.get("date", ""), row.get("bull", "") == "true") for row in weekly(bts[0]).rows] if bts else []
+    if not weeks or not drawn or min(drawn) == max(drawn):
+        return Ribbon()
+    begin, span = min(drawn), max(drawn) - min(drawn)
+    starts = [epoch_seconds(day) - begin for day, _ in weeks]
+    ends = [*starts[1:], starts[-1] + WEEK]
+    marks = []
+    for (day, bull), start, end in zip(weeks, starts, ends, strict=True):
+        at, until = (min(max(moment / span * 100, 0.0), 100.0) for moment in (start, end))
+        marks.append(Week(day, bull, round(at, 4), round(until - at, 4)))
+    return Ribbon(tuple(marks))
 
 
 def made_how(bt: Backtest) -> dict[str, Any]:

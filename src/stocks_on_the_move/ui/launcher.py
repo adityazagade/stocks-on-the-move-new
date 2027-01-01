@@ -12,6 +12,7 @@ update back is the route's to say.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import threading
@@ -28,6 +29,9 @@ DEFAULT_COMMAND: tuple[str, ...] = (sys.executable, "-m", "stocks_on_the_move")
 UPDATE_COMMAND: tuple[str, ...] = (sys.executable, "-m", "stocks_on_the_move.nse_history", "update")
 KEEP_LINES = 400  # of the child's output, the last this many are shown
 LAST_WORDS = 2.0  # seconds to wait for what an ended child said last
+# What a run says once it has a directory (ADR-006). It is written as RUNS_DIR is, so by default from where the command
+# was started; a child is started where the console was.
+NAMES_ITS_RUN = re.compile(r"Run artifacts → (?P<path>.+)$")
 
 
 class LauncherBusy(RuntimeError):
@@ -44,6 +48,7 @@ class Seen:
     started: datetime
     lines: tuple[str, ...]
     returncode: int | None
+    run_path: Path | None = None  # the directory of the run it made, where it said so
 
     @property
     def running(self) -> bool:
@@ -59,6 +64,7 @@ class Child:
     process: subprocess.Popen[str] = field(repr=False)
     lines: deque[str] = field(default_factory=lambda: deque(maxlen=KEEP_LINES))
     pump: threading.Thread | None = field(default=None, repr=False)
+    run_path: Path | None = None  # kept as the line comes by: later lines push it out of ``lines`` (ADR-064)
 
     @property
     def returncode(self) -> int | None:
@@ -78,7 +84,7 @@ class Child:
         if code is not None and pump is not None:
             pump.join(LAST_WORDS)
             self.pump = None
-        return Seen(self.mode, self.label, self.runs_dir, self.started, tuple(self.lines), code)
+        return Seen(self.mode, self.label, self.runs_dir, self.started, tuple(self.lines), code, self.run_path)
 
     def wait(self, timeout: float | None = None) -> int:
         """Block until the child exits and its output is fully copied; the exit code."""
@@ -154,4 +160,6 @@ def _pump(child: Child) -> None:
     with child.process.stdout as out:
         for line in out:
             child.lines.append(line.rstrip("\n"))
+            if child.run_path is None and (named := NAMES_ITS_RUN.search(line.rstrip())):
+                child.run_path = Path(named["path"])
     child.process.wait()

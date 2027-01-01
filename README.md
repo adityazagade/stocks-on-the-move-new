@@ -78,7 +78,7 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 
 ## The console
 
-`stocks-on-the-move-ui` (ADR-060, ADR-061, ADR-062) serves a view of `runs/` on
+`stocks-on-the-move-ui` (ADR-060 to ADR-064) serves a view of `runs/` on
 `http://127.0.0.1:8766/`: every run with its twelve-step rail and its
 tables, the account as the newest booking run left it with the two ledgers
 and an equity curve, the backtests side by side, what is in hand of NSE's
@@ -95,14 +95,20 @@ imports nothing from the strategy: a figure on a page is the figure in the
 file. A table shows a number with at most four decimals; point at it, or
 turn on "as in the file" above the table, for the file's own text. The band
 across the top says whether a booking run from this environment would be
-paper or live, and where `RUNS_DIR` points. The Today page says where the
-week's three steps stand (plan, book, promote), shows the weekday guard, the
-Kite session and the account, and starts a plan or a booking run as a child
-of the console, the same command with `PLAN_ONLY` set and nothing else; a
-live environment asks for the word `LIVE` first, and the run's log streams
-onto its page as it goes. The
-Promote page shows current against next beside the run's order verdicts
-and copies the file; the Account page records a deposit or withdrawal as
+paper or live, and where `RUNS_DIR` points.
+
+The Today page opens with the week's three steps (the latest plan, the latest
+booking run, the promote), and shows what the newest plan would sell and buy
+and what it found: an address that Kite does not have, a difference between
+the ledger and Kite, an order without a verdict. It starts a plan or a booking
+run as a child of the console, the same command with `PLAN_ONLY` set and
+nothing else; a live environment asks for the word `LIVE` first, and on
+another day than the trading weekday the booking button is off. While a run
+goes, the page opens with its steps, what it said last and, when Kite waits
+for one, a button to the login. A run's own page opens with the same findings
+and with its orders. The Promote page says whether the portfolio comes from a
+live or a paper run, shows current against next beside that run's order
+verdicts, and copies the file; the Account page records a deposit or withdrawal as
 one cash-ledger row; the NSE data page brings NSE's files and the
 backtest's store up to date, as `nse_history update` does in the shell. The
 Settings page edits `.env`: the first press shows what would change, the

@@ -1,15 +1,16 @@
 {% import "partials/parts.html" as ui %}
 {# The update's button, or why there is none now, and the output of the last one. #}
 <div id="update" {% if update and update.running %}hx-get="/data/update" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-{% if refused_now %}<p class="quiet">{{ refused_now }}</p>
+{% if refused_now %}<p class="note"><strong>Not now.</strong> {{ refused_now }}{% if held_back_by %} <a href="/runs/{{ held_back_by }}">Open the run</a>{% endif %}</p>
 {% else %}<form method="post" action="/data/update">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
-  <button type="submit" class="btn primary">Bring up to date</button>
+  <button type="submit" class="btn primary"{% if file_changed %} disabled{% endif %}>Bring up to date</button>
 </form>{% endif %}
 {% if update %}
 <p class="child">Update started {{ update.started.strftime('%H:%M:%S') }} IST
   {% if update.running %}<span class="badge status-running">running</span>{% elif update.returncode == 0 %}<span class="badge status-completed">exited 0</span>{% else %}<span class="badge status-failed">exited {{ update.returncode }}</span>{% endif %}</p>
-<pre class="log child" data-follow>{% for line in update.lines %}{{ ui.log_line(line) }}
-{% endfor %}</pre>
+{% if not update.running %}<p>{% if update.returncode == 0 %}The files were asked for and the store was built: the days above are the new ones.{% else %}It stopped before its end. The store is as it was, and the last lines say why.{% endif %}</p>{% endif %}
+<pre class="log child" id="update-log" tabindex="0" data-follow>{% for line in update.lines %}{{ ui.log_line(line) }}{% endfor %}</pre>
+<button type="button" class="btn small" id="update-to-end" data-to-end="update-log" hidden>Jump to the end</button>
 {% endif %}
 </div>

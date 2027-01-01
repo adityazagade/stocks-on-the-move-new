@@ -397,11 +397,11 @@ def test_the_summary_says_whether_the_rebalance_was_performed(client, runs_tree,
 
 def test_an_abandoned_run_is_named_and_its_rail_stops_where_the_files_do(client):
     html = client.get(f"/runs/{ABANDONED}").text
-    assert "Abandoned" in html and "status-abandoned" in html
+    assert "No recent activity" in html and "status-abandoned" in html
     assert html.count('<li class="done">') == 3  # universe size, regime and the ranking are the only evidence
     assert "BEAR" in html
     still_running = client.get("/runs/2026-09-14/113000-paper").text
-    assert "status-running" in still_running and "Abandoned" not in still_running
+    assert "status-running" in still_running and "No recent activity" not in still_running
 
 
 def test_a_table_shows_the_file_cell_for_cell_and_marks_the_held_names(client):
@@ -539,14 +539,14 @@ def test_a_backtest_opens_with_its_fractions_in_per_cent_and_its_ratio_as_a_rati
     summary = {"cagr": 0.1844, "return_over_volatility": 0.98761, "max_drawdown": -0.2, "trades": 300, "turnover": 4.2}
     shown = {h.label: (h.shown, h.raw) for h in display.headlines(summary)}
     assert shown == {
-        "Return a year": ("18.4%", "0.1844"),
+        "Annualised return": ("18.4%", "0.1844"),
         "Return over volatility": ("0.9876", "0.98761"),
-        "Largest fall, by weekly marks": ("-20.0%", "-0.2"),
+        "Maximum drawdown, weekly marks": ("-20.0%", "-0.2"),
         "Trades": ("300", "300"),
     }
     # the fall by daily closes stands first where the summary has it: weekly marks can miss most of one (ADR-038)
     labels = [(h.label, h.shown) for h in display.headlines({"max_drawdown": -0.05, "max_drawdown_daily": -0.35})]
-    assert labels == [("Largest fall, by daily closes", "-35.0%"), ("Largest fall, by weekly marks", "-5.0%")]
+    assert labels == [("Maximum drawdown, daily closes", "-35.0%"), ("Maximum drawdown, weekly marks", "-5.0%")]
     assert [display.percent(v) for v in (0.00012, -0.0004, 0.0, 0.1844, None)] == [
         "0.01%",
         "-0.04%",
@@ -799,6 +799,7 @@ plan, allow = os.environ.get("PLAN_ONLY"), os.environ.get("ALLOW_KITE_EXECUTION"
 print("PLAN_ONLY=%s ALLOW_KITE_EXECUTION=%s" % (plan, allow))
 d = pathlib.Path(os.environ["RUNS_DIR"]) / "2026-09-14" / ("120500-" + mode)
 d.mkdir(parents=True)
+print("2026-09-14 12:05:00 INFO     stocks_on_the_move.artifacts artifacts:163 Run artifacts → %s" % d)
 meta = {"started": "2026-09-14T12:05:00+05:30", "finished": "2026-09-14T12:06:00+05:30", "status": "completed",
         "mode": mode, "equity_after": 5.0, "positions_after": {}}
 (d / "run.json").write_text(json.dumps(meta))
@@ -1121,10 +1122,10 @@ def test_today_page_shows_the_weekday_guard_the_session_and_the_newest_run(launc
     )
     (tmp_path / "kite_session.json").write_text(record.to_json())
     html = client.get("/").text
-    assert "Monday" in html and "TRADING_WEEKDAY=2 (Wednesday)" in html and "weekday guard" in html
-    assert "live for" in html and "KW1234" in html and "SECRET-TOKEN" not in html
+    assert "is Wednesday, and today is Monday." in html and "TRADING_WEEKDAY=2" in html
+    assert "good until 06:00 IST" in html and "KW1234" in html and "SECRET-TOKEN" not in html
     assert "2026-09-14/113000-paper" in html
-    assert 'value="plan"' in html and "Book: paper" in html and "Book: LIVE" not in html
+    assert 'value="plan"' in html and "Start the paper run" in html and "Start the live run" not in html
     assert 'name="_token" value="tok"' in html
 
 
@@ -1136,17 +1137,17 @@ def _steps(html: str) -> list[str]:
 def test_today_says_where_the_weeks_three_steps_stand(client, runs_tree, settled):
     html = client.get("/").text
     # the newest booking run is the aborted one; what waits to be promoted is the completed one's
-    assert _steps(html) == ["done", "open", "due"]
-    book = html.split("</span> Book</h2>")[1].split("</li>")[0]
+    assert _steps(html) == ["done", "look", "due"]
+    book = html.split("</span> Latest booking run</h2>")[1].split("</li>")[0]
     assert "/runs/2026-09-14/113000-paper" in book and "status-aborted" in book
     assert "Compare and promote" in html
-    account = html.split("<h2>The account")[1]  # as the newest *completed* one left it, and it is named
+    account = html.split('<h2 class="over">Account')[1]  # as the newest *completed* one left it, and it is named
     assert f"/runs/{NEWEST}" in account and "1,250,000.00" in account
 
     done = _meta("paper", "2026-09-14T11:45:00+05:30", "completed", equity_after=1_300_000.0, cash_after=5.0)
     _write_run(runs_tree / "2026-09-14" / "114500-paper", done)
     html = client.get("/").text
-    assert _steps(html)[1] == "done" and "1,300,000.00" in html.split("<h2>The account")[1]
+    assert _steps(html)[1] == "done" and "1,300,000.00" in html.split('<h2 class="over">Account')[1]
 
 
 def test_today_before_anything_has_run(make_settings, tmp_path):
@@ -1203,7 +1204,7 @@ def test_a_portfolio_that_does_not_read_is_named_and_stops_nothing_but_the_promo
     said = "next_portfolio.csv does not read as a portfolio"
     today = client.get("/")
     assert today.status_code == 200 and _steps(today.text)[2] == "look" and said in today.text
-    assert 'value="plan"' in today.text and "Trading weekday" in today.text  # the rest of the page is there
+    assert 'value="plan"' in today.text and "Booking day" in today.text  # the rest of the page is there
     assert client.get("/account").status_code == 200 and said in client.get("/account").text
     page = client.get("/promote")
     assert page.status_code == 200 and said in page.text and 'action="/promote"' not in page.text
@@ -1249,10 +1250,10 @@ def test_today_tells_a_promotion_that_is_done_from_one_that_cannot_be_made(clien
     assert _steps(client.get("/").text)[2] == "due"
     assert client.post("/promote", data={"_token": "tok"}, follow_redirects=False).status_code == 303
     page = client.get("/").text
-    assert _steps(page)[2] == "done" and "Promoted: the current portfolio is what" in page
+    assert _steps(page)[2] == "done" and "Done: the current portfolio is what" in page
     (settled / "next_portfolio.csv").unlink()
     page = client.get("/").text
-    assert _steps(page)[2] == "look" and "does not exist" in page and "Promoted" not in page
+    assert _steps(page)[2] == "look" and "does not exist" in page and "Done: the current" not in page
 
 
 def test_the_last_resize_beside_a_run_s_figures_is_that_run_s(client, runs_tree):
@@ -1330,7 +1331,7 @@ def test_an_ended_child_is_shown_with_what_it_said_last_and_waited_for_once(laun
 
 def test_today_page_without_a_session(launched):
     client, _ = launched()
-    assert "none cached" in client.get("/").text
+    assert "needed: the next run asks for it." in client.get("/").text
 
 
 def test_a_plan_is_started_from_the_page_and_the_run_it_made_appears(launched):
@@ -1366,7 +1367,7 @@ def test_a_post_without_the_token_or_from_another_host_starts_nothing(launched):
 def test_a_live_booking_run_needs_the_word_typed(launched):
     client, launcher = launched(allow=True)
     page = client.get("/").text
-    assert "Book: LIVE" in page and "sends orders to Kite" in page
+    assert "Start the live run" in page and "sends orders to Kite" in page
     assert _start(client, mode="book").status_code == 403 and launcher.current is None
     assert _start(client, mode="book", confirm="live").status_code == 403 and launcher.current is None
     assert _start(client, mode="book", confirm="LIVE").status_code == 303
@@ -1394,7 +1395,7 @@ def test_a_second_start_while_a_child_runs_is_refused_and_the_panel_polls(launch
         assert refused.status_code == 409 and "already going" in refused.text
         html = client.get("/").text
         assert 'hx-trigger="every 2s"' in html and "status-running" in html
-        assert "<form" not in html.split('id="launch"')[1]
+        assert "/runs/start" not in html and "One at a time" in html
         partial = client.get("/launch").text
         assert "<html" not in partial and 'id="launch"' in partial
     finally:
@@ -1415,7 +1416,11 @@ def test_the_log_stream_sends_the_lines_then_done(client):
 
 def test_the_rail_polls_while_a_run_is_running_and_rests_after(client):
     partial = client.get("/runs/2026-09-14/113000-paper/rail", params={"tab": "log"}).text
-    assert "<html" not in partial and 'hx-trigger="every 3s"' in partial and 'class="active"' in partial
+    assert (
+        "<html" not in partial
+        and 'hx-trigger="every 3s"' in partial
+        and 'class="active" aria-current="page"' in partial
+    )
     page = client.get("/runs/2026-09-14/113000-paper/log").text
     assert 'hx-get="/runs/2026-09-14/113000-paper/rail?tab=log"' in page
     assert 'data-stream="/runs/2026-09-14/113000-paper/log/stream?skip=1&amp;under=drawn"' in page
@@ -1501,7 +1506,7 @@ def test_promote_page_shows_the_diff_and_the_orders_of_the_newest_booking_run(cl
     current = _positions(GOLDEN / "portfolio_before.csv")
     following = _positions(EXPECTED / "portfolio_after.csv")
     for sym in set(current) | set(following):
-        assert f"<td>{sym}</td>" in html
+        assert f'<td class="key">{sym}</td>' in html
     closed = [s for s in current if s not in following]
     new = [s for s in following if s not in current]
     assert closed and new
@@ -1520,7 +1525,7 @@ def test_promote_copies_the_bytes_once_and_then_has_nothing_to_offer(client, set
     assert (settled / "current_portfolio.csv").read_bytes() == (settled / "next_portfolio.csv").read_bytes()
     assert _ledger_bytes(settled) == before
     html = client.get("/promote", params={"done": "true"}).text
-    assert "Promoted." in html
+    assert "Portfolio promoted." in html
     assert "nothing new to promote" in html and 'action="/promote"' not in html
     assert client.post("/promote", data={"_token": "tok"}).status_code == 409
 
@@ -1543,22 +1548,23 @@ def test_promote_is_refused_when_next_is_not_what_the_newest_run_wrote(client, s
     assert (settled / "current_portfolio.csv").read_bytes() == (GOLDEN / "portfolio_before.csv").read_bytes()
 
 
+def _cashflow(client: TestClient, **fields: str):
+    """The form as the page has it now, with what is typed in it."""
+    over = re.search(r'name="over" value="(\d+)"', client.get("/account").text)
+    assert over is not None
+    data = {"_token": "tok", "over": over[1], **fields}
+    return client.post("/account/cashflow", data=data, follow_redirects=False)
+
+
 def test_a_cashflow_row_is_appended_through_the_ledger_module(client, runs_tree):
     trades_before, cash_before = _ledger_bytes(runs_tree)
-    response = client.post(
-        "/account/cashflow",
-        data={"_token": "tok", "amount": "25,000", "note": "  September deposit ", "day": ""},
-        follow_redirects=False,
-    )
-    assert response.status_code == 303 and response.headers["location"] == "/account"
+    rows = len(_rows(runs_tree / "cash_ledger.csv"))
+    response = _cashflow(client, amount="25,000", note="  September deposit ", day="")
+    assert response.status_code == 303 and response.headers["location"] == f"/account?recorded={rows + 1}#cash"
     trades_after, cash_after = _ledger_bytes(runs_tree)
     assert trades_after == trades_before
     assert cash_after == cash_before + b"2026-09-14,25000.00,September deposit\r\n"
-    dated = client.post(
-        "/account/cashflow",
-        data={"_token": "tok", "amount": "-1500.5", "note": "withdrawal", "day": "2026-09-12"},
-        follow_redirects=False,
-    )
+    dated = _cashflow(client, amount="-1500.5", note="withdrawal", day="2026-09-12")
     assert dated.status_code == 303
     assert (runs_tree / "cash_ledger.csv").read_bytes().endswith(b"2026-09-12,-1500.50,withdrawal\r\n")
     html = _as_in_the_file(client.get("/account").text)
@@ -1567,8 +1573,7 @@ def test_a_cashflow_row_is_appended_through_the_ledger_module(client, runs_tree)
 
 @pytest.mark.parametrize("note", ["0007.3000", "1234567890123456789012345.50"])
 def test_a_note_that_looks_like_a_number_is_kept_as_it_was_typed_and_the_page_opens(client, note):
-    data = {"_token": "tok", "amount": "100", "note": note}
-    assert client.post("/account/cashflow", data=data).status_code == 200  # after the redirect
+    assert _cashflow(client, amount="100", note=note).status_code == 303
     assert f"<td>{note}</td>" in client.get("/account").text
 
 
@@ -1581,7 +1586,7 @@ def test_a_bad_cashflow_is_refused_and_writes_nothing(client, runs_tree):
         {"amount": "100", "note": "x", "day": "yesterday"},
         {"amount": "inf", "note": "x"},
     ):
-        response = client.post("/account/cashflow", data={"_token": "tok", **fields})
+        response = _cashflow(client, **fields)
         assert response.status_code == 400, fields
         assert "Not recorded" in response.text
     assert client.post("/account/cashflow", data={"amount": "100", "note": "x"}).status_code == 403

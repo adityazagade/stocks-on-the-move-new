@@ -2,9 +2,11 @@
 {% block title %}Account{% endblock %}
 {% block content %}
 <header class="page"><h1>Account</h1>
-{% if newest %}<p class="sub">as the newest completed booking run <a href="/runs/{{ newest.id }}">{{ newest.id }}</a> {{ ui.badge('mode', newest.mode) }} left it at {{ ui.stamp(newest.finished) }}</p>{% endif %}
+<p class="jumps"><a class="btn small" href="#cash">Record a deposit or a withdrawal</a></p>
 </header>
-{% if newest %}{% include "partials/account_tiles.html" %}
+{% if newest %}<h2 class="over">Snapshot {{ ui.badge('mode', newest.mode) }} <small>as the newest completed booking run <a href="/runs/{{ newest.id }}">{{ newest.id }}</a> left it at {{ ui.stamp(newest.finished) }}</small></h2>
+{% if real is false and band.booking_mode == 'live' %}<p class="note"><strong>Simulated figures.</strong> The console is live, and the newest completed booking run was on paper: no order of it went to Kite.</p>{% endif %}
+{% include "partials/account_tiles.html" %}
 {% else %}<p class="note"><strong>No completed booking run</strong> under {{ ui.path(band.runs_dir) }} yet. This page fills in after the first paper or live run.</p>{% endif %}
 
 <section class="card">
@@ -19,7 +21,8 @@
 </section>
 
 <section class="card">
-  <h2>Holdings <small>what that run left, beside {{ ui.file(files.current) }} and {{ ui.file(files.next) }}</small></h2>
+  <h2>Holdings in the three records <small>what that run left, beside {{ ui.file(files.current) }} and {{ ui.file(files.next) }}</small></h2>
+  <p class="hint">A row for every symbol in any of the three. A blank means that this record does not have it.</p>
   {% if holdings %}{% with table=holdings, empty_text='no positions', plain_id='holdings' %}{% include "partials/plain_table.html" %}{% endwith %}
   {% else %}<p class="note bad"><strong>Not shown.</strong> {{ unread }}.</p>{% endif %}
   <p class="more"><a href="/promote">Compare and promote</a></p>
@@ -27,16 +30,20 @@
 
 <section class="card" id="cash">
   <h2>Cash ledger <small>{{ ui.file(files.cash) }}</small></h2>
-  {% if error %}<p class="note bad"><strong>{{ error }}</strong></p>{% endif %}
-  <form method="post" action="/account/cashflow" class="row">
+  {% if recorded %}<div class="note good" role="status"><strong>{{ 'Withdrawal' if recorded.amount.startswith('-') else 'Deposit' }} recorded.</strong> Row {{ recorded_at }} of the ledger: {{ recorded.date }} · <b>{{ recorded.amount }}</b> · {{ recorded.note }}
+  <p>The next run counts it. The figures at the top stay as they are until a booking run has completed: they are what the last one left.</p></div>{% endif %}
+  {% if error %}<div class="note bad" role="alert" id="cash-error"><strong>Not recorded.</strong> {{ error }}
+  {% if moved and cash_ledger.rows %}{% set last = cash_ledger.rows[-1] %}<p>Its last row now, {{ cash_ledger.rows | length }} of {{ cash_ledger.rows | length }}: {{ last.date }} · <b>{{ last.amount }}</b> · {{ last.note }}. If that is this one, there is nothing more to do.</p>{% endif %}</div>{% endif %}
+  <form method="post" action="/account/cashflow#cash" class="row">
     <input type="hidden" name="{{ token_field }}" value="{{ token }}">
-    <label>Date <input type="date" name="day" value="{{ today_iso }}"></label>
-    <label>Amount <input type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="+ deposit, − withdrawal"></label>
-    <label class="grow">Note <input type="text" name="note" placeholder="what it was"></label>
-    <button type="submit" class="btn">Record the cashflow</button>
+    <input type="hidden" name="over" value="{{ cash_ledger.rows | length }}">
+    <label>Date <input type="date" name="day" value="{{ typed.day }}"></label>
+    <label>Amount <input type="text" name="amount" inputmode="text" autocomplete="off" value="{{ typed.amount }}" aria-describedby="cash-how{{ ' cash-error' if error }}"{% if error %} aria-invalid="true"{% endif %}></label>
+    <label class="grow">Note <input type="text" name="note" value="{{ typed.note }}" autocomplete="off"></label>
+    <button type="submit" class="btn"{% if file_changed %} disabled{% endif %}>Record it</button>
   </form>
-  <p class="hint">Appends one row and edits none. Cash is reconstructed from this ledger and the trades ledger on every run, so a row here changes the next run's cash.</p>
-  {% with table=cash_ledger, empty_text='no cash flows', plain_id='cash-ledger' %}{% include "partials/plain_table.html" %}{% endwith %}
+  <p class="hint" id="cash-how">A deposit is above nought, a withdrawal below: <code>25000</code>, <code>1,25,000.50</code>, <code>-1500</code>. The note is required. One row is appended and none is edited; every run reconstructs its cash from this ledger and the trades.</p>
+  {% with table=cash_ledger, empty_text='no cash flows', plain_id='cash-ledger', mark_row=(recorded_at if recorded else cash_ledger.rows | length if moved else 0) %}{% include "partials/plain_table.html" %}{% endwith %}
 </section>
 
 <section class="card">

@@ -1,5 +1,5 @@
-/* The console's own script (ADR-062): the charts, the tools above a table, and a log that grows.
-   It adds to pages that are whole without it; it reads and writes nothing of the strategy's. */
+/* The console's own script (ADR-062): the charts, the tools above a table and a log, and what keeps a reader's
+   place while a part of the page is asked for anew (ADR-064). It adds to pages that are whole without it; it reads and writes nothing of the strategy's. */
 (function () {
   'use strict';
 
@@ -40,7 +40,7 @@
       width: el.clientWidth || 900, height: 280, series: series,
       cursor: { points: { size: 9 }, drag: { x: false, y: false } },
       legend: {
-        live: true,
+        live: true, isolate: true,  // a press on a name leaves that line alone, and the next one brings all back
         markers: {
           width: 3, fill: 'transparent',
           stroke: function (u, i) { return i ? series[i].stroke : 'transparent'; },
@@ -56,6 +56,11 @@
         Object.assign({ size: 80, values: function (u, ticks) { return ticks.map(function (t) { return figure.format(t); }); } }, axis)
       ]
     }, [data.x].concat(data.series), el);
+    all('[data-under="' + el.id + '"]').forEach(function (under) {  // what stands below it stands on the same days
+      var box = el.plot.bbox, ratio = window.devicePixelRatio || 1;
+      under.firstElementChild.style.marginLeft = box.left / ratio + 'px';
+      under.firstElementChild.style.width = box.width / ratio + 'px';
+    });
   }
 
   function drawAll() { if (window.uPlot) { all('[data-chart]').forEach(draw); } }
@@ -106,7 +111,7 @@
     var bar = document.querySelector('[data-settings]');
     if (!bar) { return; }
     var find = bar.querySelector('[data-find]'), only = bar.querySelector('[data-only-changed]');
-    var said = bar.querySelector('[data-edited]');
+    var said = bar.querySelector('[data-edited]'), mine = bar.querySelector('[data-only-edited]');
     function apply() {
       var asked = find.value.trim().toLowerCase(), edited = 0;
       all('.setting[data-name]').forEach(function (row) {
@@ -115,7 +120,7 @@
         row.classList.toggle('edited', typed);
         if (typed) { edited += 1; }
         var found = (row.dataset.name + ' ' + row.querySelector('.what').textContent).toLowerCase().indexOf(asked) >= 0;
-        row.hidden = !(found && (!only.checked || row.classList.contains('changed') || typed));
+        row.hidden = !(found && (!only.checked || row.classList.contains('changed') || typed) && (!mine || !mine.checked || typed));
       });
       all('.settings').forEach(function (card) {
         var rows = all('.setting[data-name]', card);
@@ -125,44 +130,163 @@
     }
     bar.hidden = false;
     document.addEventListener('input', apply);
+    all('[data-go]').forEach(function (link) {  // to a field that was refused, whatever hides it
+      link.addEventListener('click', function (event) {
+        event.preventDefault();
+        find.value = ''; only.checked = false;
+        if (mine) { mine.checked = false; }
+        apply();
+        var field = document.getElementById(link.hash.slice(1)) || document.querySelector('[data-name="' + link.hash.slice(1) + '"]');
+        if (field) { field.scrollIntoView({ block: 'center' }); field.focus({ preventScroll: true }); }
+      });
+    });
     window.addEventListener('pageshow', apply);  // a browser puts back what was typed when one goes back
     apply();
   }
 
   /* ── logs ───────────────────────────────────────────────────────────── */
-  function toTheEnd() { all('[data-follow]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; }); }
+  function atEnd(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 40; }
+  function toEnd(box) { box.scrollTop = box.scrollHeight; }
+
+  function bindEnds() {  // the button to the end is there for who is not at it
+    all('[data-to-end]').forEach(function (button) {
+      var box = document.getElementById(button.dataset.toEnd);
+      if (!box) { return; }
+      function offer() { button.hidden = atEnd(box); }
+      if (!button.dataset.bound) {
+        button.dataset.bound = 'yes';
+        button.addEventListener('click', function () { toEnd(box); box.focus({ preventScroll: true }); });
+        box.addEventListener('scroll', offer, { passive: true });
+      }
+      offer();
+    });
+  }
+
+  function bindLog() {
+    var tools = document.querySelector('[data-log]');
+    if (!tools) { return; }
+    var box = document.getElementById(tools.dataset.log), find = tools.querySelector('[data-log-find]');
+    var only = tools.querySelector('[data-log-warnings]'), count = tools.querySelector('[data-log-count]');
+    function apply() {
+      var asked = find.value.trim().toLowerCase(), shown = 0, lines = all('span', box);
+      lines.forEach(function (line) {
+        line.hidden = (only.checked && !line.classList.contains('warn')) || (asked && line.textContent.toLowerCase().indexOf(asked) < 0);
+        if (!line.hidden) { shown += 1; }
+      });
+      count.textContent = (shown === lines.length ? '' : shown + ' of ') + lines.length + ' lines' + (shown === lines.length ? '' : ' shown');
+      count.classList.toggle('partial', shown !== lines.length);
+      bindEnds();
+    }
+    tools.addEventListener('input', apply);
+    box.addEventListener('grown', apply);
+    apply();
+  }
 
   function stream(pre) {
     var source = new EventSource(pre.dataset.stream);
     source.onmessage = function (event) {
-      var atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+      var follows = atEnd(pre);
       var line = document.createElement('span');
       line.textContent = event.data + '\n';
       if (/ (WARNING|ERROR|CRITICAL) /.test(event.data)) { line.className = 'warn'; }
       pre.appendChild(line);
-      if (atEnd) { pre.scrollTop = pre.scrollHeight; }
+      pre.dispatchEvent(new Event('grown'));
+      if (follows) { toEnd(pre); }
+      bindEnds();
     };
     source.addEventListener('done', function () { source.close(); window.location.reload(); });
+  }
+
+  /* ── a part that is asked for anew leaves the reader in place (ADR-064) ─ */
+  var drawn = {}, places = {};
+
+  function keepPlace(event) {
+    var target = event.detail.target, selection = window.getSelection();
+    var answer = event.detail.xhr && event.detail.xhr.responseText;
+    if (!target || !target.id || !event.detail.shouldSwap || !target.hasAttribute('hx-trigger')) { return; }
+    var copying = selection && !selection.isCollapsed && target.contains(selection.anchorNode);
+    if (drawn[target.id] === answer || copying) { event.detail.shouldSwap = false; return; }  // nothing new, or it is being copied
+    drawn[target.id] = answer;
+    places = {};
+    all('[id]', target).forEach(function (el) {
+      if (el.scrollTop || el.scrollLeft || el.tagName === 'DETAILS' || el.hasAttribute('data-follow')) {
+        places[el.id] = { top: el.scrollTop, left: el.scrollLeft, open: el.open, end: el.hasAttribute('data-follow') && atEnd(el) };
+      }
+    });
+    all('[data-tools]', target).forEach(function (tools) {
+      var box = tools.querySelector('[data-filter]'), raw = tools.querySelector('[data-raw]');
+      places['tools ' + tools.dataset.tools] = { filter: box ? box.value : '', raw: raw.checked };
+    });
+  }
+
+  function putBack() {
+    all('[data-tools]').forEach(function (tools) {
+      var was = places['tools ' + tools.dataset.tools], box = tools.querySelector('[data-filter]');
+      if (!was) { return; }
+      if (box) { box.value = was.filter; }
+      tools.querySelector('[data-raw]').checked = was.raw;
+    });
+    bindTools();
+    Object.keys(places).forEach(function (id) {
+      var el = document.getElementById(id), was = places[id];
+      if (!el) { return; }
+      if (el.tagName === 'DETAILS') { el.open = was.open; }
+      el.scrollLeft = was.left;
+      if (was.end) { toEnd(el); } else { el.scrollTop = was.top; }
+    });
+    bindEnds();
+  }
+
+  /* ── the frame ──────────────────────────────────────────────────────── */
+  function measureBand() {  // it can take more than one line: what sticks below it has to know
+    var band = document.querySelector('.band');
+    if (band) { document.documentElement.style.setProperty('--band', band.offsetHeight + 'px'); }
+  }
+
+  function showWhereWeAre() {  // in a row that scrolls sideways, the page and the tab that are open
+    all('.side a.active, .tabs a.active').forEach(function (link) {
+      var row = link.closest('.side, .tabs');
+      if (row.scrollWidth > row.clientWidth) {
+        row.scrollLeft += link.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - link.offsetWidth) / 2;
+      }
+    });
+  }
+
+  function watchTheDay() {  // Today is of the day it was opened on, and says so once another has begun
+    var note = document.querySelector('[data-new-day]');
+    if (!note) { return; }
+    var iso = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' });
+    function look() { note.hidden = iso.format(new Date()) <= note.dataset.newDay; }
+    look();
+    setInterval(look, 30000);
+    document.addEventListener('visibilitychange', look);
   }
 
   document.addEventListener('DOMContentLoaded', function () {
     drawAll();
     bindTools();
     bindSettings();
-    toTheEnd();
-    all('[data-stream]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; stream(pre); });
+    bindLog();
+    measureBand();
+    showWhereWeAre();
+    watchTheDay();
+    all('[data-follow]').forEach(toEnd);
+    all('[data-stream]').forEach(function (pre) { toEnd(pre); stream(pre); });
+    all('details').forEach(function (d) { d.addEventListener('toggle', function () { all('[data-follow]', d).forEach(toEnd); bindEnds(); }, { once: true }); });
+    bindEnds();
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);
     var width = window.innerWidth, waiting;
     window.addEventListener('resize', function () {
       if (window.innerWidth === width) { return; }
       width = window.innerWidth;
+      measureBand();
       clearTimeout(waiting);
       waiting = setTimeout(drawAll, 150);
     });
   });
-  // settling puts back the classes an element came with, so what the tools set is set again after it
-  ['htmx:afterSwap', 'htmx:afterSettle'].forEach(function (name) {
-    document.addEventListener(name, function () { bindTools(); toTheEnd(); });
-  });
+  document.addEventListener('htmx:beforeSwap', keepPlace);
+  // settling puts back the classes an element came with, so what was set is set again after it
+  ['htmx:afterSwap', 'htmx:afterSettle'].forEach(function (name) { document.addEventListener(name, putBack); });
+  document.addEventListener('htmx:afterSettle', showWhereWeAre);
   document.addEventListener('htmx:historyRestore', function () { window.location.reload(); });
 })();

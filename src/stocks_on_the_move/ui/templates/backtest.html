@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Backtest {{ bt.label }}{% endblock %}
 {% block content %}
-<header class="page"><p class="crumb"><a href="/research">Research</a></p><h1>{{ bt.label }}</h1><p class="sub">{{ bt.name }}</p></header>
+<header class="page"><p class="crumb"><a href="/research">Research</a></p><h1>{{ bt.label }} <span class="badge">backtest</span></h1><p class="sub">{{ bt.name }}</p></header>
 {% if bt.note %}<p class="note pinned"><strong>Read first:</strong> {{ bt.note }}</p>{% endif %}
 {% if headlines %}<dl class="tiles">
 {% for h in headlines %}<div><dt>{{ h.label }}</dt><dd{% if h.raw != h.shown %} title="{{ h.raw }}"{% endif %}>{{ h.shown }}</dd></div>

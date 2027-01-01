@@ -113,15 +113,26 @@ would be and where `RUNS_DIR` points, which is the paper-mode trap below
 made visible. A run whose `run.json` still says `running` while its log has
 been silent for ten minutes is shown as abandoned; the file is left alone.
 
-The Today page opens with the week's three steps, plan, book and promote,
-and where each stands by the files. It starts a run too: a plan with one button, a booking run with
-another, and a live environment asks you to type `LIVE` first. The console
-starts the same command as a child process and sets `PLAN_ONLY` alone, so
-whether the booking run is paper or live is the `.env` that the console goes
-by; `KILL_SWITCH=1` gets no booking button at all. The child's
-output appears on the page with the Kite login as a link, the run directory
-it creates is linked as soon as it exists, and the run's log streams into
-its log tab while the twelve-step rail fills in.
+The Today page opens with the week's three steps: the latest plan, the latest
+booking run and the promote, and where each stands by the files. Below them is
+the newest plan: what it would sell and buy, and what it found (ADR-064). A
+run that says "completed" can have found something, so the two checks, the
+address it left from and the ledger against Kite, always stand there, and a
+check that was not made, or is not on record, is said to be so and never shown
+as passed. A finding is that run's, at its time; the log has the figures, and
+the page names none of them. A run's own page opens with the same.
+
+Today starts a run too: a plan with one button, a booking run with another,
+and a live environment asks you to type `LIVE` first. Enter in that field
+starts nothing. On another day than `TRADING_WEEKDAY` the booking button is
+off, since such a run ends at once. The console starts the same command as a
+child process and sets `PLAN_ONLY` alone, so whether the booking run is paper
+or live is the `.env` that the console goes by; `KILL_SWITCH=1` gets no
+booking button at all. While the child goes, the page opens with its twelve
+steps, its last line and its output, and with a button to the Kite login for
+as long as it waits for one. The run a start made is known by the line `Run
+artifacts → <path>` that it prints, so that line has to stay. A booking run
+that was started elsewhere is named and linked, and is to be waited for.
 
 The Settings page edits that `.env` (ADR-061). The `--env-file` at the end of
 the command is the console's own: it reads the file, and `--no-env-file` keeps
@@ -142,7 +153,7 @@ does all the rest and the page is read-only.
   say where the account's six files, the session file and the two caches are.
   This is about where the files are and never about what is in them. After a
   change by hand every page says that `.env` was changed, and nothing starts
-  until you press "Reload it".
+  until you press "Reload the settings".
 - *Refused lines.* The console takes only lines that it and uv are sure to
   read alike (ADR-063) and refuses the whole file otherwise, by the line's
   number. The one you may meet: a comment behind a value with a quote mark in
@@ -952,7 +963,7 @@ broker confirmed filled, at the broker's average price, so comparing it with
 the Kite positions page is a check, not a correction. `orders.csv` in the run
 directory has every order id and its verdict if the two disagree. The
 console's Promote page puts the diff, those orders and the copy on one
-screen, and offers the copy only for the file the newest completed booking
+screen, says whether the run was a live or a simulated one, and offers the copy only for the file the newest completed booking
 run wrote, with no booking run going (ADR-031).
 
 Since ADR-029 nothing under `runs/` is in git: the six files at its root
@@ -1391,7 +1402,9 @@ and kill-switch markets; `tests/test_ui.py` the console (ADR-060; its `.env` is 
 `tests/test_ui_env.py` and `tests/test_envfile.py`): its import
 boundary, the vendored files' digests, and every page against a fixture
 tree assembled from the golden tables, a table by the file's own text, which
-a cell keeps in its title where it shows less (ADR-062); `tests/test_outside.py`,
+a cell keeps in its title where it shows less (ADR-062), and
+`tests/test_ui_findings.py` what a page says of a run, with the console's copy
+of the run's words held to the run's (ADR-064); `tests/test_outside.py`,
 `tests/test_outside_run.py` and `tests/test_confirm_outside.py` the record of
 outside holdings, what a run does with it and the command that writes it
 (ADR-053); `tests/test_parking_*.py` the liquid funds (ADR-056), over

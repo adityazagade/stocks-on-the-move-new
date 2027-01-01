@@ -39,8 +39,10 @@
 <form method="post" action="/settings/save" class="save">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
   <input type="hidden" name="review" value="{{ review.identity }}">
-  {% if review.needs_the_word %}<label class="confirm">After this, a run sends real orders that it did not send before. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
-  <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and put in force</button>
+  {% if review.needs_the_word %}<button type="submit" disabled hidden></button>{% endif %}
+  {% if review.needs_the_word %}<label class="confirm">After this, a run sends real orders that it did not send before. Type <strong>LIVE</strong> to confirm <input type="text" name="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>{% endif %}
+  <p class="hint">The save puts the settings in force at once. It starts no run and sends no order.{% if review.band and review.band.booking_mode == 'live' %} The next booking run can send real orders to Kite.{% endif %}</p>
+  <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and apply</button>
   <a class="btn" href="/settings?again={{ review.identity }}">Back to the fields</a>
 </form></section>
 {% endblock %}

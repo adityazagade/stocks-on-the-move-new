@@ -2,19 +2,21 @@
 {% block title %}Runs{% endblock %}
 {% block content %}
 <header class="page"><h1>Runs</h1><p class="sub">{{ runs | length }} shown, newest first, from {{ ui.path(band.runs_dir) }}</p></header>
+{% set also = '&look=true' if look else '' %}
 <div class="filters">
   <div class="segments" role="group" aria-label="Mode"><span>Mode</span>
-  <a href="/runs?status={{ status }}" class="{{ 'active' if not mode }}">all</a>
-  {% for m in modes %}<a href="/runs?mode={{ m }}&status={{ status }}" class="{{ 'active' if mode == m }}">{{ m }}</a>{% endfor %}</div>
+  <a href="/runs?status={{ status }}{{ also }}" class="{{ 'active' if not mode }}">all</a>
+  {% for m in modes %}<a href="/runs?mode={{ m }}&status={{ status }}{{ also }}" class="{{ 'active' if mode == m }}">{{ m }}</a>{% endfor %}</div>
   <div class="segments" role="group" aria-label="Status"><span>Status</span>
-  <a href="/runs?mode={{ mode }}" class="{{ 'active' if not status }}">all</a>
-  {% for s in statuses %}<a href="/runs?mode={{ mode }}&status={{ s }}" class="{{ 'active' if status == s }}">{{ s }}</a>{% endfor %}</div>
+  <a href="/runs?mode={{ mode }}{{ also }}" class="{{ 'active' if not status }}">all</a>
+  {% for s in statuses %}<a href="/runs?mode={{ mode }}&status={{ s }}{{ also }}" class="{{ 'active' if status == s }}">{{ s }}</a>{% endfor %}</div>
+  <div class="segments"><a href="/runs?mode={{ mode }}&status={{ status }}{{ '' if look else '&look=true' }}" class="{{ 'active' if look }}"{% if look %} aria-current="true"{% endif %}>with something to look at</a></div>
 </div>
 <section class="card flush">
 {{ ui.tools('runs', runs | length) }}
 <div class="table-wrap" id="runs">
 <table class="data runs">
-<thead><tr><th>day</th><th>run</th><th>mode</th><th>status</th><th>started</th><th>finished</th><th class="num">equity after</th><th class="num">positions</th><th>steps</th></tr></thead>
+<thead><tr><th>day</th><th>run</th><th>mode</th><th>status</th><th>started</th><th>finished</th><th class="num">equity after</th><th class="num">positions</th><th>to look at</th><th title="A step is filled where the run left its file or its figure. An older run can have completed and left fewer.">recorded steps</th></tr></thead>
 <tbody>
 {% for r in runs %}
 <tr>
@@ -26,12 +28,14 @@
   {{ ui.stamp_td(r.finished) }}
   {{ ui.amount_td(r.meta.equity_after) }}
   <td class="num">{% if r.meta.positions_after is mapping %}{{ r.meta.positions_after | length }}{% endif %}</td>
-  <td class="minirail">{% for label, done in r.rail() %}<i class="{{ 'done' if done else 'todo' }}" title="{{ loop.index }} {{ label }}{{ '' if done else ': nothing on disk' }}"></i>{% endfor %}</td>
+  <td>{% if found[r.id] %}<a href="/runs/{{ r.id }}">{{ found[r.id] }}</a>{% endif %}</td>
+  <td class="minirail"><span class="steps-of">{{ r.rail() | selectattr(1) | list | length }} of 12</span>{% for label, done in r.rail() %}<i class="{{ 'done' if done else 'todo' }}" title="{{ loop.index }} {{ label }}{{ '' if done else ': nothing on disk' }}"></i>{% endfor %}</td>
 </tr>
 {% endfor %}
-{% if not runs %}<tr><td colspan="9" class="empty">no runs under {{ band.runs_dir }}</td></tr>{% endif %}
+{% if not runs %}<tr><td colspan="10" class="empty">no runs under {{ band.runs_dir }}</td></tr>{% endif %}
 </tbody>
 </table>
 </div>
 </section>
+<p class="hint">What a run found was so at its time, and need not be so now. A recorded step is one that left its file or its figure: a run of an older version can have completed and left fewer.</p>
 {% endblock %}

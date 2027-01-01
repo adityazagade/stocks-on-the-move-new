@@ -2,29 +2,23 @@
 {% block title %}Run {{ run.id }}{% endblock %}
 {% block content %}
 <header class="page"><p class="crumb"><a href="/runs">Runs</a></p>
-<h1>{{ run.day }} / {{ run.name }} {{ ui.badge('mode', run.mode) }} {{ ui.badge('status', run.display_status) }}</h1>
-<p class="sub">started {{ ui.stamp(run.started or '?') }}{% if run.finished %} · finished {{ ui.stamp(run.finished) }}{% endif %} · status <code>{{ run.status }}</code>{% if run.meta.commit %} · commit <code>{{ run.meta.commit }}</code>{% endif %}{% if run.meta.version %} · version {{ run.meta.version }}{% endif %}</p></header>
-{% if run.display_status == 'abandoned' %}
-<p class="note"><strong>Abandoned.</strong> run.json still says <code>running</code> and the log has been silent for more than ten minutes, so the process is gone. What it wrote up to that point is below; the file is left as it is.</p>
-{% endif %}
+<h1>{{ run.day }} / {{ run.name }} {{ ui.badge('mode', run.mode) }} {{ ui.badge('status', run.display_status) }}{% if found and tab != 'summary' %} <a class="badge looks" href="/runs/{{ run.id }}">{{ found }} to look at</a>{% endif %}</h1>
+<p class="sub">started {{ ui.stamp(run.started or '?') }}{% if run.finished %} · finished {{ ui.stamp(run.finished) }}{% endif %}</p>
+<details class="about"><summary>Run details</summary><p>status <code>{{ run.status }}</code>{% if run.meta.commit %} · commit <code>{{ run.meta.commit }}</code>{% endif %}{% if run.meta.version %} · version {{ run.meta.version }}{% endif %} · {{ ui.path(run.path) }}</p></details></header>
 {% include "partials/progress.html" %}
-{% if tab == 'summary' %}
-{% set m = run.meta %}
-<dl class="tiles">
-  <div><dt>Equity</dt><dd>{{ ui.amount(m.equity_before) }} → {{ ui.amount(m.equity_after) }}</dd></div>
-  <div><dt>Cash</dt><dd>{{ ui.amount(m.cash_before) }} → {{ ui.amount(m.cash_after) }}</dd></div>
-  {% if m.parked %}<div><dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd></div>
-  {% endif %}<div><dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}?{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}?{% endif %}</dd></div>
-  <div><dt>Regime</dt><dd>{% if m.regime %}<strong class="regime {{ 'bull' if m.regime.bull else 'bear' }}">{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong> <small>index {{ ui.amount(m.regime.index_close) }} against MA200 {{ ui.amount(m.regime.ma200) }}</small>{% else %}not read yet{% endif %}</dd></div>
-  <div><dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is not none else '' }} <small>of a universe of {{ m.universe_size if m.universe_size is not none else '?' }}</small></dd></div>
-  <div><dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} <small>last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}</small>{% endif %}</dd></div>
-</dl>
-{% elif tab == 'log' %}
-<pre class="log tall" id="log"{% if run.display_status == 'running' %} data-stream="/runs/{{ run.id }}/log/stream?skip={{ log | length }}&amp;under={{ drawn_under }}"{% endif %}>{% for line in log %}{{ ui.log_line(line) }}
-{% endfor %}</pre>
+{% if tab == 'log' %}
+<div class="tools" data-log="log">
+  <label class="search">{{ ui.icon('search') }}<input type="search" data-log-find aria-label="Show only the lines that contain" placeholder="Find in the log"></label>
+  <label class="switch left"><input type="checkbox" data-log-warnings> warnings and errors only</label>
+  <span class="count" data-log-count></span>
+  <span class="state">{{ 'being written' if run.display_status == 'running' else 'ended' }}</span>
+  <button type="button" class="btn small" data-to-end="log" hidden>Jump to the end</button>
+</div>
+<pre class="log tall" id="log" tabindex="0"{% if run.display_status == 'running' %} data-stream="/runs/{{ run.id }}/log/stream?skip={{ log | length }}&amp;under={{ drawn_under }}"{% endif %}>{% for line in log %}{{ ui.log_line(line) }}{% endfor %}</pre>
 {% elif tab == 'meta' %}
-<pre class="json tall">{{ meta_json }}</pre>
-{% else %}
+<pre class="json tall" tabindex="0">{{ meta_json }}</pre>
+{% elif tab != 'summary' %}
+{% if run.display_status == 'running' %}<p class="note snapshot">The run is going, and this is the table as it was at {{ read_at }}. <a href="/runs/{{ run.id }}/{{ tab }}">Read it again</a></p>{% endif %}
 <section class="card flush">
 {{ ui.tools(table_id, table.rows | length) }}
 {% include "partials/table.html" %}

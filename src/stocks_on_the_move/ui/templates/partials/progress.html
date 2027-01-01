@@ -1,11 +1,32 @@
+{% import "partials/parts.html" as ui %}
+{# Of a run that goes, the part that is asked for again: on its first page all that can change, so that the figures
+   and the orders keep step with the rail (ADR-064). #}
 <div id="progress" {% if run.display_status == 'running' %}hx-get="/runs/{{ run.id }}/rail?tab={{ tab }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
-<ol class="rail">
-{% for label, done in run.rail() %}<li class="{{ 'done' if done else 'todo' }}"><span class="n">{{ loop.index }}</span><span>{{ label }}</span></li>
-{% endfor %}</ol>
-<nav class="tabs" aria-label="This run">
-  <a href="/runs/{{ run.id }}" class="{{ 'active' if tab == 'summary' }}">summary</a>
-  {% for t in table_names if t not in ('trims', 'parking') or run.has(t ~ '.csv') %}<a href="/runs/{{ run.id }}/{{ t }}" class="{{ (('active' if tab == t) ~ ' ' ~ ('missing' if not run.has(t ~ '.csv'))) | trim }}">{{ t }}</a>
-  {% endfor %}<a href="/runs/{{ run.id }}/log" class="{{ (('active' if tab == 'log') ~ ' ' ~ ('missing' if not run.has('run.log'))) | trim }}">log</a>
-  <a href="/runs/{{ run.id }}/meta" class="{{ 'active' if tab == 'meta' }}">run.json</a>
+{% if tab == 'summary' %}{{ ui.checks_strip(checks) }}{{ ui.findings(findings, run) }}{% endif %}
+{{ ui.rail(run) }}
+<nav class="tabs" aria-label="This run" id="tabs">
+  {% macro tab_link(key, name, missing=false) %}<a id="tab-{{ key }}" href="/runs/{{ run.id }}{{ '' if key == 'summary' else '/' ~ key }}"{% if tab == key or missing %} class="{{ 'active missing' if tab == key and missing else 'active' if tab == key else 'missing' }}"{% endif %}{% if tab == key %} aria-current="page"{% endif %}{% if missing %} title="not written"{% endif %}>{{ name }}</a>{% endmacro %}
+  {{ tab_link('summary', 'summary') }}
+  {% for t in ('orders', 'trades') %}{{ tab_link(t, t, not run.has(t ~ '.csv')) }}
+  {% endfor %}{{ tab_link('log', 'log', not run.has('run.log')) }}
+  {% for t in table_names if t not in ('orders', 'trades') and (t not in ('trims', 'parking') or run.has(t ~ '.csv')) %}{{ tab_link(t, t, not run.has(t ~ '.csv')) }}
+  {% endfor %}{{ tab_link('meta', 'run.json') }}
 </nav>
+{% if tab == 'summary' %}{% set m = run.meta %}{% set unwritten = '…' if run.display_status == 'running' else '?' %}
+{% macro amount(value) %}{% if value is number %}{{ ui.amount(value) }}{% else %}{{ unwritten }}{% endif %}{% endmacro %}
+<dl class="tiles">
+  <div><dt>Equity</dt><dd>{{ amount(m.equity_before) }} → {{ amount(m.equity_after) }}</dd></div>
+  <div><dt>Cash</dt><dd>{{ amount(m.cash_before) }} → {{ amount(m.cash_after) }}</dd></div>
+  {% if m.parked %}<div><dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd></div>
+  {% endif %}<div><dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}{{ unwritten }}{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}{{ unwritten }}{% endif %}</dd></div>
+  <div><dt>Regime</dt><dd>{% if m.regime %}<strong class="regime {{ 'bull' if m.regime.bull else 'bear' }}">{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong> <small>index {{ ui.amount(m.regime.index_close) }} against MA200 {{ ui.amount(m.regime.ma200) }}</small>{% else %}not read yet{% endif %}</dd></div>
+  <div><dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is number else unwritten }} <small>of a universe of {{ m.universe_size if m.universe_size is number else '?' }}</small></dd></div>
+  <div><dt>Resize</dt><dd>{% if m.resize_performed is boolean %}{{ 'performed' if m.resize_performed else 'not performed' }} <small>last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}</small>{% else %}{{ unwritten }}{% endif %}</dd></div>
+</dl>
+<h2 class="over">{{ 'What it would do' if run.mode == 'plan' else 'What became of its orders' }} <small><a href="/runs/{{ run.id }}/orders">orders</a> has every column</small></h2>
+{{ ui.order_view(run, orders, real, 'orders') }}
+{% if decisions %}<section class="card"><h2>What it decided <small>rows of each table, counted</small></h2>
+<dl class="decided">{% for name, counted in decisions %}<dt><a href="/runs/{{ run.id }}/{{ name }}">{{ name }}</a></dt><dd>{% for word, n in counted %}<span><b>{{ n }}</b> {{ word }}</span>{% else %}<span class="quiet">no rows</span>{% endfor %}</dd>
+{% endfor %}</dl></section>{% endif %}
+{% endif %}
 </div>

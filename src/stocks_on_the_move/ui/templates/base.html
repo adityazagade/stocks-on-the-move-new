@@ -19,8 +19,8 @@
   <span class="band-where">RUNS_DIR <code title="{{ band.runs_dir }}">{{ band.runs_dir | short_path }}</code>{% if band.strategy %} · STRATEGY <code>{{ band.strategy }}</code>{% endif %}</span>
 </header>
 {% if file_changed %}<div class="stale" role="alert">
-  <p><strong>.env was changed.</strong> The file is not what the console read, and nothing is started or written until it is read again. What you see goes by the settings read before.</p>
-  <form method="post" action="/settings/reload"><input type="hidden" name="{{ token_field }}" value="{{ token }}"><button type="submit" class="btn">Reload it</button></form>
+  <p><strong>.env was changed on the disk.</strong> The console goes by what it read before, and starts and writes nothing until it has read the file again.{% if child_going %} What is going keeps the settings it was started with: reload when it has ended.{% endif %}</p>
+  <form method="post" action="/settings/reload"><input type="hidden" name="{{ token_field }}" value="{{ token }}"><button type="submit" class="btn"{% if child_going %} disabled{% endif %}>Reload the settings</button></form>
 </div>{% endif %}
 <div class="shell">
 <nav class="side" aria-label="Pages">

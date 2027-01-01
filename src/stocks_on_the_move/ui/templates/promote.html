@@ -1,34 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Promote{% endblock %}
 {% block content %}
-<header class="page"><h1>Promote</h1><p class="sub">{{ ui.path(files.next) }} over {{ ui.path(files.current) }}</p></header>
-{% if done %}<p class="note good"><strong>Promoted.</strong> {{ ui.path(files.current) }} now holds what the broker confirmed; the next run starts from it.</p>{% endif %}
-{% if error %}<p class="note bad"><strong>Not promoted.</strong> {{ error }}</p>{% endif %}
-<p class="lead">Between one run and the next: compare the next portfolio with Kite's positions page, then copy it over the current one. The console copies the bytes and writes nothing else.</p>
-<div class="split">
+<header class="page"><h1>Promote</h1><p class="sub">copies {{ ui.path(files.next) }} over {{ ui.path(files.current) }}</p></header>
+{% if done %}<p class="note good" role="status"><strong>Portfolio promoted.</strong> {{ ui.file(files.current) }} now has the contents of {{ ui.file(files.next) }}. The next run starts from it.</p>{% endif %}
+{% if error %}<p class="note bad" role="alert"><strong>Not promoted.</strong> {{ error }}</p>{% endif %}
+
+{% if newest %}<section class="card source"><h2>From {{ 'a live run' if real else 'a run whose mode is not on record' if real is none else 'a paper run' }} {{ ui.badge('mode', newest.mode) }} <small><a href="/runs/{{ newest.id }}">{{ newest.id }}</a>, the newest completed booking run, finished {{ ui.stamp(newest.finished) }}</small></h2>
+{% if real is false %}<p>Its fills were <strong>simulated</strong>: no order of it went to Kite. To promote it changes what the next run takes as the portfolio.</p>
+{% else %}<p>Compare the next portfolio below with Kite's positions and holdings for this account, and look at every order that is not complete, before you copy it.</p>{% endif %}
+<p class="{{ 'quiet' if check.allowed or check.kind == 'done' }}">{% if check.allowed %}{{ ui.file(files.next) }} is what that run left.{% elif check.kind == 'done' %}Nothing to do: {{ check.reason }}.{% else %}<strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.{% endif %}</p>
+</section>
+{% if real is false and band.booking_mode == 'live' and not done %}<p class="note bad"><strong>A simulated portfolio, and the console is live.</strong> The next live run would take these shares as held, and Kite does not have them.</p>{% endif %}
+{{ ui.findings(findings, newest) }}
+{% else %}<p class="note"><strong>Not offered:</strong> {{ check.reason }}{% if check.going %} (<a href="/runs/{{ check.going }}">{{ check.going }}</a>){% endif %}.</p>{% endif %}
+
+<div class="split compare-and-orders">
 <section class="card">
 <h2>Current against next</h2>
 {% if rows is none %}<p class="empty">Not shown: {{ check.reason }}.</p>{% else %}
-<div class="table-wrap"><table class="data">
-<thead><tr><th>symbol</th><th class="num">current</th><th class="num">next</th><th>change</th></tr></thead>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Current against next"><table class="data">
+<thead><tr><th class="key">symbol</th><th class="num">current</th><th class="num">next</th><th>change</th></tr></thead>
 <tbody>
-{% for r in rows %}<tr class="change-{{ r.change }}"><td>{{ r.symbol }}</td><td class="num">{{ r.current }}</td><td class="num">{{ r.next }}</td><td><span class="change">{{ r.change }}</span></td></tr>
+{% for r in rows %}<tr class="change-{{ r.change }}"><td class="key">{{ r.symbol }}</td><td class="num">{{ r.current }}</td><td class="num">{{ r.next }}</td><td><span class="change">{{ r.change }}</span></td></tr>
 {% endfor %}{% if not rows %}<tr><td colspan="4" class="empty">both files are empty</td></tr>{% endif %}
 </tbody>
 </table></div>{% endif %}
 </section>
 <section class="card">
-<h2>Orders of that run {% if newest %}<small><a href="/runs/{{ newest.id }}">{{ newest.id }}</a> {{ ui.badge('mode', newest.mode) }} finished {{ ui.stamp(newest.finished) }}</small>{% endif %}</h2>
+<h2>Orders of that run <small>{{ 'simulated' if real is false else 'what Kite answered' if real }}</small></h2>
 {% if orders %}{% with table=orders, empty_text='no orders', plain_id='orders', plain_filter=false %}{% include "partials/plain_table.html" %}{% endwith %}{% else %}<p class="empty">No completed booking run.</p>{% endif %}
 </section>
 </div>
 {% if check.allowed %}
 <form method="post" action="/promote" class="act">
   <input type="hidden" name="{{ token_field }}" value="{{ token }}">
-  <p>The two agree with Kite's positions page?</p>
-  <button type="submit" class="btn primary">Promote: copy next over current</button>
+  <p>{% if real is false %}Copy a simulated portfolio over the current one?{% else %}The next portfolio agrees with Kite?{% endif %}</p>
+  <button type="submit" class="btn primary"{% if file_changed %} disabled{% endif %}>Promote: copy next over current</button>
 </form>
-{% else %}
-<p class="note">Not offered: {{ check.reason }}.</p>
 {% endif %}
 {% endblock %}

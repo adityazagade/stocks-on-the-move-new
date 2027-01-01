@@ -255,11 +255,11 @@ ACTS = [
 
 def test_a_file_changed_by_hand_is_said_on_every_page_and_holds_every_act_but_reload(console: Make):
     one = console()
-    assert ".env was changed." not in one.page()
+    assert ".env was changed on the disk." not in one.page()
     one.path.write_text(one.path.read_text().replace("ALLOW_KITE_EXECUTION=0", "ALLOW_KITE_EXECUTION=1"))
     for path in ("/", "/account", "/runs", "/promote", "/research", "/data", "/settings"):
         html = one.page(path)
-        assert ".env was changed." in html and ">paper<" in html, path  # and the band is what it was
+        assert ".env was changed on the disk." in html and ">paper<" in html, path  # and the band is what it was
     for path, fields in ACTS:
         refused = one.post(path, **fields)
         assert refused.status_code == 409 and "changed since the console read it" in refused.text, path
@@ -271,7 +271,7 @@ def test_a_file_changed_by_hand_is_said_on_every_page_and_holds_every_act_but_re
     answer = one.post("/settings/reload")
     assert answer.status_code == 303 and answer.headers["location"] == "/settings?did=reload"
     html = one.page("/settings?did=reload")
-    assert ".env was changed." not in html and ">live<" in html and "was read again" in html
+    assert ".env was changed on the disk." not in html and ">live<" in html and "was read again" in html
     assert one.token() != old  # so a page of before can start nothing under the new band
     for path, fields in ACTS:
         refused = one.post(path, old, **fields)
@@ -285,20 +285,22 @@ def test_a_change_that_was_noticed_stands_until_reload_also_when_it_is_taken_bac
     text, token = one.path.read_text(), one.token()
     one.path.write_text(text + "RISK_FACTOR=xyzzy\n")
     if noticed_by == "a page":
-        assert ".env was changed." in one.page("/runs")
+        assert ".env was changed on the disk." in one.page("/runs")
     else:
         path = "/runs/start" if noticed_by == "an act" else "/settings/reload"
         assert one.post(path, token, mode="plan").status_code == 409
     one.path.write_text(text)
-    assert ".env was changed." in one.page() and one.post("/runs/start", token, mode="plan").status_code == 409
+    assert (
+        ".env was changed on the disk." in one.page() and one.post("/runs/start", token, mode="plan").status_code == 409
+    )
     assert one.post("/settings/reload", token).status_code == 303
-    assert ".env was changed." not in one.page() and one.told("plan")["plan"] is True
+    assert ".env was changed on the disk." not in one.page() and one.told("plan")["plan"] is True
 
 
 def test_a_file_that_is_gone_is_a_changed_one(console: Make):
     one = console()
     one.path.unlink()
-    assert ".env was changed." in one.page()
+    assert ".env was changed on the disk." in one.page()
     refused = one.post("/settings/reload")
     assert refused.status_code == 409 and "does not read: No such file" in refused.text
 
@@ -310,7 +312,7 @@ def test_the_page_says_a_change_is_in_force_only_where_it_is(console: Make):
     one.path.write_text(one.path.read_text() + "# by hand\n")
     for did in ("reload", "save"):
         html = one.page(f"/settings?did={did}")
-        assert ".env was changed." in html and "is in force" not in html
+        assert ".env was changed on the disk." in html and "is in force" not in html
 
 
 @pytest.mark.parametrize(
@@ -322,7 +324,7 @@ def test_a_reload_that_fails_leaves_everything_as_it_was_and_held(console: Make,
     one.path.write_text(text + line + "\n")
     refused = one.post("/settings/reload")
     assert refused.status_code == 409 and said in refused.text and "xyzzy" not in refused.text
-    assert ".env was changed." in one.page() and one.post("/runs/start", mode="plan").status_code == 409
+    assert ".env was changed on the disk." in one.page() and one.post("/runs/start", mode="plan").status_code == 409
     one.path.write_text(text)
     assert one.post("/settings/reload").status_code == 303 and one.told("plan")["plan"] is True
 
@@ -345,10 +347,10 @@ def test_a_reload_takes_back_what_the_file_no_longer_says_and_keeps_what_was_set
     assert 'RUNS_DIR <code title="runs">' in one.page()
 
 
-def test_a_child_keeps_the_name_and_the_place_it_was_started_with(console: Make):
-    one = console()
+def test_a_child_keeps_the_name_and_the_place_it_was_started_with(console: Make, tmp_path):
+    made = tmp_path / "runs" / "2026-09-14" / "120500-paper"
+    one = console(command=f"{TELLS}\nprint('12:05:00 INFO artifacts:163 Run artifacts → {made}')")
     assert one.told("book")["live"] is False
-    made = one.root / "runs" / "2026-09-14" / "120500-paper"
     made.mkdir(parents=True)
     (made / "run.json").write_text('{"started": "2026-09-14T12:05:00+05:30", "status": "completed", "mode": "paper"}')
     assert 'href="/runs/2026-09-14/120500-paper"' in one.page()
@@ -356,7 +358,7 @@ def test_a_child_keeps_the_name_and_the_place_it_was_started_with(console: Make)
     one.path.write_text(text.replace(str(one.root / "runs"), str(one.root / "others")))
     assert one.post("/settings/reload").status_code == 303
     html = one.page()
-    assert ">live<" in html and "Paper run started" in html and "Live run started" not in html
+    assert ">live<" in html and "<h2>Paper run of 12:00" in html and "<h2>Live run" not in html
     assert 'href="/runs/2026-09-14/120500-paper"' not in html and "2026-09-14/120500-paper under" in html
 
 
@@ -366,14 +368,14 @@ def test_a_part_of_an_old_page_opens_the_page_anew(console: Make):
     drawn = re.search(rf'"{DRAWN_UNDER}": "([0-9a-f]+)"', one.page())
     assert drawn is not None
     asked = {"HX-Request": "true", DRAWN_UNDER: drawn[1]}
-    assert 'name="_token"' in one.browser.get("/launch", headers=asked).text
+    assert 'id="launch"' in one.browser.get("/launch", headers=asked).text
     one.path.write_text(one.path.read_text() + "RISK_FACTOR=0.002\n")
     assert one.post("/settings/reload").status_code == 303
     for path, page in (("/launch", "/"), ("/data/update", "/data")):
         answer = one.browser.get(path, headers=asked)
         assert answer.headers["HX-Redirect"] == page and answer.text == ""
     assert one.browser.get("/launch", headers={"HX-Request": "true"}).text == ""  # one that does not say, as well
-    assert 'name="_token"' in one.browser.get("/launch").text
+    assert 'id="launch"' in one.browser.get("/launch").text
 
 
 def test_every_part_and_the_log_of_an_old_page_lead_to_the_page_and_not_to_another_account(console: Make):
@@ -528,7 +530,7 @@ def test_a_change_is_shown_then_saved_and_then_in_force(console: Make):
         ("ACCOUNT_VALUE", absent, "5"),
         ("STARTING_CASH", "0", "5"),  # what follows from it
     ]
-    assert 'Stays <span class="badge mode-paper">' in html and "Type <code>LIVE</code>" not in html
+    assert 'Stays <span class="badge mode-paper">' in html and "Type <strong>LIVE</strong>" not in html
 
     saved = _save(one)
     assert saved.status_code == 303 and saved.headers["location"] == "/settings?did=save"
@@ -538,7 +540,11 @@ def test_a_change_is_shown_then_saved_and_then_in_force(console: Make):
         + "INDEX_SYMBOL='NIFTY 100'\nACCOUNT_VALUE=5\n"
     )
     html = one.page("/settings?did=save")
-    assert "Saved." in html and ".env was changed." not in html and 'value="0.003"' in _field(html, "RISK_FACTOR")
+    assert (
+        "Saved." in html
+        and ".env was changed on the disk." not in html
+        and 'value="0.003"' in _field(html, "RISK_FACTOR")
+    )
     assert one.told("plan")["risk"] == 0.003
 
 
@@ -619,7 +625,7 @@ def test_what_is_not_on_the_list_and_what_settings_refuses_is_not_taken(console:
     one = console("ALLOW_KITE_EXECUTION=0\n", MAX_WEIGHT="0.05")
     before = one.path.read_bytes()
     refused = one.post("/settings/review", **fields)
-    note = re.search(r'<p class="note bad pre" role="alert">(.*?)</p>', refused.text, re.DOTALL)
+    note = re.search(r'<div class="note bad" role="alert" id="why"><p class="pre">(.*?)</p>', refused.text, re.DOTALL)
     assert refused.status_code == 400 and note is not None and said in unescape(note[1]) and "zz" not in note[1]
     assert KEY not in refused.text and SECRET not in refused.text
     assert one.browser.get("/settings/review?of=").status_code == 409  # nothing is kept to be saved
@@ -718,7 +724,7 @@ def test_whatever_makes_a_booking_run_live_asks_for_the_word(console: Make, env,
     before = one.path.read_bytes()
     assert _review(one, **fields).status_code == 303
     html = one.page(one.review)
-    assert 'to <span class="badge mode-live">live' in html and "Type <code>LIVE</code> first" in html
+    assert 'to <span class="badge mode-live">live' in html and "Type <strong>LIVE</strong> to confirm" in html
     for word in ("", "live", "LIVE "):
         refused = _save(one, confirm=word)
         assert refused.status_code == 403 and "Type LIVE in the field" in refused.text
@@ -786,16 +792,16 @@ def test_a_plan_from_the_shell_that_would_send_orders_asks_for_the_word(console:
     assert _review(one, PLAN_ONLY="").status_code == 303
     html = one.page(one.review)
     assert "was a plan, by PLAN_ONLY=1, and is one no longer: it sends <strong>real orders to Kite</strong>." in html
-    assert "Type <code>LIVE</code> first" in html and _save(one).status_code == 403
+    assert "Type <strong>LIVE</strong> to confirm" in html and _save(one).status_code == 403
     assert _save(one, confirm="LIVE").status_code == 303
     assert _review(one, PLAN_ONLY="1").status_code == 303
     assert "becomes a plan, by PLAN_ONLY=1." in one.page(one.review) and _save(one).status_code == 303
 
 
 def test_the_weekday_guard_is_not_said_to_hold_a_kill_switch(console: Make):
-    assert "a booking run exits at the weekday guard" in console().page()  # NOW is a Monday
+    assert "a booking run ends at once on any day but Wednesday" in console().page()  # NOW is a Monday
     html = console("KILL_SWITCH=1\n").page()
-    assert "exits at the weekday guard" not in html and "goes past the weekday guard on any day" in html
+    assert "ends at once on any day but" not in html and "with real orders to Kite, on any day" in html
 
 
 @pytest.mark.parametrize("value", ["1", ""])  # the default sends orders as well
@@ -806,7 +812,9 @@ def test_a_kill_switch_that_sold_on_paper_and_would_sell_for_real_asks_for_the_w
     assert _review(one, ALLOW_KITE_EXECUTION=value).status_code == 303
     html = one.page(one.review)
     assert 'Stays <span class="badge mode-kill">' in html and "<strong>with real orders to Kite</strong>" in html
-    assert "After this, a run sends real orders that it did not send before. Type <code>LIVE</code> first" in html
+    assert (
+        "After this, a run sends real orders that it did not send before. Type <strong>LIVE</strong> to confirm" in html
+    )
     assert _save(one).status_code == 403 and _save(one, confirm="LIVE").status_code == 303
     assert "sells what the strategy holds, <strong>with real orders to Kite</strong>." in one.page("/runs")
     # and back, or with another setting: nothing becomes real that was not
@@ -851,7 +859,7 @@ def test_the_console_keeps_one_review_and_what_it_was_made_over_drops_it(console
     fourth = _identity(one)
     assert one.post("/settings/save", review=fourth).status_code == 303
     assert one.post("/settings/save", review=fourth).status_code == 409  # and so does its own save
-    assert ".env was changed." not in one.page()  # which was nobody else's
+    assert ".env was changed on the disk." not in one.page()  # which was nobody else's
     assert one.path.read_text() == text + "RISK_FACTOR=0.004\n"
 
 
@@ -874,7 +882,7 @@ def test_a_file_changed_between_the_look_and_the_write_is_not_written_over(conso
 
     monkeypatch.setattr(writes, "env_file", late)
     refused = _save(one, identity)
-    assert refused.status_code == 409 and ".env was changed." in refused.text
+    assert refused.status_code == 409 and ".env was changed on the disk." in refused.text
     assert one.path.read_text().endswith("# by hand\n") and "RISK_FACTOR" not in one.path.read_text()
 
 
@@ -896,7 +904,7 @@ def test_an_editor_that_saves_while_the_new_file_is_prepared_is_not_written_over
     identity = _identity(one)
     _while_it_is_prepared(monkeypatch, lambda: one.path.write_bytes(now_there) if now_there else one.path.unlink())
     refused = _save(one, identity)
-    assert refused.status_code == 409 and ".env was changed." in refused.text
+    assert refused.status_code == 409 and ".env was changed on the disk." in refused.text
     assert (one.path.read_bytes() if one.path.exists() else None) == now_there
     assert sorted(path.name for path in one.root.iterdir()) == [*([".env"] if now_there else []), ".env.lock", "runs"]
 
@@ -951,7 +959,7 @@ def test_a_lock_that_does_not_let_go_does_not_make_a_save_undone(console: Make, 
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(writes, "locked", sticks)
-    assert _save(one, identity).status_code == 303 and ".env was changed." not in one.page()
+    assert _save(one, identity).status_code == 303 and ".env was changed on the disk." not in one.page()
     assert one.told("plan")["risk"] == 0.003
 
 
@@ -967,8 +975,8 @@ def test_a_change_that_only_the_write_saw_stands_as_well(console: Make, monkeypa
     with monkeypatch.context() as patch:
         patch.setattr(writes, "env_file", seen)
         assert _save(one, identity).status_code == 409
-    assert ".env was changed." in one.page() and _save(one, identity).status_code == 409
-    assert one.post("/settings/reload").status_code == 303 and ".env was changed." not in one.page()
+    assert ".env was changed on the disk." in one.page() and _save(one, identity).status_code == 409
+    assert one.post("/settings/reload").status_code == 303 and ".env was changed on the disk." not in one.page()
 
 
 def test_a_change_that_only_reload_or_only_one_look_saw_stands_as_well(console: Make, monkeypatch):
@@ -980,13 +988,13 @@ def test_a_change_that_only_reload_or_only_one_look_saw_stands_as_well(console: 
     with monkeypatch.context() as patch:
         patch.setattr(app_mod, "load", bad)
         assert one.post("/settings/reload").status_code == 409
-    assert ".env was changed." in one.page() and one.post("/runs/start", mode="plan").status_code == 409
+    assert ".env was changed on the disk." in one.page() and one.post("/runs/start", mode="plan").status_code == 409
     assert one.post("/settings/reload").status_code == 303
 
     looks = iter([False])
     real = conf.Configuration.file_is_as_read
     monkeypatch.setattr(conf.Configuration, "file_is_as_read", lambda self: next(looks, True) and real(self))
-    assert ".env was changed." in one.page("/runs") and ".env was changed." in one.page("/runs")
+    assert ".env was changed on the disk." in one.page("/runs") and ".env was changed on the disk." in one.page("/runs")
 
 
 def test_of_two_consoles_over_one_file_the_later_save_is_refused(console: Make, tmp_path, monkeypatch):
@@ -1024,7 +1032,7 @@ def test_of_two_consoles_over_one_file_the_later_save_is_refused(console: Make, 
     added = "RISK_FACTOR=0.003\n" if answers[0] == 303 else "ATR_PERIOD=30\n"
     assert one.path.read_text() == before + added
     late = other if answers[0] == 303 else one
-    assert ".env was changed." in late.page() and late.post("/settings/reload").status_code == 303
+    assert ".env was changed on the disk." in late.page() and late.post("/settings/reload").status_code == 303
 
 
 def test_a_lock_that_another_console_holds_is_waited_for_and_then_said(console: Make, monkeypatch):

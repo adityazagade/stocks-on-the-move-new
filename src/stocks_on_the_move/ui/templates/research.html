@@ -16,11 +16,12 @@
 </form>
 </section>
 <section class="card">
-<h2>Equity</h2>
+<h2>Equity{% if chosen | length > 1 %} <small>press a name below the chart to see it alone, and again for all</small>{% endif %}</h2>
+{% if periods > 1 %}<p class="note"><strong>Different test periods.</strong> The backtests do not cover the same days, and the chart spans all of them. Compare them with that in mind.</p>{% endif %}
 {% include "partials/equity_chart.html" %}
-{% if ribbon %}
-<h3>Regime <small>{{ titles[0] }}: a tall mark is a bull week, a short one a bear week</small></h3>
-<div class="ribbon">{% for d, bull in ribbon %}<i class="{{ 'bull' if bull else 'bear' }}" title="{{ d }} {{ 'bull' if bull else 'bear' }}"></i>{% endfor %}</div>
+{% if ribbon.marks %}
+<h3>Regime of {{ titles[0] }} <small>{{ ribbon.first }} to {{ ribbon.last }}, on the chart's days: a tall mark is a bull week, a short one a bear week</small></h3>
+<div class="ribbon" data-under="equity-chart"><div>{% for m in ribbon.marks %}<i class="{{ 'bull' if m.bull else 'bear' }}" style="left:{{ m.at }}%;width:{{ m.wide }}%" title="{{ m.day }} {{ 'bull' if m.bull else 'bear' }}"></i>{% endfor %}</div></div>
 {% endif %}
 </section>
 <section class="card flush">

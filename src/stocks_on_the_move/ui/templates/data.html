@@ -6,6 +6,7 @@
 {% if held.refused and held.refused.days %}<p class="note"><strong>The last build refused.</strong> {{ held.refused.days | length }} day{{ '' if held.refused.days | length == 1 else 's' }} of its range {{ 'is' if held.refused.days | length == 1 else 'are' }} neither a session nor a holiday, and the store is as it was: {% for day, what in held.refused.named %}{{ day }}, {{ what }}{% if not loop.last %}; {% endif %}{% endfor %}{% if held.refused.more %}; and {{ held.refused.more }} more{% endif %}.</p>{% endif %}
 {% if held.refused_said %}<p class="note bad"><strong>The last build's refusal cannot be shown.</strong> {{ held.refused_said }}</p>{% endif %}
 
+{% if held.store %}<h2 class="over">A backtest can use the days through {{ held.store.last }} <small>{% if held.fetched %}asked for through {{ held.fetched.last }}{% if held.store_is_behind %}; the days after {{ held.store.last }} are not in the store{% endif %}{% endif %}</small></h2>{% endif %}
 <dl class="tiles">
   <div><dt>Days asked for</dt><dd>{% if held.fetched %}{{ held.fetched.first }} to {{ held.fetched.last }} <small>last asked on {{ held.fetched.asked_on }}</small>{% else %}none <small>{{ held.fetched_said }}</small>{% endif %}</dd></div>
   <div><dt>Asked through yesterday</dt><dd>{% if asked_through %}yes{% else %}no{% endif %} <small>yesterday was {{ yesterday }}</small></dd></div>
@@ -16,19 +17,19 @@
 
 <div class="split">
 <section class="card">
-  <h2>Bring up to date</h2>
-  {% if held.fetched %}<p>Asks NSE for what is missing through yesterday, one file at a time, and then builds the store, which takes a minute or two. If a file fails or a day does not add up, the store stays as it was.</p>
-  {% include "partials/update.html" %}
-  {% else %}<p>{{ held.fetched_said }} The first fetch is made in the shell: it is about 2 GB and some hours, with a first day to choose.</p>
-  <pre class="log">uv run --env-file .env python -m stocks_on_the_move.nse_history fetch --from 2010-01-01</pre>{% endif %}
-</section>
-<section class="card">
   <h2>Before an update</h2>
   <ul class="checks">
     <li class="look">{{ ui.icon('look') }}<div><strong>Turn the tunnel off.</strong> NSE is to be asked from your own address, not from the one registered with Kite (ADR-035). The console cannot see which is in use.</div></li>
     {% call ui.check(not run_day, 'Not on the morning of a run.') %}{% if run_day %}<strong>Today is {{ weekday_name }}, the trading weekday.</strong> Update after the run.{% else %}The trading weekday is {{ weekday_name }}, and today is another day.{% endif %}{% endcall %}
   </ul>
   <p class="hint">Before a store is trusted, read what <code>python -m stocks_on_the_move.nse_history check</code> says of it (ADR-039).</p>
+</section>
+<section class="card">
+  <h2>Bring up to date</h2>
+  {% if held.fetched %}<p>Asks NSE for what is missing through yesterday, one file at a time, and then builds the store, which takes a minute or two. If a file fails or a day does not add up, the store stays as it was.</p>
+  {% include "partials/update.html" %}
+  {% else %}<p>{{ held.fetched_said }} The first fetch is made in the shell: it is about 2 GB and some hours, with a first day to choose.</p>
+  <pre class="log">uv run --env-file .env python -m stocks_on_the_move.nse_history fetch --from 2010-01-01</pre>{% endif %}
 </section>
 </div>
 {% endblock %}
