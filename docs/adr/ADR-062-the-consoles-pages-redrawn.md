@@ -1,6 +1,6 @@
 # ADR-062: The console's pages, redrawn
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
@@ -148,3 +148,24 @@ written anew.
 
 - ADR-031 (the console) as ADR-060 carries it forward, ADR-039 (the notes of a
   store's replay), ADR-060 (the NSE data page), ADR-061 (the Settings form)
+
+## Implementation Status
+
+Accepted on 2027-01-01. The owner asked for it to be done "with codex as
+reviewer", and the reviewer accepted it on their behalf.
+
+**Implemented on 2027-01-01** in `da1707e`, with the reviewer's corrections in
+`ebba698`, `de88802` and `174e9a8`. The reviewer, at `de88802`: "approved. It
+can be marked Implemented."
+
+Two readings the code goes by, both agreed with the reviewer:
+
+- What is asked for again while something goes on ends in the page's address
+  being opened, never in a reload: the page on the screen can be the answer to
+  a refused form, and to reload that is to send it again.
+- A portfolio is read more strictly than a run reads it. A line at which the
+  next run would stop is not promoted.
+
+Every page was looked at on a scratch copy of `runs/`, wide and narrow, light
+and dark, empty and full, and driven in a browser: the filter, the sort, the
+switch to the file's own text, the chart, and the way back.

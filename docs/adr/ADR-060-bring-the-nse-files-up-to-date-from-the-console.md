@@ -1,6 +1,6 @@
 # ADR-060: Bring the NSE files up to date from the console
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
@@ -221,3 +221,30 @@ in the index, and is otherwise left as written.
 
 - ADR-031 (the console), ADR-039 (the files, the store, the seven days),
   ADR-042 (`files.locked`), ADR-062 (how the page looks)
+
+## Implementation Status
+
+Accepted on 2027-01-01. The owner asked for it to be done "with codex as
+reviewer", and the reviewer, after two rounds: "Accepted on the owner's
+behalf."
+
+**Implemented on 2027-01-01**: the command and the lock in `ead893f`, the page
+and the console's one lock in `de88802`, the reviewer's corrections in
+`174e9a8`. The reviewer, there: "ADR-060's build is approved on the owner's
+behalf."
+
+Two readings the code goes by, both agreed with the reviewer:
+
+- Only `fetch` makes the directory. Where there is none, `build`, `update` and
+  `check` run nothing, since there is nothing to hold the lock in.
+- "Brought up to yesterday" is what the page says: *Asked through yesterday*.
+  A day whose request failed was asked for too, and the command's output and
+  the store's last day say the rest.
+
+Step 3 of the plan was made on a scratch copy of the owner's log, each file
+linked and the archive faked: to 2027-01-02 with 4,217 sessions and no gap,
+with the day of 2024 whose price file is missing among them. One with a
+request that failed ended with 1 and left the store as it was. The button was
+pressed in a browser against the archive itself, on a small scratch directory.
+
+**Left to the owner**: the first update of their own files.
