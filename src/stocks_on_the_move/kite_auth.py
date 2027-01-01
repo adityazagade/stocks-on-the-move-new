@@ -352,9 +352,11 @@ def _obtain_request_token(login_url: str, settings: AuthSettings, stdin: IO[str]
             "(run from a terminal, or set KITE_REDIRECT_PORT so the login redirect can be captured)"
         )
     try:
-        print(f"Log in to Kite:\n  {login_url}")
+        # flushed: through a pipe these lines would else come when the wait for the login is over (ADR-064)
+        print(f"Log in to Kite:\n  {login_url}", flush=True)
         if listener is not None:
-            print(f"Waiting for the redirect on {listener.redirect_url} (the app's redirect URL in the Kite console)")
+            redirect = f"{listener.redirect_url} (the app's redirect URL in the Kite console)"
+            print(f"Waiting for the redirect on {redirect}", flush=True)
         if interactive:
             print("Or paste the request token / redirected URL here ➜ ", end="", flush=True)
         if settings.open_browser:

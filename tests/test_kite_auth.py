@@ -12,6 +12,8 @@ import logging
 import os
 import socket
 import stat
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -450,3 +452,34 @@ def test_login_timeout_is_a_clear_error(tmp_path):
     with pytest.raises(RuntimeError, match="did not complete within 0 s.*redirect URL") as raised:
         _authenticate(FakeKite("key"), settings, io.StringIO())
     assert type(raised.value) is ka.LoginError
+
+
+def test_the_login_link_is_read_through_a_pipe_while_the_login_still_waits(tmp_path):
+    """The console reads a run through one (ADR-064): a link that comes when the wait is over logs nobody in."""
+    source = (
+        "from pathlib import Path\n"
+        "from stocks_on_the_move import kite_auth as ka\n"
+        "class Settings:\n"
+        f"    redirect_port, open_browser, login_timeout = {_free_port()}, False, 30.0\n"
+        "ka._obtain_request_token('https://kite.example/login?v=3', Settings, None)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", source], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
+    )
+    read: list[str] = []
+
+    def copy():
+        assert child.stdout is not None
+        for line in child.stdout:
+            read.append(line.strip())
+
+    threading.Thread(target=copy, daemon=True).start()
+    try:
+        until = time.monotonic() + 20
+        while len(read) < 3 and child.poll() is None and time.monotonic() < until:
+            time.sleep(0.05)
+        assert child.poll() is None  # it waits
+        assert read[:2] == ["Log in to Kite:", "https://kite.example/login?v=3"] and "Waiting" in read[2]
+    finally:
+        child.kill()
+        child.wait(10)
