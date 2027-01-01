@@ -1,4 +1,4 @@
-"""The console's two file writes (ADR-031): promote the next portfolio and record a cashflow. Nothing else writes.
+"""The console's three file writes: promote the next portfolio, record a cashflow (ADR-031), save ``.env`` (ADR-061).
 
 Everything else in the package reads. ``tests/test_ui.py`` scans the package
 for calls that write and expects them in this module alone, so no path that
@@ -11,14 +11,18 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import shutil
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
+from stocks_on_the_move.files import read_regular, write_atomically
 from stocks_on_the_move.ledger import append_cashflow
+from stocks_on_the_move.ui.configuration import digest_of
 from stocks_on_the_move.ui.runs import RunInfo, newest_booking_run
 
 RUN_GOING = "a booking run is going; it rewrites the next portfolio when it finishes"
@@ -141,3 +145,22 @@ def record_cashflow(path: Path, day: date, amount: str, note: str) -> float:
         raise ValueError("a note is required; it is the row's only explanation")
     append_cashflow(str(path), day, value, note.strip())
     return value
+
+
+class EnvFileMoved(RuntimeError):
+    """The file is not the one that was reviewed."""
+
+
+def env_file(path: Path, text: str, *, over: str) -> None:
+    """Put ``text`` in the place of the ``.env`` at ``path``, where that still has the digest ``over``.
+
+    A link is followed first, so it goes on pointing at the file. The new one
+    is made beside it, never more open than it, and renamed over it; then it
+    is given its mode, whatever the umask took.
+    """
+    real = Path(os.path.realpath(path))
+    if digest_of(read_regular(real)) != over:
+        raise EnvFileMoved
+    mode = stat.S_IMODE(real.stat().st_mode)
+    write_atomically(real, text, newline="", mode=mode, encoding="utf-8")
+    real.chmod(mode)

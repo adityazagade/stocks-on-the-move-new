@@ -766,7 +766,6 @@ def test_backtest_page_shows_the_weekly_table_the_trades_and_the_params(client):
 def test_settings_page_is_redacted_and_marks_what_differs_from_the_defaults(client):
     html = client.get("/settings").text
     assert "test-key" not in html and "test-secret" not in html
-    assert "KITE_API_KEY" not in html and "KITE_API_SECRET" not in html
     for name in ("RUNS_DIR", "KITE_OPEN_BROWSER"):  # the tmp path, and the fixture turns the browser off
         assert f'<div class="setting changed" data-name="{name}">' in html
     for name in ("TRADING_WEEKDAY", "PORTFOLIO_FILE"):  # untouched, and derived from RUNS_DIR, so at its default
@@ -1404,12 +1403,12 @@ def test_a_second_start_while_a_child_runs_is_refused_and_the_panel_polls(launch
 
 
 def test_the_log_stream_sends_the_lines_then_done(client):
-    with client.stream("GET", f"/runs/{NEWEST}/log/stream") as response:
+    with client.stream("GET", f"/runs/{NEWEST}/log/stream", params={"under": "drawn"}) as response:
         body = "".join(response.iter_text())
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "data: 2026-09-09 10:00:00 INFO pipeline:448 Portfolio value at start: 1175000.00\n\n" in body
     assert body.rstrip().endswith("event: done\ndata: end")
-    with client.stream("GET", f"/runs/{NEWEST}/log/stream", params={"skip": 1}) as response:
+    with client.stream("GET", f"/runs/{NEWEST}/log/stream", params={"skip": 1, "under": "drawn"}) as response:
         body = "".join(response.iter_text())
     assert "Portfolio value" not in body and "data: ... done" in body
 
@@ -1419,7 +1418,7 @@ def test_the_rail_polls_while_a_run_is_running_and_rests_after(client):
     assert "<html" not in partial and 'hx-trigger="every 3s"' in partial and 'class="active"' in partial
     page = client.get("/runs/2026-09-14/113000-paper/log").text
     assert 'hx-get="/runs/2026-09-14/113000-paper/rail?tab=log"' in page
-    assert 'data-stream="/runs/2026-09-14/113000-paper/log/stream?skip=1"' in page
+    assert 'data-stream="/runs/2026-09-14/113000-paper/log/stream?skip=1&amp;under=drawn"' in page
     done = client.get(f"/runs/{NEWEST}/log").text
     assert "hx-trigger" not in done and "data-stream" not in done
 
@@ -1442,6 +1441,8 @@ WRITE_CALLS = {
     "_append_row",
     "save_state",
     "write_portfolio",
+    "write_atomically",
+    "chmod",
 }
 
 
@@ -1463,7 +1464,7 @@ def _open_mode(node: ast.Call) -> str:
 
 
 def test_every_file_write_under_ui_lives_in_the_writes_module():
-    """ADR-031: promote and the cashflow row are the only file writes, and the trades ledger is never named there."""
+    """Promote, the cashflow row and ``.env`` are all (ADR-031, ADR-061), and the trades ledger is never named there."""
     for py in sorted(UI_DIR.rglob("*.py")):
         if py.name == "writes.py":
             continue

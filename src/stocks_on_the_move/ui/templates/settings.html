@@ -1,16 +1,53 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
+{% set editing = env_file and not file_changed %}
+{# The field of a setting: as many choices as it has, or a line of text. Empty means that the file does not say. #}
+{% macro field(r) %}
+{% if r.choices %}<select name="{{ r.name }}" id="{{ r.name }}" data-was="{{ r.written or '' }}">
+  <option value=""{% if not r.typed %} selected{% endif %}>{% if r.written == '' %}empty in the file{% else %}not in the file: {{ r.default or 'empty' }}{% endif %}</option>
+  {% for value, label in r.choices %}<option value="{{ value }}"{% if r.typed == value %} selected{% endif %}>{{ label }}</option>
+  {% endfor %}</select>
+{% else %}<input type="text" name="{{ r.name }}" id="{{ r.name }}" value="{{ r.typed }}" data-was="{{ r.written or '' }}" placeholder="{{ r.default or 'empty' }}" autocomplete="off" spellcheck="false">{% endif %}
+{% endmacro %}
 {% block content %}
-<header class="page"><h1>Settings</h1><p class="sub">what a run would see{% if env_file %}, from {{ ui.path(env_file.path) }} and the environment the console was started in{% endif %} · credentials removed</p></header>
-{% if did == 'reload' %}<p class="note good"><strong>{{ ui.file(env_file.path) }} was read again.</strong> What it says is in force.</p>{% endif %}
-{% if error %}<p class="note bad pre">{{ error }}</p>{% endif %}
+<header class="page"><h1>Settings</h1><p class="sub">what a run would see{% if env_file %}, from {{ ui.path(env_file.path) }} and the environment the console was started in{% endif %}</p></header>
+{% if did in ('save', 'reload') and editing %}<p class="note good"><strong>{{ 'Saved.' if did == 'save' else 'The file was read again.' }}</strong> What it says is in force, but for a name that was set outside it. Pages that were open before have to be opened again.</p>{% endif %}
+{% if error %}<p class="note bad pre" role="alert">{{ error }}</p>{% endif %}
 {% if not env_file %}<p class="lead">This page is read-only: the console was started without a file of its own. To edit <code>.env</code> here, start it with <code>uv run --no-env-file stocks-on-the-move-ui --env-file .env</code>.</p>{% endif %}
+<div class="bar" data-settings hidden>
+  <label class="search">{{ ui.icon('search') }}<input type="search" data-find aria-label="Show only the settings that contain" placeholder="Find a setting"></label>
+  <label class="switch"><input type="checkbox" data-only-changed> only those not at their default</label>
+  {% if editing %}<span class="count" data-edited></span>
+  <button type="submit" form="settings-form" class="btn primary">Review the change</button>{% endif %}
+</div>
+{% if editing %}<form method="post" action="/settings/review" id="settings-form" autocomplete="off">
+<input type="hidden" name="{{ token_field }}" value="{{ token }}">
+<p class="hint">An empty field means that the file does not say, and the default holds. The first press writes nothing: it shows what would change.</p>{% endif %}
+
 {% for title, rows in groups %}
 <section class="card settings"><h2>{{ title }}</h2>
 {% for r in rows %}<div class="setting{{ ' changed' if r.changed }}" data-name="{{ r.name }}">
-  <div class="what"><strong>{{ r.name }}</strong><p>{{ r.description }}</p></div>
-  <div class="value"><span class="now">{{ r.value or '—' }}</span>{% if r.changed %}<small>default {{ r.default or 'empty' }}</small>{% else %}<small>the default</small>{% endif %}</div>
+  <div class="what"><strong>{% if r.how == 'edit' %}<label for="{{ r.name }}">{{ r.name }}</label>{% else %}{{ r.name }}{% endif %}</strong><p>{{ r.description }}</p></div>
+  <div class="value">
+  {% if r.how == 'edit' %}{{ field(r) }}
+    <small>{% if r.changed %}default {{ r.default or 'empty' }}{% else %}the default{% endif %}{% if r.bounds %} · {{ r.bounds }}{% endif %}</small>
+    {% if r.written == '' %}<small>The file has the name with nothing after it. An empty field leaves that line as it is.</small>{% endif %}
+  {% else %}<span class="now">{{ r.value or '—' }}</span><small>{% if r.changed %}default {{ r.default or 'empty' }}{% else %}the default{% endif %}</small>
+    {% if r.how == 'take_out' %}<label class="out"><input type="checkbox" name="take_out" value="{{ r.name }}"{% if r.name in out %} checked{% endif %}> take it out of the file</label><small>It is for one run. Put it in by hand, or in the shell.</small>
+    {% elif r.how == 'one_run' %}<small>For one run. Put it in by hand, or in the shell.</small>
+    {% elif r.how == 'by_hand' %}<small>Changed by hand{% if r.written is not none %}; the file has it{% endif %}.</small>
+    {% elif r.how == 'outside' %}<small class="wins">Set outside the file, and that wins{% if r.written is not none %} over the line in the file{% endif %}.</small>{% endif %}
+  {% endif %}</div>
 </div>
 {% endfor %}</section>
 {% endfor %}
+{% if editing %}<p class="end"><button type="submit" class="btn primary">Review the change</button></p></form>{% endif %}
+
+<section class="card settings"><h2>Kite credentials</h2>
+<p class="hint">Changed by hand. Their values are not shown anywhere on this page.</p>
+{% for name, said in credentials %}<div class="setting"><div class="what"><strong>{{ name }}</strong></div><div class="value"><span class="now">{{ said }}</span></div></div>
+{% endfor %}</section>
+{% if unread %}<section class="card"><h2>Names that no setting reads</h2>
+<p>{% for name in unread %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<p class="hint">In the file, without their values here. What the console starts receives them.</p></section>{% endif %}
 {% endblock %}

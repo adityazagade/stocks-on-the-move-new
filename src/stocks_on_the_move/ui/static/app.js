@@ -101,6 +101,34 @@
     });
   }
 
+  /* ── the settings ───────────────────────────────────────────────────── */
+  function bindSettings() {
+    var bar = document.querySelector('[data-settings]');
+    if (!bar) { return; }
+    var find = bar.querySelector('[data-find]'), only = bar.querySelector('[data-only-changed]');
+    var said = bar.querySelector('[data-edited]');
+    function apply() {
+      var asked = find.value.trim().toLowerCase(), edited = 0;
+      all('.setting[data-name]').forEach(function (row) {
+        var field = row.querySelector('[data-was]'), out = row.querySelector('[name="take_out"]');
+        var typed = field ? field.value.trim() !== field.dataset.was.trim() : Boolean(out && out.checked);
+        row.classList.toggle('edited', typed);
+        if (typed) { edited += 1; }
+        var found = (row.dataset.name + ' ' + row.querySelector('.what').textContent).toLowerCase().indexOf(asked) >= 0;
+        row.hidden = !(found && (!only.checked || row.classList.contains('changed') || typed));
+      });
+      all('.settings').forEach(function (card) {
+        var rows = all('.setting[data-name]', card);
+        card.hidden = rows.length > 0 && rows.every(function (row) { return row.hidden; });
+      });
+      if (said) { said.textContent = edited ? edited + (edited === 1 ? ' setting edited' : ' settings edited') : 'Nothing edited'; }
+    }
+    bar.hidden = false;
+    document.addEventListener('input', apply);
+    window.addEventListener('pageshow', apply);  // a browser puts back what was typed when one goes back
+    apply();
+  }
+
   /* ── logs ───────────────────────────────────────────────────────────── */
   function toTheEnd() { all('[data-follow]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; }); }
 
@@ -120,6 +148,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     drawAll();
     bindTools();
+    bindSettings();
     toTheEnd();
     all('[data-stream]').forEach(function (pre) { pre.scrollTop = pre.scrollHeight; stream(pre); });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);

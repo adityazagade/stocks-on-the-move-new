@@ -78,15 +78,16 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 
 ## The console
 
-`stocks-on-the-move-ui` (ADR-060, ADR-062) serves a view of `runs/` on
+`stocks-on-the-move-ui` (ADR-060, ADR-061, ADR-062) serves a view of `runs/` on
 `http://127.0.0.1:8766/`: every run with its twelve-step rail and its
 tables, the account as the newest booking run left it with the two ledgers
 and an equity curve, the backtests side by side, what is in hand of NSE's
-daily files, and the settings a run would see with the credentials removed. It starts the way a run does, so it
-sees the same `.env`:
+daily files, and the settings a run would see with the credentials removed.
+It reads the same `.env` as a run, by itself and not through uv, so that it
+can also edit it:
 
 ```sh
-uv run --env-file .env stocks-on-the-move-ui    # --port moves it off 8766
+uv run --no-env-file stocks-on-the-move-ui --env-file .env    # --port moves it off 8766
 ```
 
 It binds to the loopback interface only, computes no number of its own and
@@ -103,7 +104,12 @@ onto its page as it goes. The
 Promote page shows current against next beside the run's order verdicts
 and copies the file; the Account page records a deposit or withdrawal as
 one cash-ledger row; the NSE data page brings NSE's files and the
-backtest's store up to date, as `nse_history update` does in the shell.
+backtest's store up to date, as `nse_history update` does in the shell. The
+Settings page edits `.env`: the first press shows what would change, the
+second writes it, and it is in force at once, for the console and for what it
+starts. A change that makes booking runs live asks for the word `LIVE`. The
+credentials and the account's own files are changed by hand, and after any
+change by hand nothing starts until the file is read again from the console.
 Those, and starting a run, are all the console does. The trades ledger is
 read-only everywhere.
 

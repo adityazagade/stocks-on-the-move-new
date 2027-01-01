@@ -105,7 +105,7 @@ number on a page is the number in the file, in a table with at most four
 decimals (ADR-062: point at it, or turn on "as in the file", for the rest):
 
 ```sh
-uv run --env-file .env stocks-on-the-move-ui    # http://127.0.0.1:8766/
+uv run --no-env-file stocks-on-the-move-ui --env-file .env    # http://127.0.0.1:8766/
 ```
 
 The band across the top says which mode a booking run from this `.env`
@@ -117,11 +117,35 @@ The Today page opens with the week's three steps, plan, book and promote,
 and where each stands by the files. It starts a run too: a plan with one button, a booking run with
 another, and a live environment asks you to type `LIVE` first. The console
 starts the same command as a child process and sets `PLAN_ONLY` alone, so
-whether the booking run is paper or live is the `.env` the console was
-started from; `KILL_SWITCH=1` gets no booking button at all. The child's
+whether the booking run is paper or live is the `.env` that the console goes
+by; `KILL_SWITCH=1` gets no booking button at all. The child's
 output appears on the page with the Kite login as a link, the run directory
 it creates is linked as soon as it exists, and the run's log streams into
 its log tab while the twelve-step rail fills in.
+
+The Settings page edits that `.env` (ADR-061). The `--env-file` at the end of
+the command is the console's own: it reads the file, and `--no-env-file` keeps
+uv from reading one as well. What the shell had set before wins over the file,
+as it does with uv; the page marks such a name and offers no edit. Started as
+a run is, with `uv run --env-file .env stocks-on-the-move-ui`, the console
+does all the rest and the page is read-only.
+
+- *Two presses.* The first writes nothing and shows each change, what follows
+  from it and what a booking run would be. The second writes. Where a booking
+  run becomes live, whatever the cause, you type `LIVE`.
+- *In force at once*, for the console and the next run it starts. Tabs that
+  were open before have to be opened again; their buttons are refused.
+- *By hand* you change the two credentials, the account's six files, the
+  session file and the two caches. After a change by hand every page says that
+  `.env` was changed and nothing starts until you press "Reload it".
+- *Refused lines.* The console takes only lines that it and uv are sure to
+  read alike (ADR-063) and refuses the whole file otherwise, by the line's
+  number. The one you may meet: a comment behind a value with a quote mark in
+  it, as in `RISK_FACTOR=0.002  # owner's`. Put it on a line of its own. uv
+  can lose every setting below such a line, `ALLOW_KITE_EXECUTION=0` among
+  them, and starts the run all the same.
+- A setting's name is in capitals, in the file and in the shell: the console
+  does not start with a `plan_only` beside `PLAN_ONLY`.
 
 `mprocs` in the checkout (ADR-032, `brew install mprocs`) does the starting
 for you: the console comes up with the browser tab, and `plan`, `check`,
@@ -154,6 +178,13 @@ TRADING_WEEKDAY=$(( $(TZ=Asia/Kolkata date +%u) - 1 )) \
 The run creates the directory, its two ledgers with headers and its state
 file, starts from `STARTING_CASH` with no positions, and leaves its
 artifacts there too (ADR-029).
+
+To see that account on the console, give the layer to uv and the file to the
+console. What the layer sets wins, and the page does not edit it:
+
+```sh
+uv run --env-file .env.paper stocks-on-the-move-ui --env-file .env --port 8767
+```
 
 Leave `CACHE_DIR` alone: the candle cache is plain market data, sharing it
 saves a few thousand API calls, and the code repairs it if it is stale.
@@ -1342,7 +1373,8 @@ replay of a store and its account between two runs (ADR-039), neither going
 to the network; `tests/test_golden.py` is the golden-file regression test
 (below); `tests/test_pipeline.py`
 everything above the helpers, including whole `run(ctx)` calls in bull, bear
-and kill-switch markets; `tests/test_ui.py` the console (ADR-060): its import
+and kill-switch markets; `tests/test_ui.py` the console (ADR-060; its `.env` is in
+`tests/test_ui_env.py` and `tests/test_envfile.py`): its import
 boundary, the vendored files' digests, and every page against a fixture
 tree assembled from the golden tables, a table by the file's own text, which
 a cell keeps in its title where it shows less (ADR-062); `tests/test_outside.py`,

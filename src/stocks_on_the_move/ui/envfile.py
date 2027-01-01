@@ -1,9 +1,13 @@
-"""The text of one ``.env``: what it says, and the same text with some of its settings changed (ADR-061).
+"""The text of one ``.env``: what it says, and the same text with some of its settings changed (ADR-061, ADR-063).
 
 The console is the file's one loader, so it takes only the lines that it and
 uv are sure to read alike, and refuses the whole file for any other. Nothing
 here opens or writes a file, and no message repeats a line: a line can hold a
 credential.
+
+Three kinds of line look right and are not read by uv as they look: it goes on
+into the next line, or loses the last, and starts the command all the same
+with what is left. Those are refused with a message of their own.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ _BARE = r"[A-Za-z0-9_./:,+@%~=-]+"
 _LINE = re.compile(
     rf"""[ \t]*(?:export[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*
     (?P<value> (?P<bare>{_BARE}) | '(?P<single>[^']*)' | "(?P<double>[^"\\$]*)" )?
-    (?: [ \t]*$ | (?:(?<=[ \t])|[ \t]+)\#.*$ )""",
+    (?: [ \t]*$ | (?:(?<=[ \t])|[ \t]+)(?P<comment>\#.*)$ )""",
     re.VERBOSE | re.DOTALL,
 )
 _BLANK_OR_COMMENT = re.compile(r"[ \t]*(?:#.*)?$", re.DOTALL)
@@ -76,11 +80,25 @@ def _body(line: str) -> str:
 
 
 def _assignment(body: str) -> re.Match[str] | None:
-    """The line as ``NAME=value``, where it is one that is read."""
+    """The line as ``NAME=value``, where it is written as one."""
     found = _LINE.match(body)
     if found is None or _has_control(found["single"] or "") or _has_control(found["double"] or ""):
         return None
     return found
+
+
+def _read_otherwise(found: re.Match[str] | None, body: str, *, ended: bool) -> str | None:
+    """Why uv would not read a line as it looks (ADR-063), or ``None`` where it does."""
+    if not ended and body[-1:].isspace():
+        return "is the last, ends in white space and has no line end, and uv would lose it: take the white space away"
+    if found is not None and "\\" in (found["single"] or ""):
+        return "has a backslash in its value, and uv can read on into the next line: a value has none"
+    if found is not None and re.search(r"""['"\\]""", found["comment"] or ""):
+        return (
+            "has a quote mark or a backslash in the comment behind its value, and uv can read on into the next line: "
+            "put the comment on a line of its own"
+        )
+    return None
 
 
 def parse(text: str, settings: Collection[str]) -> EnvText:
@@ -88,11 +106,14 @@ def parse(text: str, settings: Collection[str]) -> EnvText:
     lines: list[Line] = []
     given: dict[str, int] = {}
     for number, line in enumerate(_split(text), start=1):
-        body = _body(line)
-        if _BLANK_OR_COMMENT.match(body):
+        body, ended = _body(line), line.endswith("\n")
+        blank = _BLANK_OR_COMMENT.match(body) is not None
+        found = None if blank else _assignment(body)
+        if not (blank and "#" in body) and (why := _read_otherwise(found, body, ended=ended)):
+            raise EnvFileError(f"line {number} {why}")
+        if blank:
             lines.append(Line(line))
             continue
-        found = _assignment(body)
         if found is None:
             raise EnvFileError(f"line {number} is not one the console reads: give NAME=value, or put it in quotes")
         name = found["name"]
@@ -110,12 +131,19 @@ def parse(text: str, settings: Collection[str]) -> EnvText:
     return EnvText(tuple(lines))
 
 
+CANNOT_BE_WRITTEN = "a single quote, a backslash, a line's end and a control character cannot be written"
+
+
+def can_be_written(value: str) -> bool:
+    return not ("'" in value or "\\" in value or _has_control(value))
+
+
 def spelled(value: str) -> str:
     """A value as it is written: as it is where that reads back, else in single quotes."""
     if re.fullmatch(_BARE, value):
         return value
-    if "'" in value or _has_control(value):
-        raise EnvFileError("a value with a single quote, a line's end or a control character in it is not written")
+    if not can_be_written(value):
+        raise EnvFileError(f"{CANNOT_BE_WRITTEN} and the value is not written")
     return f"'{value}'"
 
 

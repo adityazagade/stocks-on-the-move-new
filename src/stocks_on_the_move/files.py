@@ -40,7 +40,9 @@ def read_regular(path: Path, *, through_links: bool = False) -> str:
         os.close(fd)
 
 
-def write_atomically(path: Path, text: str, *, newline: str | None = None, mode: int = 0o666) -> None:
+def write_atomically(
+    path: Path, text: str, *, newline: str | None = None, mode: int = 0o666, encoding: str | None = None
+) -> None:
     """Write ``text`` to a new file beside ``path`` and rename it over ``path`` (ADR-042).
 
     A write that is cut short leaves ``path`` as it was, never a shorter file
@@ -49,12 +51,12 @@ def write_atomically(path: Path, text: str, *, newline: str | None = None, mode:
     the file's, as ``open`` takes it: ``""`` for text that already has the
     line ends it is to keep, which is what the ``csv`` module writes.
     ``mode`` is the new file's, less the umask; the default is what a plain
-    write asks for.
+    write asks for. So is ``encoding``'s, which is the locale's.
     """
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(fd, "w", newline=newline) as f:
+        with os.fdopen(fd, "w", newline=newline, encoding=encoding) as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())

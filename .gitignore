@@ -13,8 +13,10 @@ wheels/
 .ruff_cache/
 .pytest_cache/
 
-# Secrets (copy .env.example -> .env)
+# Secrets (copy .env.example -> .env). The console writes a new .env beside the old one and renames it (ADR-061).
 .env
+.env.*
+!.env.example
 
 # Kite access token cached by the run (ADR-005). It lives under ~/.config by default;
 # these patterns guard against KITE_SESSION_FILE being pointed into the tree.

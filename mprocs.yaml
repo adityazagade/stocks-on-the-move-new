@@ -1,6 +1,7 @@
 # The cockpit (ADR-032): `mprocs` in the checkout starts the console and opens the browser tab; every
 # other row waits for `s`. Each row is a command the docs give by hand, and nothing here reads .env:
-# uv does, through --env-file. mprocs is optional (brew install mprocs); the rows run without it.
+# the console reads it itself (ADR-061), and uv reads it for the others, through --env-file. mprocs is
+# optional (brew install mprocs); the rows run without it.
 #
 # There is no paper or live row on purpose. A booking run starts from the console's Today page, behind
 # its token and the typed word LIVE, or from the shell by the README's command. A row here starts on
@@ -9,8 +10,9 @@ scrollback: 10000
 
 procs:
   console:
-    # The operator console over runs/ (ADR-031), plus the browser tab once the port answers.
-    shell: uv run --env-file .env stocks-on-the-move-ui --open
+    # The operator console over runs/ (ADR-060), plus the browser tab once the port answers. The last
+    # --env-file is the console's own: it reads the file and can edit it, so uv is to read none.
+    shell: uv run --no-env-file stocks-on-the-move-ui --env-file .env --open
     stop: SIGINT
   plan:
     # A plan: logs in, decides every step, sends nothing and books nothing (ADR-022). Its directory

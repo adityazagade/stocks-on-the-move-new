@@ -23,6 +23,7 @@ from stocks_on_the_move.ui import envfile, security
 from stocks_on_the_move.ui.envfile import EnvFileError, EnvText
 
 SETTING_NAMES = frozenset(name.upper() for name in Settings.model_fields)
+PATH_SETTINGS = tuple(name for name, field in Settings.model_fields.items() if field.annotation is Path)
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ class Configuration:
     file: EnvFile | None = field(default=None, repr=False)  # none: the console was given no file, and edits none
     token: str = field(default_factory=security.new_token, repr=False)
     identity: str = field(default_factory=lambda: secrets.token_hex(8))
-    file_changed: bool = False  # the file is no longer the one this was made from: no act but Reload
+    file_changed: bool = False  # it was seen to be another than this was made from: no act but Reload, until then
 
     @property
     def band(self) -> Band:
@@ -98,9 +99,27 @@ class Configuration:
             return False
 
 
+def at_home(path: str, environment: Mapping[str, str]) -> str:
+    """``path`` with a leading ``~`` put in full, as a process with ``environment`` does it.
+
+    ``HOME`` can be one of the file's names, and then it is the child's and
+    not the console's own.
+    """
+    path = path.strip()
+    if "HOME" in environment and (path == "~" or path.startswith("~/")):
+        return environment["HOME"].rstrip("/") + path[1:] or "/"
+    return str(Path(path).expanduser())
+
+
 def settings_from(environment: Mapping[str, str]) -> Settings:
     """What ``Settings.from_env()`` makes of ``environment`` in a child. Every setting's name there is in capitals."""
     values = {name.lower(): environment[name] for name in SETTING_NAMES & environment.keys()}
+    for name in PATH_SETTINGS:
+        try:
+            values[name] = at_home(values.get(name, str(Settings.model_fields[name].default)), environment)
+        except RuntimeError:
+            why = "the home directory that ~ stands for is not known"
+            raise SettingsError(f"Configuration error in the environment:\n  {name.upper()}: {why}") from None
     try:
         return Settings.from_values(**values)
     except ValidationError as exc:

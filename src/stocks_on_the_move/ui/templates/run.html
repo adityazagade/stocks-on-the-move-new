@@ -20,7 +20,7 @@
   <div><dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} <small>last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}</small>{% endif %}</dd></div>
 </dl>
 {% elif tab == 'log' %}
-<pre class="log tall" id="log"{% if run.display_status == 'running' %} data-stream="/runs/{{ run.id }}/log/stream?skip={{ log | length }}"{% endif %}>{% for line in log %}{{ ui.log_line(line) }}
+<pre class="log tall" id="log"{% if run.display_status == 'running' %} data-stream="/runs/{{ run.id }}/log/stream?skip={{ log | length }}&amp;under={{ drawn_under }}"{% endif %}>{% for line in log %}{{ ui.log_line(line) }}
 {% endfor %}</pre>
 {% elif tab == 'meta' %}
 <pre class="json tall">{{ meta_json }}</pre>

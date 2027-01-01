@@ -1,13 +1,13 @@
 """The console's routes (ADR-061). ``create_app`` builds it over a configuration; ``main`` serves it on loopback.
 
 Every page is a view over ``runs/``, NSE's files and the settings; the pages
-never compute a strategy number. Five acts, each behind the token in
+never compute a strategy number. Six acts, each behind the token in
 ``security.py`` and the Host check, and one at a time: start the command as a
 child process in a mode no higher than the environment allows, and bring NSE's
 files up to date as another (``launcher.py``); promote the next portfolio, and
-append a cash-ledger row (``writes.py``); read the ``.env`` again. A page and
-an act take the configuration once and go by it to their end
-(``configuration.py``).
+append a cash-ledger row (``writes.py``); save a change to the ``.env`` that
+was reviewed (``env_edit.py``), and read the file again. A page and an act
+take the configuration once and go by it to their end (``configuration.py``).
 """
 
 from __future__ import annotations
@@ -24,14 +24,15 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 import uvicorn
-from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -42,13 +43,13 @@ from stocks_on_the_move.context import ist_now
 from stocks_on_the_move.kite_auth import load_session, session_is_live
 from stocks_on_the_move.ledger import last_resize_date, load_state
 from stocks_on_the_move.settings import SettingsError
-from stocks_on_the_move.ui import display, nse_files, research, security, writes
+from stocks_on_the_move.ui import display, env_edit, nse_files, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.configuration import Configuration, load
 from stocks_on_the_move.ui.envfile import EnvFileError
 from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy, Seen
 from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
-from stocks_on_the_move.ui.settings_view import settings_groups
+from stocks_on_the_move.ui.settings_view import credentials, setting_groups, unread_names
 
 HERE = Path(__file__).parent
 DEFAULT_PORT = 8766
@@ -67,6 +68,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 )
 
 
+TAKE_OUT = "take_out"  # the form's field for a name that is only to be taken out of the file
 OLD_PAGE = "This page was drawn before the console's settings last changed, or before it was last started."
 DRAWN_UNDER = "X-Console-Drawn-Under"  # the configuration a page was drawn under, on what a part of it asks for
 CHANGED_BY_HAND = "The .env was changed since the console read it. Reload it first, and then do this again."
@@ -74,13 +76,24 @@ CHANGED_BY_HAND = "The .env was changed since the console read it. Reload it fir
 
 @dataclass
 class State:
-    """What the console goes by now. Replaced under the lock that every act takes, and whole."""
+    """What the console goes by now, and the one change that was reviewed. Replaced under the lock that acts take."""
 
     configuration: Configuration
+    review: env_edit.Review | None = None
 
 
 def _json_for_html(data: Any) -> str:
     return json.dumps(data).replace("<", "\\u003c")
+
+
+def _address(request: Request) -> str:
+    """Of what was asked for, as it can stand in a header: the path comes decoded, and can hold anything."""
+    return quote(request.scope["path"]) + (f"?{request.url.query}" if request.url.query else "")
+
+
+async def form_fields(request: Request) -> list[tuple[str, str]]:
+    """Every field of a form whose names are not known beforehand, in its order."""
+    return [(name, value) for name, value in (await request.form()).multi_items() if isinstance(value, str)]
 
 
 def create_app(
@@ -114,13 +127,15 @@ def create_app(
 
         Where the file does not read as it did, a save may be between its two
         steps, so the lock is waited for before the file is said to be changed.
+        Once that is said it stands until Reload, whatever becomes of the file.
         """
         c = state.configuration
-        if c.file_is_as_read():
+        if c.file_changed or c.file_is_as_read():
             return c
         with acting:
-            c = state.configuration
-            return c if c.file_is_as_read() else dataclasses.replace(c, file_changed=True)
+            if not state.configuration.file_changed and not state.configuration.file_is_as_read():
+                state.configuration, state.review = dataclasses.replace(state.configuration, file_changed=True), None
+            return state.configuration
 
     def render(request: Request, c: Configuration, name: str, status_code: int = 200, **context: Any) -> Response:
         by = {"band": c.band, "token": c.token, "drawn_under": c.identity, "file_changed": c.file_changed}
@@ -290,12 +305,20 @@ def create_app(
         return render(request, c, "run.html", nav="runs", run=run, tab="summary")
 
     @app.get("/runs/{day}/{name}/log/stream")
-    def log_stream(day: str, name: str, skip: int = 0) -> StreamingResponse:
-        """Server-sent events: the log's lines after the first ``skip``, then new ones as they land, then ``done``."""
+    def log_stream(day: str, name: str, skip: int = 0, under: str = "") -> StreamingResponse:
+        """Server-sent events: the log's lines after the first ``skip``, then new ones as they land, then ``done``.
+
+        A browser asks again by itself when it loses the stream. One whose page
+        was drawn ``under`` another configuration is told that it is done, which
+        opens the page anew: another account can have a run of the same name.
+        """
         c = in_force()
-        run = get_run(c, day, name)
+        run = get_run(c, day, name) if under == c.identity else None
 
         async def events() -> AsyncIterator[str]:
+            if run is None:
+                yield "event: done\ndata: end\n\n"
+                return
             sent = max(skip, 0)
             while True:
                 lines = runs_mod.read_log(run, max_lines=None)
@@ -312,13 +335,18 @@ def create_app(
 
     @app.get("/runs/{day}/{name}/{tab}", response_class=HTMLResponse)
     def run_tab(request: Request, day: str, name: str, tab: str, sort: str = "", desc: bool = False) -> Response:
-        c = in_force()
-        run = get_run(c, day, name)
+        c, page = in_force(), _address(request)
         if tab == "rail":
             tab = request.query_params.get("tab", "summary")
+            page = quote(f"/runs/{day}/{name}" if tab == "summary" else f"/runs/{day}/{name}/{tab}")
+            if old := drawn_before(request, c, page):
+                return old
+            run = get_run(c, day, name)
             going = run.display_status == "running"
-            page = f"/runs/{run.id}" if tab == "summary" else f"/runs/{run.id}/{tab}"
             return render_polled(request, c, "partials/progress.html", going=going, page=page, run=run, tab=tab)
+        if old := drawn_before(request, c, page):
+            return old
+        run = get_run(c, day, name)
         if tab == "log":
             return render(request, c, "run.html", nav="runs", run=run, tab=tab, log=runs_mod.read_log(run))
         if tab == "meta":
@@ -340,8 +368,7 @@ def create_app(
             "empty_text": "no rows" if run.has(f"{tab}.csv") else "not written yet",
         }
         if request.headers.get("HX-Request"):
-            page = f"{request.url.path}?{request.url.query}"
-            return drawn_before(request, c, page) or render(request, c, "partials/table.html", **context)
+            return render(request, c, "partials/table.html", **context)
         return render(request, c, "run.html", **context)
 
     # -- account and the two file writes ----------------------------------------
@@ -475,6 +502,8 @@ def create_app(
     @app.get("/research/{name}", response_class=HTMLResponse)
     def backtest_page(request: Request, name: str, sort: str = "", desc: bool = False) -> Response:
         c = in_force()
+        if old := drawn_before(request, c, _address(request)):
+            return old
         bt = research.load_backtest(c.settings.runs_dir, name)
         if bt is None:
             raise HTTPException(status_code=404, detail="There is no such backtest.")
@@ -496,8 +525,7 @@ def create_app(
             "chart_json": _json_for_html(research.chart_data([bt])),
         }
         if request.headers.get("HX-Request"):
-            page = f"{request.url.path}?{request.url.query}"
-            return drawn_before(request, c, page) or render(request, c, "partials/table.html", **context)
+            return render(request, c, "partials/table.html", **context)
         return render(request, c, "backtest.html", **context)
 
     # -- NSE's files --------------------------------------------------------------
@@ -559,16 +587,93 @@ def create_app(
             return RedirectResponse("/data", status_code=303)
 
     # -- settings ---------------------------------------------------------------
-    def settings_context(c: Configuration, error: str = "") -> dict[str, Any]:
-        return {"nav": "settings", "error": error, "groups": settings_groups(c.settings), "env_file": c.file}
+    def settings_context(
+        c: Configuration, error: str = "", typed: Mapping[str, str] | None = None, out: Collection[str] = ()
+    ) -> dict[str, Any]:
+        return {
+            "nav": "settings",
+            "error": error,
+            "groups": setting_groups(c, typed),
+            "credentials": credentials(c),
+            "unread": unread_names(c),
+            "env_file": c.file,
+            "out": out,
+        }
 
     def child_is_going() -> bool:
         return any(child is not None and child.running for child in (launcher.current, launcher.update))
 
     @app.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request, did: str = "") -> Response:
+    def settings_page(request: Request, did: str = "", again: bool = False) -> Response:
+        """``again`` is the way back from the review: what was typed still stands in the fields."""
         c = in_force()
-        return render(request, c, "settings.html", did=did, **settings_context(c))
+        review = state.review if again else None
+        typed = review.typed if review is not None else {}
+        out = [change.name for change in review.changes if change.after is None] if review is not None else []
+        return render(request, c, "settings.html", did=did, **settings_context(c, typed=typed, out=out))
+
+    @app.post("/settings/review", response_class=HTMLResponse)
+    def review_action(request: Request, sent: Annotated[list[tuple[str, str]], Depends(form_fields)]) -> Response:
+        """The first press. It writes nothing: it works the change out, and keeps it to be shown and saved."""
+        fields = {name: value for name, value in sent if name not in (security.FIELD, TAKE_OUT)}
+        out = [value for name, value in sent if name == TAKE_OUT]
+        with acting:
+            c = in_force()
+            require_token(request, c, dict(sent).get(security.FIELD))
+
+            def refuse(status: int, why: str) -> Response:
+                context = settings_context(c, why, typed=fields, out=out)
+                return render(request, c, "settings.html", status_code=status, **context)
+
+            if c.file_changed:
+                return refuse(409, CHANGED_BY_HAND)
+            try:
+                state.review = env_edit.review(c, env_edit.asked_for(c, fields, out))
+            except (env_edit.NotAChange, EnvFileError, SettingsError) as exc:
+                return refuse(400, f"Not taken: {exc}")
+            return RedirectResponse("/settings/review", status_code=303)
+
+    @app.get("/settings/review", response_class=HTMLResponse)
+    def review_page(request: Request) -> Response:
+        c, review = in_force(), state.review
+        if review is None or c.file_changed:
+            return RedirectResponse("/settings", status_code=303)
+        return render(request, c, "review.html", nav="settings", review=review, env_file=c.file)
+
+    @app.post("/settings/save", response_class=HTMLResponse)
+    def save_action(
+        request: Request,
+        review_id: Annotated[str, Form(alias="review")] = "",
+        confirm: Annotated[str, Form()] = "",
+        form_token: Annotated[str | None, Form(alias=security.FIELD)] = None,
+    ) -> Response:
+        """The second press. It carries no value: what is written is what was reviewed."""
+        with acting:
+            c = in_force()
+            require_token(request, c, form_token)
+            review = state.review
+            if c.file is None or c.file_changed or review is None or review.identity != review_id:
+                why = CHANGED_BY_HAND if c.file_changed else "Not saved: that review is no longer kept. Make it again."
+                return render(request, c, "settings.html", status_code=409, **settings_context(c, why))
+
+            def refuse(status: int, why: str) -> Response:
+                context = {"nav": "settings", "review": review, "env_file": c.file, "error": f"Not saved: {why}"}
+                return render(request, c, "review.html", status_code=status, **context)
+
+            if child_is_going():
+                return refuse(409, "something that the console started is going. Save when it has ended.")
+            if review.needs_the_word and confirm != LIVE_WORD:
+                return refuse(403, f"a booking run would send real orders after this. Type {LIVE_WORD} in the field.")
+            assert review.after.file is not None
+            try:
+                writes.env_file(c.file.path, review.after.file.text.text, over=review.over)
+            except writes.EnvFileMoved:  # in the moment since it was looked at
+                c = in_force()
+                return render(request, c, "settings.html", status_code=409, **settings_context(c, CHANGED_BY_HAND))
+            except OSError as exc:
+                return refuse(409, f"{c.file.path} was not written: {exc.strerror or type(exc).__name__}.")
+            state.configuration, state.review = review.after, None
+            return RedirectResponse("/settings?did=save", status_code=303)
 
     @app.post("/settings/reload", response_class=HTMLResponse)
     def reload_action(
@@ -587,7 +692,7 @@ def create_app(
             if child_is_going():
                 return refuse("something that the console started is going. Reload when it has ended.")
             try:
-                state.configuration = load(c.outside, c.file.path)
+                state.configuration, state.review = load(c.outside, c.file.path), None
             except (EnvFileError, SettingsError) as exc:
                 return refuse(str(exc))
             return RedirectResponse("/settings?did=reload", status_code=303)

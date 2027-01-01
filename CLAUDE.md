@@ -60,7 +60,7 @@ uv run ruff check --fix . && uv run ruff format .
 uv run ty check                           # type checking, blocking (ADR-010)
 uv run pre-commit run --all-files         # everything CI runs (ADR-011), secret scan included
 uv run --env-file .env python -m stocks_on_the_move.settings --check   # the configuration a run sees
-uv run --env-file .env stocks-on-the-move-ui                            # the console over runs/, 127.0.0.1:8766 (ADR-031)
+uv run --no-env-file stocks-on-the-move-ui --env-file .env              # the console, 127.0.0.1:8766; it edits .env (ADR-060, ADR-063)
 mprocs                                    # the cockpit: console + browser; plan, check, tests, hooks on 's' (ADR-032)
 ```
 

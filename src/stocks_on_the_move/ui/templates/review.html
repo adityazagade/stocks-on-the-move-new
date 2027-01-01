@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Review the change{% endblock %}
+{% macro said(value) %}{% if value is none %}<span class="no">not in the file</span>{% elif value == '' %}<span class="no">empty</span>{% else %}{{ value }}{% endif %}{% endmacro %}
+{% block content %}
+<header class="page"><h1>Review the change</h1><p class="sub">to {{ ui.path(env_file.path) }} · nothing is written yet</p></header>
+{% if error %}<p class="note bad" role="alert">{{ error }}</p>{% endif %}
+
+<section class="card"><h2>In the file</h2>
+<div class="table-wrap"><table class="data wrap"><thead><tr><th>setting</th><th>now</th><th>after</th></tr></thead><tbody>
+{% for change in review.changes %}<tr><td><strong>{{ change.name }}</strong></td><td>{{ said(change.before) }}</td><td>{{ said(change.after) }}</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="hint">Every other line stays as it is, byte for byte.</p></section>
+
+{% if review.account %}<section class="card"><h2>The account's files</h2>
+{% if not review.runs_dir_is_there %}<p class="note"><strong>The directory is not there.</strong> A run makes it, and starts in it with no portfolio, no ledger and no state.</p>{% endif %}
+<div class="table-wrap"><table class="data wrap"><thead><tr><th>file</th><th>now</th><th>after</th><th></th></tr></thead><tbody>
+{% for file in review.account %}<tr><td>{{ file.name }}</td><td><code>{{ file.before }}</code></td><td><code>{{ file.after }}</code></td><td class="short">{{ 'by a setting of its own' if file.pinned else 'in RUNS_DIR' }}</td></tr>
+{% endfor %}</tbody></table></div></section>{% endif %}
+
+{% if review.follows %}<section class="card"><h2>What follows from it</h2>
+<div class="table-wrap"><table class="data wrap"><thead><tr><th>setting</th><th>now</th><th>after</th></tr></thead><tbody>
+{% for change in review.follows %}<tr><td>{{ change.name }}</td><td>{{ said(change.before) }}</td><td>{{ said(change.after) }}</td></tr>
+{% endfor %}</tbody></table></div></section>{% endif %}
+
+<section class="card"><h2>A booking run</h2>
+<p>{% if review.mode_before == review.mode_after %}Stays <span class="badge mode-{{ review.mode_after }}">{{ review.mode_after }}</span>.{% else %}Goes from <span class="badge mode-{{ review.mode_before }}">{{ review.mode_before }}</span> to <span class="badge mode-{{ review.mode_after }}">{{ review.mode_after }}</span>.{% endif %}
+{% if review.mode_after == 'live' %} It sends real orders to Kite.{% elif review.mode_after == 'kill' %} It sells what the strategy holds.{% else %} It sends no order, and still writes the ledgers.{% endif %}</p>
+<form method="post" action="/settings/save" class="save">
+  <input type="hidden" name="{{ token_field }}" value="{{ token }}">
+  <input type="hidden" name="review" value="{{ review.identity }}">
+  {% if review.needs_the_word %}<label class="confirm">After this, a booking run sends real orders. Type <code>LIVE</code> first: <input type="text" name="confirm" autocomplete="off" spellcheck="false" placeholder="LIVE"></label>{% endif %}
+  <button type="submit" class="btn {{ 'live' if review.needs_the_word else 'primary' }}">Save and put in force</button>
+  <a class="btn" href="/settings?again=true">Back to the fields</a>
+</form></section>
+{% endblock %}

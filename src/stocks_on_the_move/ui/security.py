@@ -19,4 +19,5 @@ def new_token() -> str:
 
 
 def token_matches(expected: str, presented: str | None) -> bool:
-    return presented is not None and secrets.compare_digest(expected, presented)
+    """Compared as bytes: ``compare_digest`` takes no text outside ASCII, and a form can send any."""
+    return presented is not None and secrets.compare_digest(expected.encode(), presented.encode("utf-8", "replace"))

@@ -264,7 +264,23 @@ details[open] > summary { margin-bottom: 10px; }
 .setting .value { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .setting .now { font-weight: 620; display: block; }
 .setting .value small { color: var(--ink-2); font-size: 12.5px; }
-.setting.changed .now { color: var(--paper); }
+.setting .value small { display: block; margin-top: 3px; }
+.setting .value .wins { color: var(--look); }
+.setting .value .out { display: flex; gap: 7px; align-items: center; margin-top: 5px; cursor: pointer; }
+.setting .value input[type="text"], .setting .value select { width: 100%; }
+.setting.changed .now, .setting.changed .value input, .setting.changed .value select { color: var(--paper); font-weight: 620; }
+.setting.edited { box-shadow: -10px 0 0 var(--surface), -13px 0 0 var(--focus); }
+.setting label { cursor: pointer; }
+.bar { position: sticky; top: 44px; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 0; margin-bottom: 4px; background: var(--plane); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.bar .switch { margin-left: 0; }
+.bar .count { margin-left: auto; }
+.end { text-align: right; }
+table.wrap th, table.wrap td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+table.wrap td:first-child, table.wrap td.short { overflow-wrap: normal; white-space: nowrap; }
+.save { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.save .confirm { flex-basis: 100%; }
+a.btn { display: inline-block; }
+a.btn:hover { text-decoration: none; }
 
 /* ── narrow ── */
 @media (max-width: 860px) {
