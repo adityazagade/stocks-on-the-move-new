@@ -18,18 +18,17 @@
 <section class="card">
 <h2>Equity</h2>
 {% include "partials/equity_chart.html" %}
-{% if undrawn %}<p class="hint">Drawn: the first {{ chosen | length - undrawn }}. The table has all {{ chosen | length }}.</p>{% endif %}
 {% if ribbon %}
-<h3>Regime <small>{{ chosen[0].label }}: a tall mark is a bull week, a short one a bear week</small></h3>
+<h3>Regime <small>{{ titles[0] }}: a tall mark is a bull week, a short one a bear week</small></h3>
 <div class="ribbon">{% for d, bull in ribbon %}<i class="{{ 'bull' if bull else 'bear' }}" title="{{ d }} {{ 'bull' if bull else 'bear' }}"></i>{% endfor %}</div>
 {% endif %}
 </section>
 <section class="card flush">
 <h2>Summary side by side</h2>
 {{ ui.tools('compare', comparison | length) }}
-<div class="table-wrap tall" id="compare">
+<div class="table-wrap" id="compare">
 <table class="data compare">
-<thead><tr><th>field</th>{% for b in chosen %}<th class="num"><a href="/research/{{ b.name }}">{{ b.label }}</a></th>{% endfor %}</tr></thead>
+<thead><tr><th>field</th>{% for b in chosen %}<th class="num"><a href="/research/{{ b.name }}">{{ titles[loop.index0] }}</a></th>{% endfor %}</tr></thead>
 <tbody>
 {% for field, values in comparison %}<tr><th>{{ field }}</th>{% for v in values %}{{ ui.td(one_cell(v)) }}{% endfor %}</tr>
 {% endfor %}</tbody>

@@ -40,7 +40,7 @@ from stocks_on_the_move.settings import Settings, SettingsError
 from stocks_on_the_move.ui import display, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy
-from stocks_on_the_move.ui.runs import PORTFOLIO_COLUMNS, TABLE_ORDER, RunInfo, Table
+from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
 from stocks_on_the_move.ui.settings_view import settings_groups
 
 HERE = Path(__file__).parent
@@ -129,6 +129,13 @@ def create_app(
     def render(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
+    def render_polled(request: Request, name: str, *, going: bool, **context: Any) -> Response:
+        """A part that is asked for again while something goes on. Once it has ended the whole page is made anew."""
+        response = render(request, name, **context)
+        if not going and request.headers.get("HX-Request"):
+            response.headers["HX-Refresh"] = "true"
+        return response
+
     def require_token(request: Request, form_token: str | None) -> None:
         presented = form_token if form_token is not None else request.headers.get(security.HEADER)
         if not security.token_matches(token, presented):
@@ -174,7 +181,6 @@ def create_app(
             "newest_booking": next((r for r in every if r.books), None),  # whatever became of it
             "check": writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every),
             "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
-            "last_resize": last_resize_date(load_state(settings.state_file)),
             "today": today,
             "weekday_ok": today.weekday() == settings.trading_weekday,
             "weekday_name": calendar.day_name[settings.trading_weekday],
@@ -189,7 +195,9 @@ def create_app(
 
     @app.get("/launch", response_class=HTMLResponse)
     def launch_panel(request: Request) -> Response:
-        return render(request, "partials/launch.html", **launch_context())
+        context = launch_context()
+        child = context["child"]
+        return render_polled(request, "partials/launch.html", going=child is not None and child.running, **context)
 
     @app.post("/runs/start", response_class=HTMLResponse)
     def start_run(
@@ -263,7 +271,9 @@ def create_app(
     def run_tab(request: Request, day: str, name: str, tab: str, sort: str = "", desc: bool = False) -> Response:
         run = get_run(day, name)
         if tab == "rail":
-            return render(request, "partials/progress.html", run=run, tab=request.query_params.get("tab", "summary"))
+            tab = request.query_params.get("tab", "summary")
+            going = run.display_status == "running"
+            return render_polled(request, "partials/progress.html", going=going, run=run, tab=tab)
         if tab == "log":
             return render(request, "run.html", nav="runs", run=run, tab=tab, log=runs_mod.read_log(run))
         if tab == "meta":
@@ -296,21 +306,24 @@ def create_app(
         chart = runs_mod.aligned_chart({mode: {p.date: p.equity for p in pts} for mode, pts in series.items()})
         chart["slots"] = [runs_mod.MODE_SLOTS.get(mode, 0) for mode in series]  # a mode keeps its colour
         positions = newest.meta.get("positions_after") if newest else None
-        state = load_state(settings.state_file)
+        try:
+            left = positions if isinstance(positions, dict) else {}
+            rows = writes.holdings(left, Path(settings.portfolio_file), Path(settings.out_file))
+            holdings, unread = Table(columns=["symbol", "after that run", "current", "next"], rows=rows), ""
+        except writes.NotAPortfolio as exc:
+            holdings, unread = None, str(exc)
         return {
             "nav": "account",
             "error": error,
             "today_iso": now().date().isoformat(),
             "newest": newest,
-            "positions": sorted(positions.items()) if isinstance(positions, dict) else [],
+            "holdings": holdings,
+            "unread": unread,
             "series": series,
             "chart_json": _json_for_html(chart),
-            "current_pf": runs_mod.read_csv(Path(settings.portfolio_file), PORTFOLIO_COLUMNS, headerless=True),
-            "next_pf": runs_mod.read_csv(Path(settings.out_file), PORTFOLIO_COLUMNS, headerless=True),
             "cash_ledger": runs_mod.read_csv(Path(settings.cash_ledger_file)),
             "trades_ledger": runs_mod.read_csv(Path(settings.trades_ledger_file)),
-            "state": state,
-            "last_resize": last_resize_date(state),
+            "last_resize": last_resize_date(load_state(settings.state_file)),
             "files": {
                 "current": settings.portfolio_file,
                 "next": settings.out_file,
@@ -344,11 +357,15 @@ def create_app(
         every = runs_mod.list_runs(runs_dir, now())
         newest = runs_mod.newest_booking_run(every)
         current, following = Path(settings.portfolio_file), Path(settings.out_file)
+        try:
+            rows = writes.portfolio_diff(current, following)
+        except writes.NotAPortfolio:
+            rows = None  # the check says which file does not read
         return {
             "nav": "promote",
             "done": done,
             "error": error,
-            "rows": writes.portfolio_diff(current, following),
+            "rows": rows,
             "check": writes.promotion_check(current, following, every),
             "newest": newest,
             "orders": runs_mod.read_table(newest, "orders") if newest else None,
@@ -382,11 +399,11 @@ def create_app(
             nav="research",
             backtests=every,
             chosen=chosen,
+            titles=research.titles(chosen),
             selected={b.name for b in chosen},
             comparison=research.comparison(chosen),
             newest_only=not select and len(chosen) < len(every),
-            chart_json=_json_for_html(research.chart_data(chosen[: research.MOST_DRAWN])),
-            undrawn=max(len(chosen) - research.MOST_DRAWN, 0),
+            chart_json=_json_for_html(research.chart_data(chosen)),
             ribbon=research.regime_ribbon(chosen[0]) if chosen else [],
             notes=research.notes(chosen),
             differ=research.made_differently(chosen),

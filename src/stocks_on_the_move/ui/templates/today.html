@@ -16,10 +16,12 @@
       {% if newest_booking %}<p>{{ ui.stamp(newest_booking.started) }} {{ ui.badge('mode', newest_booking.mode) }} {{ ui.badge('status', newest_booking.display_status) }}</p><p class="more"><a href="/runs/{{ newest_booking.id }}">Look at the run</a></p>
       {% else %}<p class="quiet">No booking run yet.</p>{% endif %}
     </li>
-    <li class="{{ 'due' if check.allowed else 'open' }}">
+    <li class="{{ {'due': 'due', 'done': 'done', 'refused': 'look'}.get(check.kind, 'open') }}">
       <h2><span class="n">3</span> Promote</h2>
       {% if check.allowed %}<p><strong>Due.</strong> The newest completed booking run's portfolio waits to become the current one.</p><p class="more"><a href="/promote">Compare and promote</a></p>
-      {% else %}<p class="quiet">Nothing to do: {{ check.reason }}.</p>{% endif %}
+      {% elif check.kind == 'done' %}<p class="quiet">Promoted: the current portfolio is what the newest completed booking run left.</p>
+      {% elif check.kind == 'refused' %}<p><strong>Look at this first:</strong> {{ check.reason }}.</p><p class="more"><a href="/promote">Go to Promote</a></p>
+      {% else %}<p class="quiet">Not yet: {{ check.reason }}.</p>{% endif %}
     </li>
   </ol>
 </section>

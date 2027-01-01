@@ -9,19 +9,45 @@ named here, and the test checks that too.
 
 from __future__ import annotations
 
+import csv
 import math
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.ui.runs import PORTFOLIO_COLUMNS, RunInfo, newest_booking_run, read_csv
 
 
+class NotAPortfolio(ValueError):
+    """The file is there and does not read as rows of a symbol and a quantity."""
+
+
 def _portfolio(path: Path) -> dict[str, str]:
-    return {row["symbol"]: row["quantity"] for row in read_csv(path, PORTFOLIO_COLUMNS, headerless=True).rows}
+    """The quantity of each symbol, and empty for a file that is not there."""
+    try:
+        rows = read_csv(path, PORTFOLIO_COLUMNS, headerless=True).rows
+        return {row["symbol"]: row["quantity"] for row in rows}
+    except (KeyError, ValueError, OSError, csv.Error):
+        raise NotAPortfolio(f"{path.name} does not read as a portfolio: look at the file") from None
+
+
+def holdings(after: dict[str, object], current_path: Path, next_path: Path) -> list[dict[str, str]]:
+    """One row per symbol of any of the three: what the run left, the current portfolio and the next one."""
+    left = {symbol: str(quantity) for symbol, quantity in after.items()}
+    current, following = _portfolio(current_path), _portfolio(next_path)
+    return [
+        {
+            "symbol": symbol,
+            "after that run": left.get(symbol, ""),
+            "current": current.get(symbol, ""),
+            "next": following.get(symbol, ""),
+        }
+        for symbol in sorted({*left, *current, *following})
+    ]
 
 
 def portfolio_diff(current_path: Path, next_path: Path) -> list[dict[str, str]]:
@@ -44,29 +70,35 @@ def portfolio_diff(current_path: Path, next_path: Path) -> list[dict[str, str]]:
 
 @dataclass(frozen=True)
 class Promotion:
-    """Whether the copy is offered, and the reason when it is not."""
+    """Whether the copy is offered, and the reason when it is not, with what kind of reason it is."""
 
     allowed: bool
     reason: str
+    kind: Literal["due", "done", "not_yet", "refused"]  # refused: something is to be looked at first
 
 
 def promotion_check(current_path: Path, next_path: Path, runs: Iterable[RunInfo]) -> Promotion:
     """The copy is offered only for the file the newest completed booking run wrote, with no booking run going."""
     runs = list(runs)
     if any(r.books and r.display_status == "running" for r in runs):
-        return Promotion(False, "a booking run is going; it rewrites the next portfolio when it finishes")
+        return Promotion(False, "a booking run is going; it rewrites the next portfolio when it finishes", "not_yet")
     newest = newest_booking_run(runs)
     if newest is None:
-        return Promotion(False, "no completed booking run yet")
+        return Promotion(False, "no completed booking run yet", "not_yet")
     if not next_path.is_file():
-        return Promotion(False, f"{next_path} does not exist")
-    if "portfolio_after.csv" in newest.files and _portfolio(newest.path / "portfolio_after.csv") != _portfolio(
-        next_path
-    ):
-        return Promotion(False, f"{next_path.name} is not what the newest completed booking run ({newest.id}) wrote")
+        return Promotion(False, f"{next_path} does not exist", "refused")
+    try:
+        following, current = _portfolio(next_path), _portfolio(current_path)
+        left = _portfolio(newest.path / "portfolio_after.csv") if "portfolio_after.csv" in newest.files else following
+    except NotAPortfolio as exc:
+        return Promotion(False, str(exc), "refused")
+    if left != following:
+        why = f"{next_path.name} is not what the newest completed booking run ({newest.id}) wrote"
+        return Promotion(False, why, "refused")
     if current_path.is_file() and current_path.stat().st_mtime >= next_path.stat().st_mtime:
-        return Promotion(False, f"{current_path.name} is newer than {next_path.name}: nothing new to promote")
-    return Promotion(True, f"copies {next_path} over {current_path}")
+        why = f"{current_path.name} is newer than {next_path.name}: nothing new to promote"
+        return Promotion(False, why, "done" if current == following else "refused")
+    return Promotion(True, f"copies {next_path} over {current_path}", "due")
 
 
 def promote(current_path: Path, next_path: Path) -> None:

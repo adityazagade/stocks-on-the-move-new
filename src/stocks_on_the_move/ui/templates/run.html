@@ -11,11 +11,11 @@
 {% if tab == 'summary' %}
 {% set m = run.meta %}
 <dl class="tiles">
-  <div><dt>Equity</dt><dd>{{ m.equity_before | money }} → {{ m.equity_after | money }}</dd></div>
-  <div><dt>Cash</dt><dd>{{ m.cash_before | money }} → {{ m.cash_after | money }}</dd></div>
+  <div><dt>Equity</dt><dd>{{ ui.amount(m.equity_before) }} → {{ ui.amount(m.equity_after) }}</dd></div>
+  <div><dt>Cash</dt><dd>{{ ui.amount(m.cash_before) }} → {{ ui.amount(m.cash_after) }}</dd></div>
   {% if m.parked %}<div><dt>Parked</dt><dd>{% for before in (true, false) %}{% set units = m.parked.units_before if before else m.parked.units_after %}{% for sym, qty in units.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% if before %} → {% endif %}{% endfor %}{% for sym, why in m.parked.doubts.items() %} <small>no order in {{ sym }}: {{ why }}</small>{% endfor %}</dd></div>
   {% endif %}<div><dt>Positions</dt><dd>{% if m.positions_before is mapping %}{{ m.positions_before | length }}{% else %}?{% endif %} → {% if m.positions_after is mapping %}{{ m.positions_after | length }}{% else %}?{% endif %}</dd></div>
-  <div><dt>Regime</dt><dd>{% if m.regime %}<strong class="regime {{ 'bull' if m.regime.bull else 'bear' }}">{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong> <small>index <span title="{{ m.regime.index_close }}">{{ m.regime.index_close | money }}</span> against MA200 <span title="{{ m.regime.ma200 }}">{{ m.regime.ma200 | money }}</span></small>{% else %}not read yet{% endif %}</dd></div>
+  <div><dt>Regime</dt><dd>{% if m.regime %}<strong class="regime {{ 'bull' if m.regime.bull else 'bear' }}">{{ 'BULL' if m.regime.bull else 'BEAR' }}</strong> <small>index {{ ui.amount(m.regime.index_close) }} against MA200 {{ ui.amount(m.regime.ma200) }}</small>{% else %}not read yet{% endif %}</dd></div>
   <div><dt>Ranked</dt><dd>{{ m.ranked_count if m.ranked_count is not none else '' }} <small>of a universe of {{ m.universe_size if m.universe_size is not none else '?' }}</small></dd></div>
   <div><dt>Resize</dt><dd>{% if m.resize_performed is not none %}{{ 'performed' if m.resize_performed else 'not performed' }} <small>last resize {{ m.last_resize_date_before or 'never' }} → {{ m.last_resize_date_after or 'never' }}</small>{% endif %}</dd></div>
 </dl>

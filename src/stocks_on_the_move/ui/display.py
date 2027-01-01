@@ -11,20 +11,28 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Context, Decimal
 from pathlib import Path
 from typing import Any
 
 from stocks_on_the_move.ui.runs import Table, is_number
 
 DECIMALS = 4  # the most a table shows
+# The columns that hold words, names and dates: their text is never read as a number, whatever it looks like.
+TEXT_COLUMNS = frozenset(
+    {
+        "action", "date", "decision", "held", "note", "order_id", "order_type", "purpose", "qualified", "reason",
+        "reasons", "side", "status", "status_message", "symbol", "timestamp", "token",
+    }
+)  # fmt: skip
 # What a backtest's page opens with (ADR-062). A ratio, a count and a turnover are not fractions of something.
 PERCENT_FIELDS = frozenset({"cagr", "annual_volatility", "max_drawdown", "max_drawdown_daily", "avg_exposure"})
 HEADLINE_FIELDS: tuple[tuple[str, str], ...] = (
     ("cagr", "Return a year"),
     ("annual_volatility", "Volatility a year"),
     ("return_over_volatility", "Return over volatility"),
-    ("max_drawdown", "Largest fall"),
+    ("max_drawdown_daily", "Largest fall, by daily closes"),  # ADR-038: weekly marks can miss most of a fall
+    ("max_drawdown", "Largest fall, by weekly marks"),
     ("avg_exposure", "Invested, on average"),
     ("trades", "Trades"),
 )
@@ -35,12 +43,12 @@ _DECIMAL = re.compile(r"-?\d+\.\d+")
 def number(text: str) -> str:
     """A number with a decimal point, at most ``DECIMALS`` of them and no closing noughts; any other text as it is.
 
-    One that is not nought and would read as nought is left as the file has it.
+    One that is not nought and would read as nought is left as the file has it. A text of any length will do.
     """
     if not _DECIMAL.fullmatch(text):
         return text
     value = Decimal(text)
-    short = round(value, DECIMALS)
+    short = value.quantize(Decimal(1).scaleb(-DECIMALS), context=Context(prec=len(text) + DECIMALS))
     if short == 0:
         return text if value else "0"
     return f"{short:f}".rstrip("0").rstrip(".")
@@ -54,9 +62,10 @@ def money(value: Any) -> str:
 
 
 def percent(value: Any) -> str:
-    """A fraction in per cent, to one decimal; anything that is not a number as it is."""
+    """A fraction in per cent, to one decimal, or as many as keep one that is not nought from reading as nought."""
     if isinstance(value, int | float) and not isinstance(value, bool):
-        return f"{value:.1%}"
+        shown = (f"{value:.{decimals}%}" for decimals in range(1, 13))
+        return next((text for text in shown if not value or re.search(r"[1-9]", text)), str(value))
     return "" if value is None else str(value)
 
 
@@ -95,35 +104,40 @@ def columns(table: Table) -> list[Column]:
     found = []
     for name in table.columns:
         said = [row[name] for row in table.rows if row.get(name)]
-        found.append(Column(name, bool(said) and all(is_number(v) for v in said)))
+        found.append(Column(name, name not in TEXT_COLUMNS and bool(said) and all(is_number(v) for v in said)))
     return found
 
 
 def cells(table: Table) -> list[tuple[dict[str, str], list[Cell]]]:
     """Each row of the file with its cells as they are shown, in the table's order of columns."""
-    shown = [{c: number(row.get(c, "")) for c in table.columns} for row in table.rows]
+    shown = [{c: _written(c, row.get(c, "")) for c in table.columns} for row in table.rows]
     longest = {c: min(max((_decimals(row[c]) for row in shown), default=0), DECIMALS) for c in table.columns}
     return [
-        (row, [_cell(row.get(c, ""), short[c], longest[c]) for c in table.columns])
+        (row, [_cell(c, row.get(c, ""), short[c], longest[c]) for c in table.columns])
         for row, short in zip(table.rows, shown, strict=True)
     ]
+
+
+def _written(column: str, text: str) -> str:
+    return text if column in TEXT_COLUMNS else number(text)
 
 
 def _decimals(text: str) -> int:
     return len(text.partition(".")[2]) if _DECIMAL.fullmatch(text) else 0
 
 
-def _cell(raw: str, shown: str, longest: int) -> Cell:
-    if not is_number(raw):
+def _cell(column: str, raw: str, shown: str, longest: int) -> Cell:
+    if column in TEXT_COLUMNS or not is_number(raw):
         return Cell(shown, raw, numeric=False)
     own = _decimals(shown)
     return Cell(shown, raw, numeric=True, pad=max(longest - own, 0), pointless=longest > 0 and own == 0)
 
 
 def one_cell(value: Any) -> Cell:
-    """A value that stands in no column of its like: the cells of a summary put side by side."""
+    """A value that stands in no column of its like: a field of a summary, a number only where the summary has one."""
     raw = "" if value is None else str(value)
-    return Cell(number(raw), raw, numeric=is_number(raw))
+    numeric = isinstance(value, int | float) and not isinstance(value, bool)
+    return Cell(number(raw) if numeric else raw, raw, numeric=numeric)
 
 
 @dataclass(frozen=True)

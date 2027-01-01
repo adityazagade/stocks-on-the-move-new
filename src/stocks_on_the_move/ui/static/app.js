@@ -15,16 +15,20 @@
   function ink(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
   function draw(el) {
+    if (el.plot) { el.plot.destroy(); el.plot = null; }  // uPlot keeps every plot it made until told otherwise
     var data = JSON.parse(document.getElementById(el.dataset.chart).textContent);
     el.textContent = '';
     if (!data.x.length) { el.textContent = 'Nothing to plot yet.'; el.classList.add('empty'); return; }
     var slots = data.slots || data.labels.map(function (_, i) { return i; });
     var few = data.x.length < 40;
+    var dashes = [undefined, [7, 4], [2, 3]];  // eight colours can be told apart: a ninth line has the first's, dashed
+    var names = ['solid', 'dashed', 'dotted'];
+    function turn(slot) { return Math.floor(slot / 8) % 3; }
     var series = [{ label: 'day', value: function (u, v) { return v == null ? '' : day.format(new Date(v * 1000)); } }];
     data.labels.forEach(function (label, i) {
-      var colour = ink('--series-' + (slots[i] + 1));
+      var colour = ink('--series-' + (slots[i] % 8 + 1));
       series.push({
-        label: label, stroke: colour, width: 2, spanGaps: true,
+        label: label, stroke: colour, width: 2, spanGaps: true, dash: dashes[turn(slots[i])],
         points: { show: few, size: 7, fill: colour },
         value: function (u, v) { return v == null ? '–' : figure.format(v); }
       });
@@ -32,12 +36,16 @@
     var axis = { stroke: ink('--ink-2'), grid: { stroke: ink('--line'), width: 1 }, ticks: { show: false }, font: '12px ' + ink('--font') };
     var span = data.x[data.x.length - 1] - data.x[0];
     var name = span > 300 * 86400 ? month : short;
-    new uPlot({
+    el.plot = new uPlot({
       width: el.clientWidth || 900, height: 280, series: series,
       cursor: { points: { size: 9 }, drag: { x: false, y: false } },
       legend: {
         live: true,
-        markers: { width: 0, fill: function (u, i) { return i ? series[i].stroke : 'transparent'; } }
+        markers: {
+          width: 3, fill: 'transparent',
+          stroke: function (u, i) { return i ? series[i].stroke : 'transparent'; },
+          dash: function (u, i) { return i ? names[turn(slots[i - 1])] : 'solid'; }
+        }
       },
       hooks: {  // with no pointer on the chart, the figures of its last day
         ready: [function (u) { u.setLegend({ idx: data.x.length - 1 }, false); }],
@@ -62,8 +70,11 @@
     var asked = box ? box.value.trim().toLowerCase() : '';
     var shown = 0;
     rows.forEach(function (row) {
-      var found = !asked || row.textContent.toLowerCase().indexOf(asked) >= 0 ||
-        all('td[title]', row).some(function (cell) { return cell.title.toLowerCase().indexOf(asked) >= 0; });
+      var found = !asked || all('th, td', row).some(function (cell) {  // what it shows, and what the file has
+        return [cell.dataset.shown || cell.textContent, cell.title].some(function (text) {
+          return text.toLowerCase().indexOf(asked) >= 0;
+        });
+      });
       row.hidden = !found;
       if (found) { shown += 1; }
     });

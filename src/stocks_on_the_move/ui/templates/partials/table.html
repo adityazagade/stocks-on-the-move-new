@@ -1,5 +1,5 @@
 {% import "partials/parts.html" as ui %}
-<div id="{{ table_id }}" class="table-wrap tall">
+<div id="{{ table_id }}" class="table-wrap">
 <table class="data">
 <thead><tr>
 {% for c in columns_of(table) %}{% set next_desc = (sort == c.name and not desc) %}{% set url = base ~ '?sort=' ~ c.name ~ '&desc=' ~ ('true' if next_desc else 'false') %}

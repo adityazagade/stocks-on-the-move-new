@@ -1,8 +1,9 @@
+{% import "partials/parts.html" as ui %}
 {# The closing numbers of a completed booking run, from its run.json. #}
 <dl class="tiles">
-  <div><dt>Equity</dt><dd>{{ newest.meta.equity_after | money }}</dd></div>
-  <div><dt>Cash</dt><dd>{{ newest.meta.cash_after | money }}</dd></div>
-  {% if newest.meta.parked and newest.meta.parked.units_after %}<div><dt>Parked</dt><dd>{{ newest.meta.parked.value_after | money }} <small>{% for sym, qty in newest.meta.parked.units_after.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% endfor %}</small></dd></div>
+  <div><dt>Equity</dt><dd>{{ ui.amount(newest.meta.equity_after) }}</dd></div>
+  <div><dt>Cash</dt><dd>{{ ui.amount(newest.meta.cash_after) }}</dd></div>
+  {% if newest.meta.parked and newest.meta.parked.units_after %}<div><dt>Parked</dt><dd>{{ ui.amount(newest.meta.parked.value_after) }} <small>{% for sym, qty in newest.meta.parked.units_after.items() %}{{ sym }} × {{ qty }}{% if not loop.last %}, {% endif %}{% endfor %}</small></dd></div>
   {% endif %}<div><dt>Positions</dt><dd>{% if newest.meta.positions_after is mapping %}{{ newest.meta.positions_after | length }}{% else %}?{% endif %}</dd></div>
-  <div><dt>Last resize</dt><dd>{{ last_resize or 'never' }}</dd></div>
+  <div><dt>Last resize</dt><dd>{{ (newest.meta.last_resize_date_after or 'never') if 'last_resize_date_after' in newest.meta else '?' }}</dd></div>
 </dl>

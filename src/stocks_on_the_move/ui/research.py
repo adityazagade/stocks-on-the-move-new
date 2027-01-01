@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from stocks_on_the_move.ui.runs import Table, aligned_chart, read_csv
 
-MOST_DRAWN = 8  # the chart has eight colours that can be told apart, and no ninth is made up (ADR-062)
 BACKTEST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 # How a summary says it was made (ADR-038), and what one written before that ADR, which says none of it, is read as.
 MADE_FIELDS: dict[str, Any] = {
@@ -187,13 +187,19 @@ def says_how(bt: Backtest) -> bool:
 def notes(bts: list[Backtest]) -> list[tuple[str, str]]:
     """Each distinct note with the labels that carry it, in the order the backtests are shown."""
     grouped: dict[str, list[str]] = {}
-    for b in bts:
+    for title, b in zip(titles(bts), bts, strict=True):
         if b.note:
-            grouped.setdefault(b.note, []).append(b.label)
+            grouped.setdefault(b.note, []).append(title)
     return [(", ".join(labels), note) for note, labels in grouped.items()]
 
 
-def comparison(bts: list[Backtest]) -> list[tuple[str, list[str]]]:
+def titles(bts: list[Backtest]) -> list[str]:
+    """What each is called beside the others: its label, or its directory's name where two share the label."""
+    often = Counter(b.label for b in bts)
+    return [b.label if often[b.label] == 1 else b.name for b in bts]
+
+
+def comparison(bts: list[Backtest]) -> list[tuple[str, list[Any]]]:
     """The side-by-side rows: a field and one cell per backtest.
 
     The summary's fields first, with how each was made and from what near the top, a store's own below
@@ -211,13 +217,14 @@ def comparison(bts: list[Backtest]) -> list[tuple[str, list[str]]]:
     ]
 
 
-def _cell(value: Any) -> str:
+def _cell(value: Any) -> Any:
+    """A field as it is shown: a number stays one, so that the page knows it from a text that looks like one."""
     if value is None:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    return value if isinstance(value, int | float) else str(value)
 
 
 def chart_data(bts: list[Backtest]) -> dict[str, Any]:
-    return aligned_chart({b.label: equity_curve(b) for b in bts})
+    return aligned_chart({title: equity_curve(b) for title, b in zip(titles(bts), bts, strict=True)})

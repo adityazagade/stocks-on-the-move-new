@@ -11,7 +11,8 @@
   {% for s in statuses %}<a href="/runs?mode={{ mode }}&status={{ s }}" class="{{ 'active' if status == s }}">{{ s }}</a>{% endfor %}</div>
 </div>
 <section class="card flush">
-<div class="table-wrap">
+{{ ui.tools('runs', runs | length) }}
+<div class="table-wrap" id="runs">
 <table class="data runs">
 <thead><tr><th>day</th><th>run</th><th>mode</th><th>status</th><th>started</th><th>finished</th><th class="num">equity after</th><th class="num">positions</th><th>steps</th></tr></thead>
 <tbody>
@@ -21,9 +22,9 @@
   <td><a href="/runs/{{ r.id }}">{{ r.name }}</a></td>
   <td>{{ ui.badge('mode', r.mode) }}</td>
   <td>{{ ui.badge('status', r.display_status) }}</td>
-  <td>{{ ui.stamp(r.started) }}</td>
-  <td>{{ ui.stamp(r.finished) }}</td>
-  <td class="num">{{ r.meta.equity_after | money }}</td>
+  {{ ui.stamp_td(r.started) }}
+  {{ ui.stamp_td(r.finished) }}
+  {{ ui.amount_td(r.meta.equity_after) }}
   <td class="num">{% if r.meta.positions_after is mapping %}{{ r.meta.positions_after | length }}{% endif %}</td>
   <td class="minirail">{% for label, done in r.rail() %}<i class="{{ 'done' if done else 'todo' }}" title="{{ loop.index }} {{ label }}{{ '' if done else ': nothing on disk' }}"></i>{% endfor %}</td>
 </tr>

@@ -8,13 +8,14 @@
 <div class="split">
 <section class="card">
 <h2>Current against next</h2>
-<table class="data">
+{% if rows is none %}<p class="empty">Not shown: {{ check.reason }}.</p>{% else %}
+<div class="table-wrap"><table class="data">
 <thead><tr><th>symbol</th><th class="num">current</th><th class="num">next</th><th>change</th></tr></thead>
 <tbody>
 {% for r in rows %}<tr class="change-{{ r.change }}"><td>{{ r.symbol }}</td><td class="num">{{ r.current }}</td><td class="num">{{ r.next }}</td><td><span class="change">{{ r.change }}</span></td></tr>
 {% endfor %}{% if not rows %}<tr><td colspan="4" class="empty">both files are empty</td></tr>{% endif %}
 </tbody>
-</table>
+</table></div>{% endif %}
 </section>
 <section class="card">
 <h2>Orders of that run {% if newest %}<small><a href="/runs/{{ newest.id }}">{{ newest.id }}</a> {{ ui.badge('mode', newest.mode) }} finished {{ ui.stamp(newest.finished) }}</small>{% endif %}</h2>

@@ -8,9 +8,16 @@
 {# A cell: the number as it is shown, the file's own text in the title where the two differ. #}
 {% macro td(cell) %}<td{% if cell.numeric %} class="num{% if cell.pad %} pad-{{ cell.pad }}{% endif %}{% if cell.pointless %} pointless{% endif %}"{% elif cell.raw == 'false' %} class="no"{% endif %}{% if cell.changed %} title="{{ cell.raw }}"{% endif %}>{{ cell.shown }}</td>{% endmacro %}
 
+{# An amount with its thousands separated, the file's own text in the title. #}
+{% macro amount(value) %}<span{% if value is number %} title="{{ value }}"{% endif %}>{{ value | money }}</span>{% endmacro %}
+
+{# The same as a cell, and a time as one: the title is what the switch to the file's text puts in its place. #}
+{% macro amount_td(value) %}<td class="num"{% if value is number %} title="{{ value }}"{% endif %}>{{ value | money }}</td>{% endmacro %}
+{% macro stamp_td(text) %}<td{% if (text | clock) != text %} title="{{ text }}"{% endif %}>{{ text | clock }}</td>{% endmacro %}
+
 {# Above a table: the box that hides rows, the count of what is left, and the switch to the file's own text. #}
 {% macro tools(table_id, rows, filter=true) %}<div class="tools" data-tools="{{ table_id }}">
-  {% if filter and rows > 8 %}<label class="search">{{ icon('search') }}<input type="search" data-filter aria-label="Show only the rows that contain" placeholder="Filter rows"></label>{% endif %}
+  {% if filter %}<label class="search">{{ icon('search') }}<input type="search" data-filter aria-label="Show only the rows that contain" placeholder="Filter rows"></label>{% endif %}
   <span class="count"><span data-count>{{ rows }} row{{ '' if rows == 1 else 's' }}</span></span>
   <label class="switch" hidden><input type="checkbox" data-raw> as in the file</label>
 </div>{% endmacro %}

@@ -360,7 +360,7 @@ def test_a_run_with_units_of_a_liquid_fund_shows_them_beside_the_cash_and_anothe
     assert ">parking</a>" in run_page and "<dt>Parked</dt><dd>none → LIQUID1 × 12</dd>" in run_page
     assert "average_price" in client.get("/runs/2026-09-16/100000-paper/parking").text
     account = client.get("/account").text
-    assert "<dt>Parked</dt><dd>13,680.00 <small>LIQUID1 × 12</small></dd>" in account
+    assert '<dt>Parked</dt><dd><span title="13680.0">13,680.00</span> <small>LIQUID1 × 12</small></dd>' in account
     assert "<dt>Positions</dt><dd>1</dd>" in account  # and units are none of them
 
     ran("2026-09-17", units_before={"LIQUID1": 12}, value_after=None, doubts={"LIQUID1": "units_differ"})
@@ -394,6 +394,11 @@ def test_a_table_shows_the_file_cell_for_cell_and_marks_the_held_names(client):
     assert _table_cells(html) == [list(row.values()) for row in rows]  # every cell, in the file's order
     assert html.count('<tr class="held">') == sum(r["held"] == "true" for r in rows)
     assert f"{len(rows)} rows" in html
+    seen = re.findall(r"<td[^>]*>([^<]*)</td>", html.split("<tbody>")[1].split("</tr>")[0])
+    assert seen == [  # and what is seen of the first row, not only what its titles say
+        value if column in display.TEXT_COLUMNS else display.number(value) for column, value in rows[0].items()
+    ]
+    assert seen != list(rows[0].values())
 
 
 def test_sorting_is_a_round_trip_and_htmx_gets_only_the_table(client):
@@ -476,6 +481,8 @@ def test_a_host_outside_loopback_is_refused(client):
         ("ZETA-BE", "ZETA-BE"),
         ("nan", "nan"),
         ("", ""),
+        ("1234567890123456789012345678901234567890.50", "1234567890123456789012345678901234567890.5"),  # of any length
+        ("-0." + "0" * 60 + "1", "-0." + "0" * 60 + "1"),
     ],
 )
 def test_a_number_has_at_most_four_decimals_and_is_never_shown_as_nought_when_it_is_not(text, shown):
@@ -505,15 +512,32 @@ def test_a_cell_keeps_the_file_s_text_and_a_column_its_decimal_points_under_each
     ]
 
 
+def test_words_names_and_dates_are_never_read_as_numbers():
+    rows = [{"symbol": "0007.3000", "note": "12.50", "amount": "12.50"}]
+    (_, cells), *_ = display.cells(runs_mod.Table(columns=["symbol", "note", "amount"], rows=rows))
+    assert [(c.shown, c.numeric) for c in cells] == [("0007.3000", False), ("12.50", False), ("12.5", True)]
+    assert display.one_cell("12.50").shown == "12.50" and display.one_cell(12.50).shown == "12.5"  # a summary's fields
+
+
 def test_a_backtest_opens_with_its_fractions_in_per_cent_and_its_ratio_as_a_ratio():
     summary = {"cagr": 0.1844, "return_over_volatility": 0.98761, "max_drawdown": -0.2, "trades": 300, "turnover": 4.2}
     shown = {h.label: (h.shown, h.raw) for h in display.headlines(summary)}
     assert shown == {
         "Return a year": ("18.4%", "0.1844"),
         "Return over volatility": ("0.9876", "0.98761"),
-        "Largest fall": ("-20.0%", "-0.2"),
+        "Largest fall, by weekly marks": ("-20.0%", "-0.2"),
         "Trades": ("300", "300"),
     }
+    # the fall by daily closes stands first where the summary has it: weekly marks can miss most of one (ADR-038)
+    labels = [(h.label, h.shown) for h in display.headlines({"max_drawdown": -0.05, "max_drawdown_daily": -0.35})]
+    assert labels == [("Largest fall, by daily closes", "-35.0%"), ("Largest fall, by weekly marks", "-5.0%")]
+    assert [display.percent(v) for v in (0.00012, -0.0004, 0.0, 0.1844, None)] == [
+        "0.01%",
+        "-0.04%",
+        "0.0%",
+        "18.4%",
+        "",
+    ]
 
 
 def test_a_table_has_the_tools_above_it_and_the_promote_comparison_has_no_filter(client, settled):
@@ -559,8 +583,8 @@ def test_research_compares_the_backtests_and_pins_the_note(client):
     data = _chart_data(html)
     assert set(data["labels"]) == {"slope", "blend"} and len(data["x"]) == 3
     assert html.count('class="bull"') == 2 and html.count('class="bear"') == 1
-    only = client.get("/research", params={"select": "2022-07-13_2026-09-09-slope"}).text
-    assert _chart_data(only)["labels"] == ["slope"]
+    only = _as_in_the_file(client.get("/research", params={"select": "2022-07-13_2026-09-09-slope"}).text)
+    assert ">199327.58<" in only and _chart_data(only)["labels"] == ["slope"]
     assert ">210000.0<" not in only
 
 
@@ -836,7 +860,7 @@ def test_today_page_shows_the_weekday_guard_the_session_and_the_newest_run(launc
 
 def _steps(html: str) -> list[str]:
     """Where each of the week's three steps stands: the class of its item."""
-    return re.findall(r'<li class="(done|open|due)">\s*<h2><span class="n">', html)
+    return re.findall(r'<li class="(done|open|due|look)">\s*<h2><span class="n">', html)
 
 
 def test_today_says_where_the_weeks_three_steps_stand(client, runs_tree, settled):
@@ -864,20 +888,90 @@ def test_today_before_anything_has_run(make_settings, tmp_path):
     assert "No plan yet" in html and "No booking run yet" in html and "No completed booking run" in html
 
 
-def test_research_opens_with_the_newest_four_and_draws_no_more_than_it_has_colours_for(client, runs_tree):
+def _backtest(runs_tree: Path, name: str, label: str, stamp: int, **more) -> None:
+    directory = runs_tree / "backtests" / name
+    directory.mkdir()
+    said = {"label": label, "from": name[:10], "to": "2026-09-09", "note": "Relative comparison only.", **more}
+    (directory / "summary.json").write_text(json.dumps(said))
+    (directory / "equity.csv").write_text(f"date,equity\n{name[:10]},100000.0\n")
+    os.utime(directory / "summary.json", (3_000_000_000 + stamp, 3_000_000_000 + stamp))
+
+
+def test_research_opens_with_the_newest_four_and_draws_every_one_that_is_chosen(client, runs_tree):
     for n in range(8):
-        directory = runs_tree / "backtests" / f"2022-07-13_2026-09-09-more{n}"
-        directory.mkdir()
-        said = {"label": f"more{n}", "from": "2022-07-13", "to": "2026-09-09", "note": "Relative comparison only."}
-        (directory / "summary.json").write_text(json.dumps(said))
-        (directory / "equity.csv").write_text("date,equity\n2022-07-13,100000.0\n")
-        os.utime(directory / "summary.json", (3_000_000_000 + n, 3_000_000_000 + n))
+        _backtest(runs_tree, f"2022-07-13_2026-09-09-more{n}", f"more{n}", n)
     html = client.get("/research").text
     assert _chart_data(html)["labels"] == ["more7", "more6", "more5", "more4"]
     assert "4 of 10, the newest" in html and html.count(" checked>") == 4
     every = [b.name for b in (runs_tree / "backtests").iterdir() if b.is_dir()]
     html = client.get("/research", params={"select": every}).text
-    assert len(_chart_data(html)["labels"]) == 8 and "Drawn: the first 8. The table has all 10." in html
+    assert len(_chart_data(html)["labels"]) == len(_chart_data(html)["series"]) == 10
+
+
+def test_two_backtests_of_one_label_are_told_apart(client, runs_tree):
+    names = ["2022-07-13_2026-09-09-base", "2016-07-13_2026-09-09-base"]
+    for n, name in enumerate(names):
+        _backtest(runs_tree, name, "base", n, note=f"Note {n}.")
+    html = client.get("/research", params={"select": names}).text
+    assert _chart_data(html)["labels"] == names[::-1] and len(_chart_data(html)["series"]) == 2
+    assert f"Read first ({names[0]}):" in html and f">{names[1]}</a></th>" in html
+
+
+@pytest.mark.parametrize("body", [b"AAA\n", b"AAA,10\nBBB\n", b"\xff\xfe\x00"])
+def test_a_portfolio_that_does_not_read_is_named_and_stops_nothing_but_the_promotion(client, settled, body):
+    following = settled / "next_portfolio.csv"
+    following.write_bytes(body)
+    os.utime(following, (NOW.timestamp(), NOW.timestamp()))
+    current = (settled / "current_portfolio.csv").read_bytes()
+    said = "next_portfolio.csv does not read as a portfolio"
+    today = client.get("/")
+    assert today.status_code == 200 and _steps(today.text)[2] == "look" and said in today.text
+    assert 'value="plan"' in today.text and "Trading weekday" in today.text  # the rest of the page is there
+    assert client.get("/account").status_code == 200 and said in client.get("/account").text
+    page = client.get("/promote")
+    assert page.status_code == 200 and said in page.text and 'action="/promote"' not in page.text
+    assert client.post("/promote", data={"_token": "tok"}).status_code == 409
+    assert (settled / "current_portfolio.csv").read_bytes() == current
+
+
+def test_today_tells_a_promotion_that_is_done_from_one_that_cannot_be_made(client, settled):
+    assert _steps(client.get("/").text)[2] == "due"
+    assert client.post("/promote", data={"_token": "tok"}, follow_redirects=False).status_code == 303
+    page = client.get("/").text
+    assert _steps(page)[2] == "done" and "Promoted: the current portfolio is what" in page
+    (settled / "next_portfolio.csv").unlink()
+    page = client.get("/").text
+    assert _steps(page)[2] == "look" and "does not exist" in page and "Promoted" not in page
+
+
+def test_the_last_resize_beside_a_run_s_figures_is_that_run_s(client, runs_tree):
+    """A later booking run can record a rebalance and then fail: the tiles are of the completed one all the same."""
+    (runs_tree / "strategy_state.json").write_text(json.dumps({"last_resize_date": "2026-09-14"}))
+    for page in ("/", "/account"):
+        tiles = client.get(page).text.split('<dl class="tiles">')[1].split("</dl>")[0]
+        assert "<dt>Last resize</dt><dd>2026-09-14" not in tiles and "2026-0" in tiles.split("Last resize")[1]
+
+
+def test_an_amount_keeps_the_file_s_text_wherever_it_is_shown(client):
+    assert '<td class="num" title="1250000.0">1,250,000.00</td>' in client.get("/runs").text
+    for page in ("/", "/account", f"/runs/{NEWEST}"):
+        assert '<span title="1250000.0">1,250,000.00</span>' in client.get(page).text
+
+
+def test_the_whole_page_is_made_anew_once_what_it_polls_for_has_ended(launched):
+    """Else the week's steps, the promotion and the account would stay as they were when the run began."""
+    client, launcher = launched(command=[sys.executable, "-c", SLOW])
+    assert _start(client, mode="book").status_code == 303
+    asked = {"HX-Request": "true"}
+    going = client.get("/launch", headers=asked)
+    assert "HX-Refresh" not in going.headers and 'hx-trigger="every 2s"' in going.text
+    assert launcher.current is not None
+    launcher.current.process.kill()
+    launcher.current.wait(10)
+    assert client.get("/launch", headers=asked).headers["HX-Refresh"] == "true"
+    assert "HX-Refresh" not in client.get("/").headers and "HX-Refresh" not in client.get("/launch").headers
+    assert "HX-Refresh" not in client.get("/runs/2026-09-14/113000-paper/rail", headers=asked).headers  # still running
+    assert client.get(f"/runs/{NEWEST}/rail", headers=asked).headers["HX-Refresh"] == "true"
 
 
 def test_today_page_without_a_session(launched):
@@ -1113,6 +1207,13 @@ def test_a_cashflow_row_is_appended_through_the_ledger_module(client, runs_tree)
     assert (runs_tree / "cash_ledger.csv").read_bytes().endswith(b"2026-09-12,-1500.50,withdrawal\r\n")
     html = _as_in_the_file(client.get("/account").text)
     assert ">September deposit<" in html and ">-1500.50<" in html and 'value="2026-09-14"' in html
+
+
+@pytest.mark.parametrize("note", ["0007.3000", "1234567890123456789012345.50"])
+def test_a_note_that_looks_like_a_number_is_kept_as_it_was_typed_and_the_page_opens(client, note):
+    data = {"_token": "tok", "amount": "100", "note": note}
+    assert client.post("/account/cashflow", data=data).status_code == 200  # after the redirect
+    assert f"<td>{note}</td>" in client.get("/account").text
 
 
 def test_a_bad_cashflow_is_refused_and_writes_nothing(client, runs_tree):
