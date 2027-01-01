@@ -1,6 +1,6 @@
 # ADR-063: The lines of `.env` that uv reads otherwise
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade

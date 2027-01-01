@@ -1,6 +1,6 @@
 # ADR-061: Edit `.env` from the Settings page
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-063](ADR-063-the-lines-of-env-that-uv-reads-otherwise.md)
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
