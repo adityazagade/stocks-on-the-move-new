@@ -55,17 +55,20 @@ second child, so its Decision has to change for it.
      `fetch` to run, and ends with 1.
 2. **One at a time.** `fetch`, `build`, `update` and `check` each hold
    `NSE_FILES_DIR/nse.lock`, by `files.locked`, from before their first
-   request or read to after their last write. A second one waits ten seconds,
-   says that another holds the files, and ends with 1 having written nothing.
+   request or read to after their last write. A second one waits up to ten
+   seconds for it, then says that another holds the files and ends with 1,
+   having written nothing.
    Until now two builds would each have cleared the other's
    `store.building`, and two checks could mix their reports. `nse_history`
    imports `files` for it, a third module of the package beside the settings
-   and the logging; `files` itself imports none. A replay takes no lock. A
-   store replaced under one ends it with the message that the file is not the
-   one the manifest names, as ADR-039 has it, and the replay is made again.
+   and the logging; `files` itself imports none. A replay takes no lock.
+   Replacing the store can stop one that still needs a file of it: each file
+   it reads must agree with the manifest it opened (ADR-039). A replay that
+   stops is made again.
 3. **A page, NSE data, with the state and one button.**
-   - From `fetch_log.csv`: the first and the last day asked for, and when the
-     archive was last asked. A last line still being written is passed over.
+   - From `fetch_log.csv`: the first and the last day asked for, and the date
+     on which a day's file was last asked for. A last line still being written
+     is passed over.
    - From `store/coverage.csv`: the store's first and last day and its
      sessions. From `store/manifest.json`: when it was built, by the file's
      modification time, and the digest that a replay's summary names it by.
@@ -101,7 +104,10 @@ but what this list replaces.
 - *What the console does.* Start a run, promote, and record a cashflow, as
   ADR-031 has them, and bring the NSE files up to date. Nothing else, until an
   ADR adds to this list, which does not supersede this one.
-- *Children.* One run at a time and one update at a time.
+- *Children.* One run at a time and one update at a time. The environment a
+  child receives is the console's current configuration, which is the one it
+  was started with unless an ADR provides for replacing it. All that is laid
+  over it for the weekly command is still `PLAN_ONLY`.
 - *One act at a time.* Every POST that acts takes one lock of the console's
   before its first check and holds it until it has acted, so that two presses
   cannot both pass the same check.
@@ -129,7 +135,7 @@ in the index, and is otherwise left as written.
   `--allow-gaps` stays.
 - The console can have two children. The update's output is gone when the
   console ends. What it did is in the log and the store.
-- A replay that is going when an update puts its store in place is lost.
+- A replay that is going when an update puts its store in place may be lost.
 
 ### Neutral
 

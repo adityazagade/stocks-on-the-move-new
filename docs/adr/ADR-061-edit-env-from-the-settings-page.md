@@ -35,19 +35,34 @@ saying one thing and the next run from a shell doing another.
 
 ## Decision
 
-**Where the environment comes from.** `uv run stocks-on-the-move-ui --env-file
-.env`: the flag is the console's own, and uv reads no file for it. The console
-keeps the environment it was started with, *what was set outside*, and reads
-the one file named. Its settings, and its children's environment, are what was
-set outside, and every name of the file that was not. That is what uv would
-have made of the same two.
+**Where the environment comes from.** `uv run --no-env-file
+stocks-on-the-move-ui --env-file .env`: the last flag is the console's own,
+and the first keeps uv from reading a file, `UV_ENV_FILE`'s among them. The
+console keeps the environment it was started with, *what was set outside*, and
+reads the one file named. Its settings, and its children's environment, are
+what was set outside, and every name of the file that was not. That is what uv
+would have made of the same two.
 
 - A name set outside wins, whatever the file says, and the page marks it and
-  offers no edit. Started under uv's `--env-file` as well, every name of the
-  file is such a name, which is right: uv would give it again.
-- Without the flag the console is as it was: the environment as given, and a
-  Settings page that is read-only and names the command that edits.
-- The cockpit's row (ADR-032) and the guides give the new command.
+  offers no edit.
+- The file has one loader, the console. Where uv loads the same file as well,
+  each of its names is one set outside, with the value it had then: marked as
+  such, not to be edited, and not changed by a Reload. The guides give the
+  command that does not do this. Another file, as in the layered recipe of
+  `ONBOARDING.md`, may go to uv: `uv run --env-file .env.paper
+  stocks-on-the-move-ui --env-file .env`. What it sets wins.
+- Without the console's flag the console is as it was: the environment as
+  given, and a Settings page that is read-only and names the command that
+  edits.
+
+**A setting's name in other than capitals** is refused wherever it stands,
+before the console serves a page, with the flag or without: in the environment
+it was started with, and in the file. `Settings` reads names without regard to
+case, and the later of two wins. Tried by the reviewer: `plan_only=0` in the
+shell beats the `PLAN_ONLY=1` that the Plan button lays over the environment,
+and the plan is then a booking run. So each setting has one spelling in what a
+child receives, and it is the one the console writes. The console ends with
+status 2 and names the variable.
 
 **What the console reads of the file.** UTF-8, lines ended by LF or CRLF.
 A line is blank, a comment, or `NAME=value`, with spaces or tabs allowed
@@ -61,7 +76,7 @@ is one of:
 - in double quotes: the same without `"`, `\` and `$`.
 
 A comment after a value has a space or a tab before its `#`. Any other line,
-a name given twice, and a setting's name in other than capitals, and the whole
+a name given twice, or a setting's name in other than capitals, and the whole
 file is refused, by the line's number and never its text. No part of it is
 used. uv reads what is accepted in the same way, and a test that runs uv
 holds the two together.
@@ -85,8 +100,10 @@ holds the two together.
   `KITE_SESSION_FILE`, `CACHE_DIR` and `NSE_FILES_DIR`. The console and the
   commands write, replace or delete what these name, and a cash ledger that
   names the trades ledger would be written to.
-- `KITE_API_KEY` and `KITE_API_SECRET` are on no form and in no answer. The
-  page says whether each is set (CLAUDE.md, rule 9). They are changed by hand.
+- `KITE_API_KEY` and `KITE_API_SECRET` are on no form and in no answer of this
+  page, its review and its save. The page says whether each is set (CLAUDE.md,
+  rule 9). They are changed by hand. The link to the Kite login on the Today
+  page carries the key, as ADR-031 has it.
 - Names of the file that no setting reads are listed as such, without their
   values, and passed on to the children, as uv does.
 
@@ -114,8 +131,10 @@ has keeps its line, its place and its comment. A new one goes under its own
 commented line, `# NAME=`, where there is one, and otherwise at the end. Every
 other byte stays. A value that is not bare is put in single quotes. The result
 is read back, and must hold the old values with these changes and nothing else,
-before it is written beside the file, with its mode, and renamed over it
-(`files.write_atomically`), from `ui/writes.py`. A link is followed first.
+before it is written beside the file and renamed over it
+(`files.write_atomically`), from `ui/writes.py`. The file keeps its mode: the
+new one is never more open than it, and is set to it whatever the umask. A
+link is followed first.
 `.gitignore` gains `.env.*`, except `.env.example`, for the file beside it.
 
 **It holds at once.** The console makes its settings anew from what was set
@@ -144,7 +163,7 @@ and makes its Settings page one that edits. It supersedes:
   one file it is given. A run, and every other command, reads none, and
   `env_file=None` stays.
 - **ADR-032**, for the command in the `console` row, which becomes `uv run
-  stocks-on-the-move-ui --env-file .env --open`.
+  --no-env-file stocks-on-the-move-ui --env-file .env --open`.
 
 Everything else of both is carried forward as it is written there. On
 acceptance each is marked Superseded by this ADR, in its status line and in
@@ -157,10 +176,11 @@ the index, and is otherwise left as written. The console's imports gain
 
 - A setting is changed where its description, range and default stand, and
   is refused before it is written, not when Wednesday's run starts.
-- After a save the console is what a restart would make it, and it does
-  nothing while it and the file differ. Today the two can differ unseen, from
+- After a save the console is what a restart would make it, what was set
+  outside being the same, and it does nothing while it and the file differ. Today the two can differ unseen, from
   the moment the file is saved in an editor.
 - A file that uv would read only in part starts no console.
+- A plan started from the console is a plan, whatever the shell holds.
 
 ### Negative
 
@@ -176,8 +196,6 @@ the index, and is otherwise left as written. The console's imports gain
 
 ### Neutral
 
-- A second file, as in the layered recipe of `ONBOARDING.md`, goes to uv's
-  `--env-file`, which makes its names ones set outside, and they win.
 - Comments in `.env` stay as they are, stale ones too.
 
 ## Alternatives Considered
@@ -248,8 +266,9 @@ Where a variable has the file's value, take it for the file's.
 2. The configuration as one object, replaced whole; `--env-file`; the lock
    over every act; the identity a page was drawn under; the changed file and
    Reload. Tests: what was set outside wins, also where it says the same as
-   the file; a name taken out; derived paths; an old tab; an act that waits
-   while a save is made.
+   the file; a setting in small letters outside, in either order and under
+   both overlays, by what the child's `Settings` make of it; a name taken out;
+   derived paths; an old tab; an act that waits while a save is made.
 3. The page, the review and the save. Each refusal is tested, each name that
    is not on the list posted all the same, and no credential in any answer.
 4. By hand, on a scratch `.env` and a scratch `RUNS_DIR`: paper to live and
