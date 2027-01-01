@@ -1,0 +1,15 @@
+{% import "partials/parts.html" as ui %}
+{# The update's button, or why there is none now, and the output of the last one. #}
+<div id="update" {% if update and update.running %}hx-get="/data/update" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+{% if refused_now %}<p class="quiet">{{ refused_now }}</p>
+{% else %}<form method="post" action="/data/update">
+  <input type="hidden" name="{{ token_field }}" value="{{ token }}">
+  <button type="submit" class="btn primary">Bring up to date</button>
+</form>{% endif %}
+{% if update %}
+<p class="child">Update started {{ update.started.strftime('%H:%M:%S') }} IST
+  {% if update.running %}<span class="badge status-running">running</span>{% elif update.returncode == 0 %}<span class="badge status-completed">exited 0</span>{% else %}<span class="badge status-failed">exited {{ update.returncode }}</span>{% endif %}</p>
+<pre class="log child" data-follow>{% for line in update.lines %}{{ ui.log_line(line) }}
+{% endfor %}</pre>
+{% endif %}
+</div>

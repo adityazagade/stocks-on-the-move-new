@@ -81,8 +81,8 @@ Useful switches (the full list, with defaults, is in `.env.example`):
 `stocks-on-the-move-ui` (ADR-060, ADR-062) serves a view of `runs/` on
 `http://127.0.0.1:8766/`: every run with its twelve-step rail and its
 tables, the account as the newest booking run left it with the two ledgers
-and an equity curve, the backtests side by side, and the settings a run
-would see with the credentials removed. It starts the way a run does, so it
+and an equity curve, the backtests side by side, what is in hand of NSE's
+daily files, and the settings a run would see with the credentials removed. It starts the way a run does, so it
 sees the same `.env`:
 
 ```sh
@@ -102,8 +102,10 @@ live environment asks for the word `LIVE` first, and the run's log streams
 onto its page as it goes. The
 Promote page shows current against next beside the run's order verdicts
 and copies the file; the Account page records a deposit or withdrawal as
-one cash-ledger row. Those, and starting a run, are the console's only
-writes. The trades ledger is read-only everywhere.
+one cash-ledger row; the NSE data page brings NSE's files and the
+backtest's store up to date, as `nse_history update` does in the shell.
+Those, and starting a run, are all the console does. The trades ledger is
+read-only everywhere.
 
 With mprocs installed, `mprocs` in the checkout is the one command: the
 console comes up and opens the browser tab (`--open`), and a plan, the

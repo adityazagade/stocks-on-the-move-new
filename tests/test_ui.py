@@ -15,6 +15,8 @@ import os
 import re
 import shutil
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta
 from html import escape, unescape
 from pathlib import Path
@@ -22,15 +24,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from stocks_on_the_move import nse_history as nh
 from stocks_on_the_move.context import IST
 from stocks_on_the_move.kite_auth import SessionRecord
 from stocks_on_the_move.ledger import append_cashflow
 from stocks_on_the_move.reporting import EXIT_COLUMNS, PARKING_COLUMNS, TRIM_COLUMNS
 from stocks_on_the_move.settings import EXAMPLE_SECTIONS
-from stocks_on_the_move.ui import display
+from stocks_on_the_move.ui import display, nse_files, writes
 from stocks_on_the_move.ui import runs as runs_mod
 from stocks_on_the_move.ui.app import create_app, main, open_when_up, parse_args
-from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy
+from stocks_on_the_move.ui.launcher import UPDATE_COMMAND, Launcher, LauncherBusy
 
 UI_DIR = Path(__file__).resolve().parents[1] / "src" / "stocks_on_the_move" / "ui"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
@@ -362,6 +365,8 @@ def test_a_run_with_units_of_a_liquid_fund_shows_them_beside_the_cash_and_anothe
     account = client.get("/account").text
     assert '<dt>Parked</dt><dd><span title="13680.0">13,680.00</span> <small>LIQUID1 × 12</small></dd>' in account
     assert "<dt>Positions</dt><dd>1</dd>" in account  # and units are none of them
+    held = {row[0]: row[1] for row in _table_cells(account.split('id="holdings"')[1])}
+    assert held["AAA"] == "3" and held["LIQUID1"] == "12"  # beside the two files, which have the units too
 
     ran("2026-09-17", units_before={"LIQUID1": 12}, value_after=None, doubts={"LIQUID1": "units_differ"})
     run_page = client.get("/runs/2026-09-17/100000-paper").text
@@ -816,6 +821,245 @@ def launched(make_settings, runs_tree):
             child.wait(10)
 
 
+# ── NSE's files (ADR-060) ────────────────────────────────────────────────────
+NSE_FIRST = date(2026, 8, 31)
+YESTERDAY = NOW.date() - timedelta(days=1)
+
+
+def _coverage(path: Path, rows: list[nh.CoverageRow]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nh.write_coverage(path, rows)
+
+
+def _traded(day: date) -> nh.CoverageRow:
+    return nh.coverage_row(day, "kept", "index")
+
+
+def _nothing(day: date) -> nh.CoverageRow:
+    return nh.coverage_row(day, "absent", "absent")
+
+
+@pytest.fixture
+def nse(tmp_path) -> Path:
+    """Fourteen days asked for through yesterday, and a store of the first seven, as ``nse_history`` writes them."""
+    files_dir = tmp_path / "nse"
+    for day in nh.days_between(NSE_FIRST, YESTERDAY):
+        nh.append_log(files_dir / nh.LOG_FILE, nh.Asked(day, "new", "held", NOW.date()))
+        nh.append_log(files_dir / nh.LOG_FILE, nh.Asked(day, "bundle", "held", NOW.date()))
+    store = files_dir / nh.STORE_DIR
+    week = [*nh.days_between(NSE_FIRST, NSE_FIRST + timedelta(days=6))]
+    _coverage(store / nh.COVERAGE_FILE, [_traded(day) if day.weekday() < 5 else _nothing(day) for day in week])
+    nh.write_manifest(store, nh.MadeFrom())
+    return files_dir
+
+
+@pytest.fixture
+def data_page(make_settings, settled, nse):
+    """``data_page(update=..., weekday=...)`` -> (client, launcher), with no run going; children killed at teardown."""
+    made: list[Launcher] = []
+
+    def make(*, update: str = "print('asked')", weekday: int = 2, command=None) -> tuple[TestClient, Launcher]:
+        settings = make_settings(state_files=False, runs_dir=settled, nse_files_dir=str(nse), trading_weekday=weekday)
+        launcher = Launcher(
+            command or [sys.executable, "-c", "pass"],
+            update_command=[sys.executable, "-c", update],
+            env={"PATH": os.environ["PATH"], "TRADING_WEEKDAY": "2"},
+            now=lambda: NOW,
+        )
+        made.append(launcher)
+        app = create_app(settings, now=lambda: NOW, allowed_hosts=["testserver"], launcher=launcher, token="tok")
+        return TestClient(app), launcher
+
+    yield make
+    for launcher in made:
+        for child in (launcher.current, launcher.update):
+            if child is not None and child.running:
+                child.process.kill()
+                child.wait(10)
+
+
+def _update(client: TestClient, token: str = "tok"):
+    return client.post("/data/update", data={"_token": token}, follow_redirects=False)
+
+
+def test_the_names_the_console_reads_nse_s_files_by_are_the_module_s_own():
+    """The console does not import ``nse_history`` (ADR-039), so what it has written out again is held here."""
+    for name in ("LOG_FILE", "STORE_DIR", "COVERAGE_FILE", "MANIFEST_FILE", "REFUSED_FILE", "SETTLE_DAYS"):
+        assert getattr(nse_files, name) == getattr(nh, name)
+    assert set(nse_files.SETTLED_STATES) < set(nh.get_args(nh.State))
+    assert nh.gaps([_traded(NSE_FIRST), _nothing(NSE_FIRST)]) == []
+    assert UPDATE_COMMAND[1:] == ("-m", "stocks_on_the_move.nse_history", "update")
+
+
+def test_the_data_page_says_what_was_asked_for_and_what_the_store_holds(data_page, nse):
+    client, _ = data_page()
+    html = client.get("/data").text
+    assert f"{NSE_FIRST} to {YESTERDAY}" in html and f"last asked on {NOW.date()}" in html
+    assert f"yes <small>yesterday, {YESTERDAY}, was asked for" in html
+    assert f"{NSE_FIRST} to {NSE_FIRST + timedelta(days=6)}" in html and "5 sessions" in html
+    assert f'title="{nh.digest_of(nse / "store" / "manifest.json")}"' in html  # what a summary names the store by
+    assert "stands only when it is asked for once that day is 7 days old" in html  # the store ends before the files
+    assert 'action="/data/update"' in html and "The last build refused" not in html
+    assert ">NSE data</a>" in client.get("/").text
+
+    # a line that is still being written is passed over, and so is a row that does not read
+    with (nse / nh.LOG_FILE).open("a") as log:
+        log.write("gone,new,held,2026-09-14,\n2027-01-01,new,held,2027-01-0")
+    assert f"{NSE_FIRST} to {YESTERDAY}" in client.get("/data").text
+
+    lines = (nse / nh.LOG_FILE).read_text().splitlines(keepends=True)
+    (nse / nh.LOG_FILE).write_text("".join(lines[:5]))
+    assert f"no <small>yesterday was {YESTERDAY}</small>" in client.get("/data").text
+
+
+def test_a_calendar_its_manifest_does_not_name_is_read_once_more_and_then_not_shown(data_page, nse, monkeypatch):
+    client, _ = data_page()
+    real, times = nse_files._coverage_and_manifest, []
+
+    def between_two_builds(store: Path):
+        times.append(store)
+        return None if len(times) == 1 else real(store)
+
+    monkeypatch.setattr(nse_files, "_coverage_and_manifest", between_two_builds)
+    assert "5 sessions" in client.get("/data").text and len(times) == 2
+    monkeypatch.undo()
+
+    with (nse / "store" / "coverage.csv").open("a") as coverage:  # the manifest of one build, the calendar of another
+        coverage.write("2026-09-07,session,kept,index\n")
+    html = client.get("/data").text
+    assert "The store is being replaced, or is not whole" in html and "sessions" not in html
+    (nse / "store" / "manifest.json").unlink()
+    assert "The store is being replaced, or is not whole" in client.get("/data").text
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "said"),
+    [
+        ("fetch_log.csv", b"\xff\xfe", "fetch_log.csv does not read as a table."),
+        ("fetch_log.csv", b"when,what\n1,2\n", "fetch_log.csv does not have the columns it is known by."),
+        ("fetch_log.csv", None, "Nothing was ever fetched."),
+        ("store/coverage.csv", None, "The store is being replaced, or is not whole"),
+        ("store/manifest.json", b"[]", "The store is being replaced, or is not whole"),
+        ("coverage-refused.csv", b"day\n2026-09-01\n", "coverage-refused.csv does not have the columns"),
+    ],
+)
+def test_a_file_that_is_missing_or_does_not_read_is_said_to_be_so_and_the_rest_is_shown(
+    data_page, nse, path, body, said
+):
+    client, _ = data_page()
+    (nse / path).unlink(missing_ok=True)
+    if body is not None:
+        (nse / path).write_bytes(body)
+    page = client.get("/data")
+    assert page.status_code == 200 and said in page.text
+    assert ("5 sessions" in page.text) is not path.startswith("store/")
+    assert (f"last asked on {NOW.date()}" in page.text) is not path.startswith("fetch_log")
+
+
+def test_the_days_the_last_build_refused_are_named(data_page, nse):
+    client, _ = data_page()
+    gap = nh.coverage_row(NSE_FIRST + timedelta(days=1), "kept", "absent")
+    _coverage(nse / nh.REFUSED_FILE, [_traded(NSE_FIRST), gap])  # one session, and a day with a price file alone
+    html = client.get("/data").text
+    assert "The last build refused." in html and "1 day of its range is neither a session nor a holiday" in html
+    assert "2026-09-01, missing (price file kept, bundle absent)." in html and "2026-08-31, " not in html
+
+
+def test_an_update_stands_beside_the_day_of_the_run_and_the_tunnel(data_page):
+    client, _ = data_page()
+    html = client.get("/data").text  # NOW is a Monday
+    assert "Turn the tunnel off." in html and "The trading weekday is Wednesday, and today is another day." in html
+    on_the_day, _ = data_page(weekday=0)
+    assert "Today is Monday, the trading weekday." in on_the_day.get("/data").text
+
+
+def test_an_update_is_started_with_the_environment_and_nothing_laid_over_it(data_page):
+    says = "import os; print('PLAN_ONLY', os.environ.get('PLAN_ONLY'), os.environ['TRADING_WEEKDAY']); "
+    client, launcher = data_page(update=says + "raise SystemExit(1)")
+    for token in ("", "wrong"):
+        assert _update(client, token).status_code == 403
+    assert launcher.update is None
+    response = _update(client)
+    assert response.status_code == 303 and response.headers["location"] == "/data"
+    assert launcher.update is not None and launcher.update.wait(20) == 1 and launcher.current is None
+    html = client.get("/data").text
+    assert "PLAN_ONLY None 2" in html and "exited 1" in html and 'action="/data/update"' in html
+    assert client.get("/data/update", headers={"HX-Request": "true"}).headers["HX-Redirect"] == "/data"
+
+
+def test_an_update_waits_for_a_run_and_a_run_waits_for_no_update(data_page, settled):
+    client, launcher = data_page(update=SLOW, command=[sys.executable, "-c", SLOW])
+    assert _start(client, mode="plan").status_code == 303
+    refused = _update(client)  # while the console's own child lives
+    assert refused.status_code == 409 and "A run is going" in refused.text and launcher.update is None
+    assert launcher.current is not None
+    launcher.current.process.kill()
+    launcher.current.wait(10)
+
+    started = _meta("plan", "2026-09-14T11:59:00+05:30", "running")
+    _write_run(settled / "2026-09-14" / "115900-plan", started, log=["x"], mtime=NOW.timestamp())
+    assert "The run 2026-09-14/115900-plan is going" in _update(client).text and launcher.update is None
+    silent = (NOW - timedelta(minutes=30)).timestamp()  # an abandoned one does not count
+    for path in (settled / "2026-09-14" / "115900-plan").iterdir():
+        os.utime(path, (silent, silent))
+    assert _update(client).status_code == 303 and launcher.updating
+    going = client.get("/data/update", headers={"HX-Request": "true"})
+    assert 'hx-trigger="every 2s"' in going.text and "HX-Redirect" not in going.headers
+    assert "An update is already going" in going.text and 'action="/data/update"' not in going.text
+    assert _update(client).status_code == 409
+
+    assert _start(client, mode="plan").status_code == 303 and launcher.busy and launcher.updating
+
+
+def test_no_update_is_offered_before_the_first_fetch(data_page, nse):
+    client, launcher = data_page()
+    (nse / nh.LOG_FILE).unlink()
+    html = client.get("/data").text
+    assert 'action="/data/update"' not in html and "nse_history fetch --from 2010-01-01" in html
+    refused = _update(client)
+    assert refused.status_code == 409 and "Nothing was ever fetched." in refused.text and launcher.update is None
+
+
+def test_two_presses_are_taken_one_after_the_other(data_page, settled, monkeypatch):
+    """ADR-060: one lock, from before the first check until the act is made. Here a promotion is held at its check."""
+    client, launcher = data_page(update=SLOW)
+    at_the_check, go_on = threading.Event(), threading.Event()
+    real = writes.promotion_check
+
+    def slowly(*args):
+        at_the_check.set()
+        assert go_on.wait(10)
+        return real(*args)
+
+    monkeypatch.setattr(writes, "promotion_check", slowly)
+    answers: dict[str, int] = {}
+
+    def press(name: str, url: str) -> None:
+        response = TestClient(client.app).post(url, data={"_token": "tok", "mode": "plan"}, follow_redirects=False)
+        answers[name] = response.status_code
+
+    first = threading.Thread(target=press, args=("promote", "/promote"))
+    first.start()
+    assert at_the_check.wait(10)
+    others = [threading.Thread(target=press, args=(url, url)) for url in ("/runs/start", "/data/update")]
+    for other in others:
+        other.start()
+    time.sleep(0.3)
+    assert answers == {} and launcher.current is None and launcher.update is None  # both wait at the lock
+    go_on.set()
+    for thread in (first, *others):
+        thread.join(10)
+    assert answers["promote"] == 303 and answers["/runs/start"] == 303 and answers["/data/update"] in (303, 409)
+
+
+def test_nothing_is_promoted_while_the_console_s_own_booking_run_has_yet_to_make_its_directory(data_page, settled):
+    client, launcher = data_page(command=[sys.executable, "-c", SLOW])
+    before = (settled / "current_portfolio.csv").read_bytes()
+    assert _start(client, mode="book").status_code == 303 and launcher.busy
+    assert client.post("/promote", data={"_token": "tok"}).status_code == 409
+    assert _steps(client.get("/").text)[2] == "open" and (settled / "current_portfolio.csv").read_bytes() == before
+
+
 def _start(client: TestClient, **fields):
     return client.post("/runs/start", data={"_token": "tok", **fields}, follow_redirects=False)
 
@@ -914,10 +1158,17 @@ def test_two_backtests_of_one_label_are_told_apart(client, runs_tree):
         _backtest(runs_tree, name, "base", n, note=f"Note {n}.")
     html = client.get("/research", params={"select": names}).text
     assert _chart_data(html)["labels"] == names[::-1] and len(_chart_data(html)["series"]) == 2
+    _backtest(runs_tree, "2012-07-13_2026-09-09-odd", names[0], 2)  # and a third, called what the first's directory is
+    three = [*names, "2012-07-13_2026-09-09-odd"]
+    assert set(_chart_data(client.get("/research", params={"select": three}).text)["labels"]) == set(three)
     assert f"Read first ({names[0]}):" in html and f">{names[1]}</a></th>" in html
 
 
-@pytest.mark.parametrize("body", [b"AAA\n", b"AAA,10\nBBB\n", b"\xff\xfe\x00"])
+NOT_PORTFOLIOS = [b"AAA\n", b"AAA,10\nBBB\n", b"\xff\xfe\x00", b"AAA,3,garbage\n", b"AAA,3\n\n", b"AAA,3\naaa ,4\n"]
+NOT_PORTFOLIOS += [b"AAA,some\n", b"AAA,-3\n", b",3\n"]
+
+
+@pytest.mark.parametrize("body", NOT_PORTFOLIOS)
 def test_a_portfolio_that_does_not_read_is_named_and_stops_nothing_but_the_promotion(client, settled, body):
     following = settled / "next_portfolio.csv"
     following.write_bytes(body)
@@ -932,6 +1183,40 @@ def test_a_portfolio_that_does_not_read_is_named_and_stops_nothing_but_the_promo
     assert page.status_code == 200 and said in page.text and 'action="/promote"' not in page.text
     assert client.post("/promote", data={"_token": "tok"}).status_code == 409
     assert (settled / "current_portfolio.csv").read_bytes() == current
+
+
+@pytest.mark.parametrize("extra", [b",garbage", b"\r\n"])
+def test_a_line_the_next_run_would_stop_at_is_never_promoted(client, settled, extra):
+    """The weekly run unpacks each line into two: ``AAA,3,garbage`` and a blank line both end it."""
+    following, current = settled / "next_portfolio.csv", settled / "current_portfolio.csv"
+    before = current.read_bytes()
+    following.write_bytes(following.read_bytes().rstrip(b"\r\n") + extra + b"\r\n")
+    os.utime(following, (NOW.timestamp(), NOW.timestamp()))
+    assert client.post("/promote", data={"_token": "tok"}).status_code == 409 and current.read_bytes() == before
+
+
+def test_a_current_portfolio_that_does_not_read_or_a_run_that_left_none_is_not_promoted_over(client, settled):
+    current, old = settled / "current_portfolio.csv", (NOW - timedelta(days=7)).timestamp()
+    before = current.read_bytes()
+    current.write_bytes(b"AAA,3,garbage\n")
+    os.utime(current, (old, old))
+    refused = client.post("/promote", data={"_token": "tok"})
+    assert refused.status_code == 409 and "current_portfolio.csv does not read as a portfolio" in refused.text
+    current.write_bytes(before)
+    os.utime(current, (old, old))
+    (settled / NEWEST / "portfolio_after.csv").unlink()  # nothing to hold the next portfolio to
+    refused = client.post("/promote", data={"_token": "tok"})
+    assert refused.status_code == 409 and "left no portfolio_after.csv" in refused.text
+    assert current.read_bytes() == before and _steps(client.get("/").text)[2] == "look"
+
+
+def test_an_empty_portfolio_is_one(client, settled):
+    """A run that sold everything leaves no line, and that is promoted as any other."""
+    for path in (settled / "next_portfolio.csv", settled / NEWEST / "portfolio_after.csv"):
+        path.write_bytes(b"")
+        os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    assert client.post("/promote", data={"_token": "tok"}, follow_redirects=False).status_code == 303
+    assert (settled / "current_portfolio.csv").read_bytes() == b""
 
 
 def test_today_tells_a_promotion_that_is_done_from_one_that_cannot_be_made(client, settled):
@@ -958,20 +1243,40 @@ def test_an_amount_keeps_the_file_s_text_wherever_it_is_shown(client):
         assert '<span title="1250000.0">1,250,000.00</span>' in client.get(page).text
 
 
-def test_the_whole_page_is_made_anew_once_what_it_polls_for_has_ended(launched):
-    """Else the week's steps, the promotion and the account would stay as they were when the run began."""
+def test_the_page_is_opened_anew_once_what_it_polls_for_has_ended(launched):
+    """Else the week's steps, the promotion and the account would stay as they were when the run began.
+
+    It is opened by its address. A reload would send the refused POST of the page on the screen again, with its
+    token and its ``LIVE``, and this time nothing would be going.
+    """
     client, launcher = launched(command=[sys.executable, "-c", SLOW])
     assert _start(client, mode="book").status_code == 303
     asked = {"HX-Request": "true"}
     going = client.get("/launch", headers=asked)
-    assert "HX-Refresh" not in going.headers and 'hx-trigger="every 2s"' in going.text
+    assert "HX-Redirect" not in going.headers and 'hx-trigger="every 2s"' in going.text
     assert launcher.current is not None
     launcher.current.process.kill()
     launcher.current.wait(10)
-    assert client.get("/launch", headers=asked).headers["HX-Refresh"] == "true"
-    assert "HX-Refresh" not in client.get("/").headers and "HX-Refresh" not in client.get("/launch").headers
-    assert "HX-Refresh" not in client.get("/runs/2026-09-14/113000-paper/rail", headers=asked).headers  # still running
-    assert client.get(f"/runs/{NEWEST}/rail", headers=asked).headers["HX-Refresh"] == "true"
+    ended = client.get("/launch", headers=asked)
+    assert ended.headers["HX-Redirect"] == "/" and "HX-Refresh" not in ended.headers
+    assert "HX-Redirect" not in client.get("/").headers and "HX-Redirect" not in client.get("/launch").headers
+    assert "HX-Redirect" not in client.get("/runs/2026-09-14/113000-paper/rail", headers=asked).headers  # still going
+    for tab, page in (("summary", f"/runs/{NEWEST}"), ("orders", f"/runs/{NEWEST}/orders")):
+        rail = client.get(f"/runs/{NEWEST}/rail", params={"tab": tab}, headers=asked)
+        assert rail.headers["HX-Redirect"] == page
+
+
+def test_a_page_looks_at_a_child_once(launched, monkeypatch):
+    """A child that ends while the page is made is either going in all of it or ended in all of it."""
+    client, launcher = launched()
+    assert _start(client, mode="plan").status_code == 303
+    assert launcher.current is not None and launcher.current.wait(20) == 0
+    looks = iter([None, 0, 0, 0])
+    monkeypatch.setattr(launcher.current.process, "poll", lambda: next(looks))
+    panel = client.get("/launch", headers={"HX-Request": "true"})
+    assert (
+        'hx-trigger="every 2s"' in panel.text and "status-running" in panel.text and "HX-Redirect" not in panel.headers
+    )
 
 
 def test_today_page_without_a_session(launched):

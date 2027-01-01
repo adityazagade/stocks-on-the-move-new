@@ -17,7 +17,7 @@
 
 {# Above a table: the box that hides rows, the count of what is left, and the switch to the file's own text. #}
 {% macro tools(table_id, rows, filter=true) %}<div class="tools" data-tools="{{ table_id }}">
-  {% if filter %}<label class="search">{{ icon('search') }}<input type="search" data-filter aria-label="Show only the rows that contain" placeholder="Filter rows"></label>{% endif %}
+  {% if filter and rows %}<label class="search">{{ icon('search') }}<input type="search" data-filter aria-label="Show only the rows that contain" placeholder="Filter rows"></label>{% endif %}
   <span class="count"><span data-count>{{ rows }} row{{ '' if rows == 1 else 's' }}</span></span>
   <label class="switch" hidden><input type="checkbox" data-raw> as in the file</label>
 </div>{% endmacro %}

@@ -1,9 +1,10 @@
-"""The console's routes (ADR-031). ``create_app`` builds it over a settings object; ``main`` serves it on loopback.
+"""The console's routes (ADR-060). ``create_app`` builds it over a settings object; ``main`` serves it on loopback.
 
-Every page is a view over ``runs/`` and the settings; the pages never compute a
-strategy number. Three writes, each behind the token in ``security.py`` and
-the Host check: start the command as a child process in a mode no higher than
-the environment allows (``launcher.py``), promote the next portfolio, and
+Every page is a view over ``runs/``, NSE's files and the settings; the pages
+never compute a strategy number. Four acts, each behind the token in
+``security.py`` and the Host check, and one at a time: start the command as a
+child process in a mode no higher than the environment allows, and bring NSE's
+files up to date as another (``launcher.py``); promote the next portfolio, and
 append a cash-ledger row (``writes.py``).
 """
 
@@ -21,7 +22,7 @@ import urllib.request
 import webbrowser
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -37,9 +38,9 @@ from stocks_on_the_move.context import ist_now
 from stocks_on_the_move.kite_auth import load_session, session_is_live
 from stocks_on_the_move.ledger import last_resize_date, load_state
 from stocks_on_the_move.settings import Settings, SettingsError
-from stocks_on_the_move.ui import display, research, security, writes
+from stocks_on_the_move.ui import display, nse_files, research, security, writes
 from stocks_on_the_move.ui import runs as runs_mod
-from stocks_on_the_move.ui.launcher import Child, Launcher, LauncherBusy
+from stocks_on_the_move.ui.launcher import Launcher, LauncherBusy, Seen
 from stocks_on_the_move.ui.runs import TABLE_ORDER, RunInfo, Table
 from stocks_on_the_move.ui.settings_view import settings_groups
 
@@ -55,7 +56,7 @@ NEWEST_BACKTESTS = 4  # chosen when the Research page is opened with no choice (
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("This week", (("today", "/", "Today"), ("promote", "/promote", "Promote"))),
     ("Account", (("account", "/account", "Account"), ("runs", "/runs", "Runs"))),
-    ("Research", (("research", "/research", "Research"),)),
+    ("Research", (("research", "/research", "Research"), ("data", "/data", "NSE data"))),
     ("Console", (("settings", "/settings", "Settings"),)),
 )
 
@@ -125,15 +126,20 @@ def create_app(
     templates.env.globals.update(page_globals)
     templates.env.filters.update(money=display.money, clock=display.clock, short_path=display.short_path)
     runs_dir = settings.runs_dir
+    acting = threading.Lock()  # every POST that acts holds it from before its first check until it has acted
 
     def render(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
-    def render_polled(request: Request, name: str, *, going: bool, **context: Any) -> Response:
-        """A part that is asked for again while something goes on. Once it has ended the whole page is made anew."""
+    def render_polled(request: Request, name: str, *, going: bool, page: str, **context: Any) -> Response:
+        """A part that is asked for again while something goes on. Once it has ended ``page`` is opened anew.
+
+        By its address, and never as a reload: the page on the screen can be
+        the answer to a refused POST, and to reload that is to send it again.
+        """
         response = render(request, name, **context)
         if not going and request.headers.get("HX-Request"):
-            response.headers["HX-Refresh"] = "true"
+            response.headers["HX-Redirect"] = page
         return response
 
     def require_token(request: Request, form_token: str | None) -> None:
@@ -147,7 +153,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="no such run")
         return run
 
-    def run_created_by(child: Child | None) -> RunInfo | None:
+    def run_created_by(child: Seen | None) -> RunInfo | None:
         """The oldest run directory that started after the child did: the one it made."""
         if child is None:
             return None
@@ -161,8 +167,14 @@ def create_app(
                 created = run
         return created
 
+    def promotion(every: list[RunInfo]) -> writes.Promotion:
+        """``promotion_check``, and not while the console's own booking run has yet to make its directory."""
+        if launcher.busy and launcher.current is not None and launcher.current.mode == "book":
+            return writes.Promotion(False, writes.RUN_GOING, "not_yet")
+        return writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every)
+
     def launch_context() -> dict[str, Any]:
-        child = launcher.current
+        child = launcher.current.seen() if launcher.current is not None else None
         return {"child": child, "created": run_created_by(child)}
 
     def today_context() -> dict[str, Any]:
@@ -179,7 +191,7 @@ def create_app(
             "nav": "today",
             "newest_plan": next((r for r in every if r.mode == "plan"), None),
             "newest_booking": next((r for r in every if r.books), None),  # whatever became of it
-            "check": writes.promotion_check(Path(settings.portfolio_file), Path(settings.out_file), every),
+            "check": promotion(every),
             "account_run": runs_mod.newest_booking_run(every),  # the newest that completed
             "today": today,
             "weekday_ok": today.weekday() == settings.trading_weekday,
@@ -197,7 +209,8 @@ def create_app(
     def launch_panel(request: Request) -> Response:
         context = launch_context()
         child = context["child"]
-        return render_polled(request, "partials/launch.html", going=child is not None and child.running, **context)
+        going = child is not None and child.running
+        return render_polled(request, "partials/launch.html", going=going, page="/", **context)
 
     @app.post("/runs/start", response_class=HTMLResponse)
     def start_run(
@@ -206,25 +219,27 @@ def create_app(
         confirm: Annotated[str, Form()] = "",
         form_token: Annotated[str | None, Form(alias=security.FIELD)] = None,
     ) -> Response:
-        require_token(request, form_token)
+        with acting:
+            require_token(request, form_token)
 
-        def refuse(status: int, message: str) -> Response:
-            return render(request, "today.html", status_code=status, error=message, **today_context())
+            def refuse(status: int, message: str) -> Response:
+                return render(request, "today.html", status_code=status, error=message, **today_context())
 
-        if mode not in ("plan", "book"):
-            return refuse(400, "mode must be plan or book")
-        if mode == "book" and band.booking_mode == "kill":
-            return refuse(
-                409,
-                "KILL_SWITCH=1 in the environment: a booking run would sell what the strategy holds. Use the command.",
-            )
-        if mode == "book" and band.booking_mode == "live" and confirm != LIVE_WORD:
-            return refuse(403, f"A live booking run sends real orders; type {LIVE_WORD} in the field to start one.")
-        try:
-            launcher.start(mode)
-        except LauncherBusy:
-            return refuse(409, "A run is already going; wait for it to finish.")
-        return RedirectResponse("/", status_code=303)
+            if mode not in ("plan", "book"):
+                return refuse(400, "mode must be plan or book")
+            if mode == "book" and band.booking_mode == "kill":
+                return refuse(
+                    409,
+                    "KILL_SWITCH=1 in the environment: a booking run would sell what the strategy holds. "
+                    "Use the command.",
+                )
+            if mode == "book" and band.booking_mode == "live" and confirm != LIVE_WORD:
+                return refuse(403, f"A live booking run sends real orders; type {LIVE_WORD} in the field to start one.")
+            try:
+                launcher.start(mode)
+            except LauncherBusy:
+                return refuse(409, "A run is already going; wait for it to finish.")
+            return RedirectResponse("/", status_code=303)
 
     # -- runs -------------------------------------------------------------------
     @app.get("/runs", response_class=HTMLResponse)
@@ -273,7 +288,8 @@ def create_app(
         if tab == "rail":
             tab = request.query_params.get("tab", "summary")
             going = run.display_status == "running"
-            return render_polled(request, "partials/progress.html", going=going, run=run, tab=tab)
+            page = f"/runs/{run.id}" if tab == "summary" else f"/runs/{run.id}/{tab}"
+            return render_polled(request, "partials/progress.html", going=going, page=page, run=run, tab=tab)
         if tab == "log":
             return render(request, "run.html", nav="runs", run=run, tab=tab, log=runs_mod.read_log(run))
         if tab == "meta":
@@ -307,7 +323,8 @@ def create_app(
         chart["slots"] = [runs_mod.MODE_SLOTS.get(mode, 0) for mode in series]  # a mode keeps its colour
         positions = newest.meta.get("positions_after") if newest else None
         try:
-            left = positions if isinstance(positions, dict) else {}
+            parked = (newest.meta.get("parked") or {}).get("units_after") if newest else None
+            left = {**(positions if isinstance(positions, dict) else {}), **(parked or {})}
             rows = writes.holdings(left, Path(settings.portfolio_file), Path(settings.out_file))
             holdings, unread = Table(columns=["symbol", "after that run", "current", "next"], rows=rows), ""
         except writes.NotAPortfolio as exc:
@@ -345,13 +362,14 @@ def create_app(
         day: Annotated[str, Form()] = "",
         form_token: Annotated[str | None, Form(alias=security.FIELD)] = None,
     ) -> Response:
-        require_token(request, form_token)
-        try:
-            when = date.fromisoformat(day) if day.strip() else now().date()
-            writes.record_cashflow(Path(settings.cash_ledger_file), when, amount, note)
-        except ValueError as exc:
-            return render(request, "account.html", status_code=400, **account_context(error=f"Not recorded: {exc}"))
-        return RedirectResponse("/account", status_code=303)
+        with acting:
+            require_token(request, form_token)
+            try:
+                when = date.fromisoformat(day) if day.strip() else now().date()
+                writes.record_cashflow(Path(settings.cash_ledger_file), when, amount, note)
+            except ValueError as exc:
+                return render(request, "account.html", status_code=400, **account_context(error=f"Not recorded: {exc}"))
+            return RedirectResponse("/account", status_code=303)
 
     def promote_context(*, done: bool = False, error: str = "") -> dict[str, Any]:
         every = runs_mod.list_runs(runs_dir, now())
@@ -366,7 +384,7 @@ def create_app(
             "done": done,
             "error": error,
             "rows": rows,
-            "check": writes.promotion_check(current, following, every),
+            "check": promotion(every),
             "newest": newest,
             "orders": runs_mod.read_table(newest, "orders") if newest else None,
             "files": {"current": settings.portfolio_file, "next": settings.out_file},
@@ -380,13 +398,14 @@ def create_app(
     def promote_action(
         request: Request, form_token: Annotated[str | None, Form(alias=security.FIELD)] = None
     ) -> Response:
-        require_token(request, form_token)
-        current, following = Path(settings.portfolio_file), Path(settings.out_file)
-        check = writes.promotion_check(current, following, runs_mod.list_runs(runs_dir, now()))
-        if not check.allowed:
-            return render(request, "promote.html", status_code=409, **promote_context(error=check.reason))
-        writes.promote(current, following)
-        return RedirectResponse("/promote?done=true", status_code=303)
+        with acting:
+            require_token(request, form_token)
+            current, following = Path(settings.portfolio_file), Path(settings.out_file)
+            check = promotion(runs_mod.list_runs(runs_dir, now()))
+            if not check.allowed:
+                return render(request, "promote.html", status_code=409, **promote_context(error=check.reason))
+            writes.promote(current, following)
+            return RedirectResponse("/promote?done=true", status_code=303)
 
     # -- research ---------------------------------------------------------------
     @app.get("/research", response_class=HTMLResponse)
@@ -436,6 +455,63 @@ def create_app(
             return render(request, "partials/table.html", **context)
         return render(request, "backtest.html", **context)
 
+    # -- NSE's files --------------------------------------------------------------
+    def update_refused(updating: bool) -> str:
+        """Why an update cannot start now, or nothing. A run that is going waits for no update, so it is looked for."""
+        if updating:
+            return "An update is already going."
+        if launcher.busy:
+            return "A run is going. Start the update when it has ended."
+        going = next((r for r in runs_mod.list_runs(runs_dir, now()) if r.display_status == "running"), None)
+        if going is not None:
+            return f"The run {going.id} is going. Start the update when it has ended."
+        return ""
+
+    def update_context() -> dict[str, Any]:
+        update = launcher.update.seen() if launcher.update is not None else None
+        return {"update": update, "refused_now": update_refused(update is not None and update.running)}
+
+    def data_context(error: str = "") -> dict[str, Any]:
+        today = now()
+        files_dir = Path(settings.nse_files_dir)
+        held = nse_files.held(files_dir)
+        return {
+            "nav": "data",
+            "error": error,
+            "files_dir": files_dir,
+            "held": held,
+            "yesterday": today.date() - timedelta(days=1),
+            "up_to_date": held.up_to_date(today.date()),
+            "settle_days": nse_files.SETTLE_DAYS,
+            "run_day": today.weekday() == settings.trading_weekday,
+            "weekday_name": calendar.day_name[settings.trading_weekday],
+            **update_context(),
+        }
+
+    @app.get("/data", response_class=HTMLResponse)
+    def data_page(request: Request) -> Response:
+        return render(request, "data.html", **data_context())
+
+    @app.get("/data/update", response_class=HTMLResponse)
+    def update_panel(request: Request) -> Response:
+        context = update_context()
+        update = context["update"]
+        going = update is not None and update.running
+        return render_polled(request, "partials/update.html", going=going, page="/data", **context)
+
+    @app.post("/data/update", response_class=HTMLResponse)
+    def update_action(
+        request: Request, form_token: Annotated[str | None, Form(alias=security.FIELD)] = None
+    ) -> Response:
+        with acting:
+            require_token(request, form_token)
+            held = nse_files.held(Path(settings.nse_files_dir))
+            why = update_refused(launcher.updating) or held.fetched_said
+            if why:
+                return render(request, "data.html", status_code=409, **data_context(error=why))
+            launcher.start_update()
+            return RedirectResponse("/data", status_code=303)
+
     # -- settings ---------------------------------------------------------------
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request) -> Response:
@@ -447,7 +523,7 @@ def create_app(
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="stocks-on-the-move-ui",
-        description="The operator console (ADR-031): reads runs/ and starts the command. Serves on 127.0.0.1 only.",
+        description="The operator console (ADR-060): reads runs/ and starts the command. Serves on 127.0.0.1 only.",
     )
     parser.add_argument(
         "--port", type=int, default=DEFAULT_PORT, help=f"TCP port on 127.0.0.1 (default {DEFAULT_PORT})"

@@ -2905,8 +2905,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "update": lambda: _update_command(files_dir, today=today),
             "check": lambda: _check_command(files_dir, Path(settings.cache_dir)),
         }[args.command]
-        # with no such directory there is nothing to hold, and the command itself says what is missing
-        return _alone(files_dir, command) if files_dir.is_dir() else command()
+        if not files_dir.is_dir():  # nothing to hold the lock in, and so nothing of these three is run
+            _nothing_fetched(files_dir)
+            return 1
+        return _alone(files_dir, command)
 
     end = args.end or today - timedelta(days=1)
     if end >= today:
@@ -2922,6 +2924,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _alone(
         files_dir,
         lambda: 0 if _fetch_whole(files_dir, args.start, end, today=today, pause=args.pause, again=args.again) else 1,
+    )
+
+
+def _nothing_fetched(files_dir: Path) -> None:
+    logger.error(
+        "Nothing has been fetched into %s. The first `fetch` is about 2 GB and some hours, with a first day to "
+        "choose: python -m stocks_on_the_move.nse_history fetch --from 2010-01-01",
+        files_dir,
     )
 
 
@@ -2964,12 +2974,7 @@ def _update_command(files_dir: Path, *, today: date) -> int:
     """What ``fetch`` does from the first day ever asked for to yesterday, and then what ``build`` does (ADR-060)."""
     fetched = fetched_range(files_dir)
     if fetched is None:
-        logger.error(
-            "Nothing has been fetched into %s, so there is nothing to bring up to date. The first fetch is about 2 GB "
-            "and some hours, with a first day to choose: python -m stocks_on_the_move.nse_history fetch --from "
-            "2010-01-01",
-            files_dir,
-        )
+        _nothing_fetched(files_dir)
         return 1
     if not _fetch_whole(files_dir, fetched[0], today - timedelta(days=1), today=today):
         logger.error("Not built, and the store is as it was: the fetch did not come whole. Run it again later")
@@ -2990,7 +2995,7 @@ def _digested[T](path: Path, read: Callable[[Path], T]) -> tuple[T, str]:
 def _build_command(files_dir: Path, start: date | None, end: date | None, *, allow_gaps: bool) -> int:
     fetched = fetched_range(files_dir)
     if fetched is None:
-        logger.error("Nothing has been fetched into %s: run `fetch` first", files_dir)
+        _nothing_fetched(files_dir)
         return 1
     start = start or fetched[0]
     if end is None:  # the days fetched, as far as the archive's answers stand

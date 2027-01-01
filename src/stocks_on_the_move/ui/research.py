@@ -194,9 +194,13 @@ def notes(bts: list[Backtest]) -> list[tuple[str, str]]:
 
 
 def titles(bts: list[Backtest]) -> list[str]:
-    """What each is called beside the others: its label, or its directory's name where two share the label."""
+    """What each is called beside the others: its label, or its directory's name where two share the label.
+
+    A label can be another's directory name too, and then each goes by its directory's.
+    """
     often = Counter(b.label for b in bts)
-    return [b.label if often[b.label] == 1 else b.name for b in bts]
+    called = [b.label if often[b.label] == 1 else b.name for b in bts]
+    return called if len(set(called)) == len(called) else [b.name for b in bts]
 
 
 def comparison(bts: list[Backtest]) -> list[tuple[str, list[Any]]]:

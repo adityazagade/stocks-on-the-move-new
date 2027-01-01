@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Literal
 
 from stocks_on_the_move.ledger import append_cashflow
-from stocks_on_the_move.ui.runs import PORTFOLIO_COLUMNS, RunInfo, newest_booking_run, read_csv
+from stocks_on_the_move.ui.runs import RunInfo, newest_booking_run
+
+RUN_GOING = "a booking run is going; it rewrites the next portfolio when it finishes"
 
 
 class NotAPortfolio(ValueError):
@@ -27,16 +29,33 @@ class NotAPortfolio(ValueError):
 
 
 def _portfolio(path: Path) -> dict[str, str]:
-    """The quantity of each symbol, and empty for a file that is not there."""
+    """The quantity of each symbol, as the next run would read it, and empty for a file that is not there.
+
+    Stricter than the run: a line with more or less than a symbol and a whole
+    number, a blank one, or a symbol named twice is no portfolio. The run
+    would stop at some of these and pass over others, and a copy of either
+    is not to be made from here.
+    """
+    found: dict[str, str] = {}
     try:
-        rows = read_csv(path, PORTFOLIO_COLUMNS, headerless=True).rows
-        return {row["symbol"]: row["quantity"] for row in rows}
-    except (KeyError, ValueError, OSError, csv.Error):
+        with path.open(newline="") as handle:
+            for name, quantity in csv.reader(handle):
+                symbol, held = name.strip().upper(), int(quantity)
+                if not symbol or symbol in found or held < 0:
+                    raise ValueError(name)
+                found[symbol] = str(held)
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError, csv.Error):
         raise NotAPortfolio(f"{path.name} does not read as a portfolio: look at the file") from None
+    return found
 
 
 def holdings(after: dict[str, object], current_path: Path, next_path: Path) -> list[dict[str, str]]:
-    """One row per symbol of any of the three: what the run left, the current portfolio and the next one."""
+    """One row per symbol of any of the three: what the run left, the current portfolio and the next one.
+
+    ``after`` has the units of a liquid fund beside the stocks, as the two files do (ADR-056).
+    """
     left = {symbol: str(quantity) for symbol, quantity in after.items()}
     current, following = _portfolio(current_path), _portfolio(next_path)
     return [
@@ -81,15 +100,18 @@ def promotion_check(current_path: Path, next_path: Path, runs: Iterable[RunInfo]
     """The copy is offered only for the file the newest completed booking run wrote, with no booking run going."""
     runs = list(runs)
     if any(r.books and r.display_status == "running" for r in runs):
-        return Promotion(False, "a booking run is going; it rewrites the next portfolio when it finishes", "not_yet")
+        return Promotion(False, RUN_GOING, "not_yet")
     newest = newest_booking_run(runs)
     if newest is None:
         return Promotion(False, "no completed booking run yet", "not_yet")
     if not next_path.is_file():
         return Promotion(False, f"{next_path} does not exist", "refused")
+    if "portfolio_after.csv" not in newest.files:
+        why = f"the newest completed booking run ({newest.id}) left no portfolio_after.csv to hold {next_path.name} to"
+        return Promotion(False, why, "refused")
     try:
         following, current = _portfolio(next_path), _portfolio(current_path)
-        left = _portfolio(newest.path / "portfolio_after.csv") if "portfolio_after.csv" in newest.files else following
+        left = _portfolio(newest.path / "portfolio_after.csv")
     except NotAPortfolio as exc:
         return Promotion(False, str(exc), "refused")
     if left != following:

@@ -1301,6 +1301,15 @@ def test_an_update_before_anything_was_fetched_asks_for_nothing_and_names_the_fi
     assert nh.main(["update"]) == 1 and archive.calls == []
 
 
+@pytest.mark.parametrize("argv", [["build"], ["update"], ["check"]])
+def test_no_command_works_on_files_it_could_not_hold(command, monkeypatch, caplog, argv):
+    """With no directory there is no lock to take: a first fetch may be about to make it, so nothing is run."""
+    for name in ("_build_command", "_update_command", "_check_command"):
+        monkeypatch.setattr(nh, name, lambda *args, **kwargs: pytest.fail("run without the lock"))
+    assert nh.main(argv) == 1 and not command.exists()
+    assert "Nothing has been fetched into" in caplog.text
+
+
 @pytest.mark.parametrize(
     "argv", [["fetch", "--from", "2010-01-04", "--to", "2010-01-04"], ["build"], ["update"], ["check"]]
 )
@@ -5576,6 +5585,7 @@ def test_holiday_runs_count_weekdays_across_a_weekend_and_end_at_a_session_or_a_
 
 
 def test_check_says_so_and_writes_nothing_where_there_is_no_store(command, caplog):
+    command.mkdir()  # files were fetched here, and no store was built of them
     with caplog.at_level("ERROR"):
         assert nh.main(["check"]) == 1
     assert "manifest.json is not a store's manifest" in caplog.text and not (command / nh.CHECK_DIR).exists()
