@@ -67,7 +67,7 @@ process and what needs an ADR; `template.md` is the format.
 | [ADR-061](ADR-061-edit-env-from-the-settings-page.md) | Edit `.env` from the Settings page | Superseded | 2027-01-01 |
 | [ADR-062](ADR-062-the-consoles-pages-redrawn.md) | The console's pages, redrawn | Implemented; superseded by ADR-064 for what Today opens with while a run goes | 2027-01-01 |
 | [ADR-063](ADR-063-the-lines-of-env-that-uv-reads-otherwise.md) | The lines of `.env` that uv reads otherwise | Implemented | 2027-01-01 |
-| [ADR-064](ADR-064-the-pages-answer-the-days-questions.md) | The pages answer the day's questions | Accepted | 2027-01-01 |
+| [ADR-064](ADR-064-the-pages-answer-the-days-questions.md) | The pages answer the day's questions | Implemented | 2027-01-01 |
 
 ## Writing a new ADR
 

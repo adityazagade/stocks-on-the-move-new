@@ -1,6 +1,6 @@
 # ADR-064: The pages answer the day's questions
 
-- **Status**: Accepted
+- **Status**: Implemented
 - **Date**: 2027-01-01
 - **Last Updated**: 2027-01-01
 - **Author**: Aditya Zagade
@@ -233,4 +233,43 @@ it fits that decision.
 
 ## Implementation Status
 
-- [ ] Not started
+Accepted on 2027-01-01. The owner asked for the design to be reviewed with
+Codex and merged once it gives its go-ahead, and the reviewer accepted this
+ADR on the owner's behalf.
+
+**Implemented on 2027-01-01**: the flush in `6c79f67`, the findings and the
+pages in `e38e87d` and `6169c63`, the reviewer's corrections in `ae5af7e` and
+`d2440f5`. The reviewer, there: "Go ahead: merge. Approved on the owner's
+behalf. ADR-064 may be marked Implemented."
+
+Readings the code goes by, each agreed with the reviewer:
+
+- The comparison is said to agree only where the recorded causes, the cash
+  difference with its tolerance and the count of compared holdings all say so.
+  The run records no cause for a surplus of cash, or for a holding that goes on
+  under another symbol, and warns of both; so does the page. What could not be
+  compared is not said to differ.
+- `SENDING` and `PLACED` carry the nought that the run began the row with. The
+  pages say that the fill is unknown; the orders tab has the file's text.
+- An order without a verdict, in the newest booking run, stays on Today after a
+  later plan. What else that run warned of goes with the plan.
+- A start is said to have ended without a run only where the weekday guard says
+  so or a setting was refused. A run names its directory at INFO, so under
+  `LOG_LEVEL=WARNING` one can send its orders and not be known: the page then
+  says "run not identified", and to look in Runs and in Kite.
+- Today also says when the day was booked already.
+- A receipt is shown under the configuration that it was written under, and
+  under no other.
+
+Step 4 was made in a browser on scratch accounts with made-up children, at
+1440 and at 430 pixels. The staged runs had hidden two faults of the launch
+panel, which the run's own formats showed: a relative `RUNS_DIR` was not
+recognised in the line that names the directory, and a run's last words lost
+their first. Tests hold both to what the run writes.
+
+**Left for later**: an order on two lines on a phone, and whether two booking
+runs from different launchers should be kept apart, which would be a rule for
+an ADR of its own.
+
+**Left to the owner**: to start the console anew, and the first live run from
+it.
