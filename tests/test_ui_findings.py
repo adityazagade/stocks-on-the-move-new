@@ -253,6 +253,19 @@ def test_a_cause_is_said_also_where_nothing_was_held_back_for_it(root):
         assert [f.title for f in findings.findings(_read(root, name))] == [title]
 
 
+@pytest.mark.parametrize("cause", sorted(findings.CAUSES))
+def test_what_could_not_be_compared_is_nowhere_said_to_differ(root, cause):
+    found_to_differ = cause in {"cash_shortfall", "quantity_differs", "broker_only", "ownership_conflict"}
+    _run(root, "2026-09-16/084000-plan", orders=[], reconcile=AGREES | {"causes": [cause]})
+    run = _read(root, "2026-09-16/084000-plan")
+    check, finding = findings.checks(run)[1], findings.findings(run)[0]
+    said = ("compared: something differs", "The ledger and Kite differ")
+    assert check.state == "look"
+    assert (check.said, finding.title) == (
+        said if found_to_differ else ("not compared in full", "Not compared in full")
+    )
+
+
 @pytest.mark.parametrize(
     ("said", "state", "title"),
     [

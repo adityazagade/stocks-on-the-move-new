@@ -188,12 +188,19 @@ def _comparison(run: RunInfo) -> Check:
         return Check(name, "look", "could not be made in full")
     if status == "compared":
         cash = _cash(said)
-        if causes or cash in ("less", "more") or said.get("moved"):
+        if _differs(causes) or cash in ("less", "more") or said.get("moved"):
             return Check(name, "look", "compared: something differs")
+        if causes:
+            return Check(name, "look", "not compared in full")
         if causes == [] and cash == "within" and isinstance(said.get("holdings_compared"), int):
             return Check(name, "ok", "compared: agree")
         return Check(name, "none", "compared; not all it found is on record")
     return Check(name, "none", "not on record")
+
+
+def _differs(causes: object) -> bool:
+    """Whether a difference is among them, and not only what could not be compared, or not yet."""
+    return isinstance(causes, list) and bool(DIFFERS & set(map(str, causes)))
 
 
 def _cash(said: Mapping[str, Any]) -> Literal["within", "less", "more", "not on record"]:
@@ -279,7 +286,7 @@ def _of_the_comparison(run: RunInfo) -> list[Finding]:
             found.append(Finding("bad", "Buys and top-ups held back", text, tab="log"))
         else:
             then = "holds back no buy for it" if held is False else "does not say here whether it held back the buys"
-            title = "The ledger and Kite differ" if DIFFERS & set(map(str, causes)) else "Not compared in full"
+            title = "The ledger and Kite differ" if _differs(causes) else "Not compared in full"
             found.append(Finding("look", title, f"{why} The comparison {then}.", tab="log"))
     elif said.get("status") == "failed":
         text = "A read of the account failed. The log says which."
